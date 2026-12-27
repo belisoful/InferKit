@@ -602,6 +602,18 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### mlx core 0.32.5
+
+- `InferKitMLX` pins mlx-swift at `5062160`, two commits after 0.33.1. It vendors mlx core 0.32.5 and leaves mlx's
+  debug checks out of release builds.
+- Core 0.32.2 freed the zero that pads a convolution's channels before the GPU read it. A process with no buffer cache
+  could end with Metal's "Invalid Resource", and one whose other threads made arrays could get a wrong picture with no
+  error. ml-explore/mlx#4660 fixes it, and `NFKMLXPaddedConvolutionTests` watches for it.
+- A gradient, and a gather with several indices, no longer place part of their work on a second GPU queue.
+- Every model runs attention from separate operations while a gradient is taken, in `NFKMLXTrainer` and in an app's
+  own loop. Core 0.32.5's fused attention ends the process on a short query there, and returns a wrong gradient for a
+  view into a larger array. Inference keeps the fused kernel.
+
 #### The pronunciation model trains on your own lexicon
 
 - `NFKMLXNeuralG2P.fineTune` trains the grapheme-to-phoneme model on a lexicon in CMUdict's format. The model has no published

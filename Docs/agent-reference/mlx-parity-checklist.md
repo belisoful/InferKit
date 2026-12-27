@@ -58,6 +58,10 @@ reads a request key beyond what its base backend reads declares that key at the 
 `supportedInputKeys` and `supportedParameterKeys` answer what the engine acts on, and a missing
 declaration makes that answer wrong. See "Declared keys" in `mlx-companion.md`.
 
+A model attends through `NFKMLXAttention.scaledDotProductAttention`, never through `MLXFast`. MLX's own backward
+of that kernel can end the process or return another array's gradient ("A gradient never takes MLX's fused
+attention" in `mlx-runtime-gotchas.md`), and `NFKMLXAttentionTests` fails on a direct call.
+
 Not a listing, so not required per model: `InferKitMLX/ObjCExamples/MLXObjCExample.m` is a curated
 illustrative set, not an exhaustive gallery.
 

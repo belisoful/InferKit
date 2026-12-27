@@ -109,6 +109,40 @@ the model is quietly worse.
 evaluation mode. A subtree with no parameters at all follows its parent, or a dropout inside the
 group that trains would stop dropping. `NFKMLXTrainer` does this for every run.
 
+### A convolution's padding can hold another array's value
+
+In mlx core 0.32.2, the GPU convolution pads its input channels to a multiple of 16 with a scalar zero that it frees
+before the GPU reads it. With no buffer cache the process can end with Metal's "Invalid Resource". With a cache, a
+scalar made on another thread can take the buffer and become the padding, and the output is wrong with no error.
+Measured beside a thread that makes scalars, released SwinIR and MODNet models were wrong in every round, and SwinIR
+returned a white picture.
+ml-explore/mlx#4660 fixes it, and core 0.32.4 and later carry the fix.
+
+It reaches a stride-1 2-D convolution whose input channels are above 4 and no multiple of 16, whose output channels
+are at most 16 or a multiple of 16, whose kernel covers at least 9 positions, and whose output has at least 256
+positions over the batch. It also reaches most 3-D convolutions whose channels are no multiple of 16. A gradient reaches it with the channels swapped.
+
+**Rule:** use mlx-swift 0.33.0 or later. Probe: `NFKMLXPaddedConvolutionTests`.
+
+### A gradient through the fused attention can be wrong, or end the process
+
+In mlx-swift 0.33.0 and 0.33.1, `MLXFast.scaledDotProductAttention` has a GPU backward of its own. In mlx core
+0.32.5:
+
+- A query of 8 or fewer rows with no array mask raises "the vector kernels do not produce a logsumexp", and the
+  process ends (ml-explore/mlx#5188 fixes it).
+- An input that is a contiguous view into a larger array gets the gradient of other memory, with no error. For
+  batch 1 of 4 the output was right and the gradients were off by more than their own size (#5223 fixes it).
+- Where a few keys hold nearly all the attention, the query gradient loses accuracy: 7 times the error of separate
+  operations in Wav2Vec2's last layer.
+
+Inference is not affected. InferKit's models avoid the kernel whenever a gradient is taken, inside `NFKMLXTrainer`
+or in a loop of your own.
+
+**Rule:** in a model of your own on these versions, train with the operations written out: `softmax` of the scaled
+scores, times the values. Setting `MLX_SDPA_VJP_FALLBACK=1` before MLX starts restores the older backward for the
+whole process. Probe: `NFKMLXAttentionTests`.
+
 ### A wide stride-1 convolution's input gradient is wrong on the GPU
 
 In mlx 0.32.2, the GPU backward of `conv1d`, `conv2d`, and `conv3d` returns a wrong gradient with
@@ -230,9 +264,9 @@ the cache untouched, measured on this machine:
 | 0.32.0 | 25 of 25 |
 | 0.32.2 | 60 of 60 |
 
-mlx-swift 0.31.6, the newest tag, vendors mlx core 0.31.1. mlx-swift `main` vendors core 0.32.2.
-`InferKitMLX/Package.swift` has pinned a `main` revision that vendors core 0.32.2 since 2026-09-24. The
-trainer keeps the workaround until a training loop with the cache left on is measured on that core. Which of the 146 commits between 0.31.2 and 0.32.0 carries the fix is not identified. A
+mlx-swift 0.31.6 vendors mlx core 0.31.1, and the commit `InferKitMLX/Package.swift` pins vendors core
+0.32.5. The trainer keeps the workaround until a training loop with the cache left on is measured on that core.
+Which of the 146 commits between 0.31.2 and 0.32.0 carries the fix is not identified. A
 lone grouped strided convolution returns the correct gradient on 0.31.1, so the composed graph is
 still what the fault needs.
 
@@ -243,7 +277,7 @@ present at 0 of 20. Same machine, same test, same graph, with the vendored core 
 difference. `NFKMLXBufferCacheGradientTests` passes on both, because it asserts the CPU's accuracy
 and the mitigations rather than the fault.
 
-**Retire the workaround when mlx-swift ships a release vendoring core 0.32.0 or later.** Run
+**The workaround can be retired once two readings on the pinned core are clean.** Run
 `swift test --filter NFKMLXUpstreamWatchTests` alone in a fresh process. Measure a training loop with
 the cache on as well, which is the condition the default answers to: at core 0.31.1 the loss rose in
 8 of 60 six-step runs with the cache left alone, and that figure is unmeasured on 0.32.x. When both

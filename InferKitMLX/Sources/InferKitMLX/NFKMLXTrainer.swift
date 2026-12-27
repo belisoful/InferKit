@@ -158,8 +158,8 @@ public struct NFKMLXTrainingCheckpoint: Sendable {
 /// the cache left alone, and 25 of 25 matched it with the cache held at zero. The full measurements
 /// are in `Docs/mlx-runtime-hazards.md`.
 ///
-/// The defect belongs to mlx core, which fixes it in 0.32.0. The package pins an mlx-swift revision
-/// that vendors core 0.32.2. A training loop with the cache left on is unmeasured on that core.
+/// The defect belongs to mlx core, which fixes it in 0.32.0. The package pins an mlx-swift release
+/// that vendors core 0.32.5. A training loop with the cache left on is unmeasured on that core.
 /// **Retire this type once that is measured:** run
 /// `swift test --filter NFKMLXUpstreamWatchTests` alone in a fresh process, and make ``unchanged``
 /// the trainer default once the watch reports the fault is not observed.

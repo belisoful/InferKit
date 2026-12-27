@@ -69,7 +69,9 @@ enum NFKMLXBlockedAttention {
                           attend: ((MLXArray, MLXArray, MLXArray, MLXArray?) -> MLXArray)? = nil) -> MLXArray {
         let rows = queries.dim(-2)
         let blocks = stride(from: 0, to: rows, by: queryBlock).map { $0 ..< min($0 + queryBlock, rows) }
-        func blockMask(_ block: Range<Int>) -> MLXArray? {
+        // MLX runs a custom function's closures on the thread that applies the transform.
+        nonisolated(unsafe) let mask = mask
+        @Sendable func blockMask(_ block: Range<Int>) -> MLXArray? {
             guard let mask else { return nil }
             return mask.ndim >= 2 && mask.dim(-2) == rows ? mask[.ellipsis, block, 0...] : mask
         }

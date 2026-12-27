@@ -94,6 +94,6 @@ This is the form a plugin takes to run an MLX family: the program links InferKit
 and its `NFKPlugin` hands out the companion's backends. The manifest lists the models, and their weights
 stay outside the bundle, in a download cache, since verification hashes every file the signature seals.
 
-InferKitMLX today pins mlx-swift by revision. The comment in `InferKitMLX/Package.swift` states that
-SwiftPM allows a revision requirement only in a root package, so the pin cannot ship, and that a version
-requirement replaces it once mlx-swift tags a release carrying MLX core 0.32.
+InferKitMLX pins mlx-swift by revision, which SwiftPM allows only in a root package. The comment in
+`InferKitMLX/Package.swift` gives the reason, and a version requirement replaces the pin once mlx-swift tags a
+release that carries the change.

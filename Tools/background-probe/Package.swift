@@ -15,7 +15,7 @@ let package = Package(
         .package(path: "../.."),
         .package(path: "../../InferKitMLX"),
         // The revision InferKitMLX pins. A different requirement fails resolution.
-        .package(url: "https://github.com/ml-explore/mlx-swift", revision: "901941965d82e4a216d4d117231d847d194c563d"),
+        .package(url: "https://github.com/ml-explore/mlx-swift", revision: "5062160f61fc7e5d9e0612ad507f3b412085200b"),
     ],
     targets: [
         .executableTarget(

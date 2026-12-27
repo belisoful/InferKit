@@ -586,7 +586,7 @@ final class NFKHybridBlock: Module {
 
 /// A layer's compiled step, held outside the module's reflected properties.
 final class NFKHybridCompiledStep {
-    var step: (@Sendable ([MLXArray]) -> [MLXArray])?
+    var step: (([MLXArray]) -> [MLXArray])?
 }
 
 /// A module's parameters as a compiled function's state, the module held weakly. A compiled function keeps

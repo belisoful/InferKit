@@ -3213,8 +3213,9 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
     }
 
     // The float32 GELU a trained network takes, at x = (i − 4096)/1024 for i in 0..<8192, against float64 formed on
-    // the host: the forward and torch's closed-form gradient each stay within 1e-7 of it. MLX's GPU error function
-    // reads 9 units high on average from 0.9375 to 1.25, and MLXNN's GELU gradient lands 1.6e-7 away.
+    // the host: the forward and torch's closed-form gradient each stay within 1e-7 of it. mlx core 0.32.5
+    // holds MLXNN's GELU there too (mlx#4780). On core 0.32.2 MLX's GPU error function reads 9 units high on average
+    // from 0.9375 to 1.25, and MLXNN's gradient lands 1.6e-7 away.
     func testTrainableGELUHoldsFloat32Accuracy() throws {
         try requireMLXRuntime()
         let values = (0 ..< 8192).map { Float($0 - 4096) / 1024 }
@@ -3236,13 +3237,15 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
         let trainable = distances { NFKReferenceRounding.torchTrainableGELU($0) }
         XCTAssertLessThan(trainable.forward, 1e-7)
         XCTAssertLessThan(trainable.gradient, 1e-7)
-        XCTAssertGreaterThan(distances { MLXNN.gelu($0) }.gradient, 1.4e-7, "the grid tells MLXNN's GELU apart")
+        let scaled = distances { NFKReferenceRounding.torchTrainableGELU($0) * Float(1 + 0x1p-22) }
+        XCTAssertGreaterThan(scaled.gradient, 1.4e-7, "the grid tells a gradient four units off")
+        XCTAssertLessThan(distances { MLXNN.gelu($0) }.gradient, 1e-7, "MLXNN's GELU on this mlx core")
 
         let errorFunction = erf(x).asArray(Float.self)
         let biased = values.indices.filter { values[$0] >= 0.9375 && values[$0] < 1.25 }
         let meanError = biased.map { (Double(errorFunction[$0]) - Foundation.erf(Double(values[$0]))) * 0x1p24 }
             .reduce(0, +) / Double(biased.count)
-        XCTAssertGreaterThan(meanError, 4, "MLX's GPU error function reads high where its expm1f reduces by ln 2's high part")
+        XCTAssertLessThan(abs(meanError), 1, "MLX's GPU error function reduces by both parts of ln 2")
     }
 
     private func float32Digest(_ y: MLXArray) -> String {

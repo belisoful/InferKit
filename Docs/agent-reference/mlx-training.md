@@ -164,9 +164,9 @@ the norm reached its gradients: 0.53 GB a block in Wan 2.1 1.3B's 4,680-token Lo
 5.15 GB above the weights and 8 blocks 8.33 GB. The trainer now evaluates every gradient in one pass,
 then clips: 4.81 and 5.14 GB, the values bit-identical. An unclipped step was already flat (4.58 and 4.84 GB).
 
-**A long attention trains in query blocks (2026-11-21).** Under a gradient, MLX 0.31.6's Metal backend runs
-`MLXFast.scaledDotProductAttention` unfused in both directions (`use_fallback` is true whenever
-`is_training`; `ScaledDotProductAttentionVJP` is not implemented), so a step holds whole `[B, H, N, N]`
+**A long attention trains in query blocks (2026-11-21).** Under a gradient, `NFKMLXAttention`
+runs the separate operations in both directions (`mlx-runtime-gotchas.md`, "A gradient never takes MLX's fused
+attention"), so a step holds whole `[B, H, N, N]`
 score matrices. `NFKMLXBlockedAttention` is a custom function with MLX's values: its forward attends one
 512-query block at a time, and its backward recomputes each block's softmax over the full key row and forms
 that block's query, key, and value gradients from it. An additive mask enters as a constant. Each block
@@ -734,7 +734,7 @@ counts below are the ledger's, over its 190 rows.
   left alone, 4 times reclaiming it per step, and 0 times under the default policy. The parameter is
   ``NFKMLXTrainingCachePolicy`` and it costs 15% to 26% of throughput on a 23.6M-parameter stack,
   against 4.58 GB of buffers the run no longer holds. mlx core 0.32.0 fixes the defect. The
-  package pins an mlx-swift revision that vendors core 0.32.2 (`InferKitMLX/Package.swift`). A training
+  package pins an mlx-swift commit that vendors core 0.32.5 (`InferKitMLX/Package.swift`). A training
   loop with the cache left on is unmeasured on that core, so the policy stays the default until that
   measurement is recorded. Do not pin a training run to the CPU: a CPU
   training-mode forward kills its process about one time in ten, in MLX's own convolution.
@@ -753,6 +753,6 @@ counts below are the ledger's, over its 190 rows.
   give exactly this spread. The remedy is the dependency bump the exit condition in
   `mlx-runtime-gotchas.md` describes, and this test is a concrete instance of the one condition that
   note records as still unmeasured on 0.32.x: a training loop with the cache left on. The package
-  has pinned a revision that vendors core 0.32.2 since 2026-09-24. This test's distribution on that
-  core is not recorded. Run it 20 or more times on the current pin and record the result before
+  pinned core 0.32.2 from 2026-09-24 and pins core 0.32.5 from 2026-12-26. This test's distribution on
+  either core is not recorded. Run it 20 or more times on the current pin and record the result before
   changing the threshold.

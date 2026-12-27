@@ -238,16 +238,14 @@ in the toolkit's compute-unit policy changes for M5 / M6. The placement numbers 
 
 ## Neural accelerators (M5, M6)
 
-**MLX. Superseded 2026-09-21; read this first.** The companion no longer pins 0.31.6. It pins the
-`mlx-swift` main revision `901941965d82e4a216d4d117231d847d194c563d` (2026-09-17), which vendors mlx
-core **0.32.2**, so every NAX fix this section was waiting for is already in the tree: 0.32.0's
+**MLX. Superseded 2026-12-26; read this first.** The companion pins an `mlx-swift` commit that vendors mlx
+core **0.32.5**, so every NAX fix this section was waiting for is in the tree: 0.32.0's
 kernel-name and edge-tile fixes, 0.32.1's Metal 4.1 address-space fix, its `qmv` batch limit on
 M5-class GPUs and NVFP4 `qmv` on M5 Max, and 0.32.2's fused full-attention path and quantized MoE
-matmul on NAX. The re-pin was made for a different defect: core 0.31.1 computes the wrong GPU
-gradient after a fine-tune's first step. What is still outstanding is the **tag**, and it is a
-release blocker rather than a nicety, because SwiftPM accepts a revision requirement only in a root
-package: see `distribution-and-packaging.md`. As of 2026-09-21 the newest `mlx-swift` tag is still
-0.31.6 (2026-07-02). The version numbers below describe the older pin and are kept for the history.
+matmul on NAX. Core 0.32.5 adds NAX kernels for few-row quantized products, for thin matrix products, and for
+split attention. None of them is measured here, because this machine is an M1 Max. The pin and what it means for
+a consumer: `distribution-and-packaging.md`. The version numbers below describe an older pin and are kept for the
+history.
 
 **MLX (as audited 2026-09-16).** The companion pins `mlx-swift` 0.31.6 (2026-07-02), which carries
 mlx core **0.31.1** (`Source/Cmlx/mlx/mlx/version.h`). Neural-accelerator ("NAX") support in mlx core:

@@ -393,9 +393,9 @@ it downloads, so the iOS slices ship inside the xcframework zips and are embedde
   "commitHasLocalChanges": false,
   "mlxSwift": {
     "repository": "https://github.com/ml-explore/mlx-swift",
-    "revision": "901941965d82e4a216d4d117231d847d194c563d",
+    "revision": "5062160f61fc7e5d9e0612ad507f3b412085200b",
     "version": null,
-    "mlxCoreVersion": "0.32.2"
+    "mlxCoreVersion": "0.32.5"
   },
   "artifacts": [
     { "file": "InferKitMLX-0.4.0-macos-arm64.zip", "kind": "framework", "platform": "macOS",
@@ -537,27 +537,30 @@ missing, and compared 241 constant values with none changed.
 
 ## The mlx-swift pin blocks shipping the companion
 
-`InferKitMLX/Package.swift` pins `mlx-swift` by **revision**
-(`901941965d82e4a216d4d117231d847d194c563d`, 2026-09-17, vendoring mlx core 0.32.2) rather than by
-version. The reason is a defect rather than a preference: mlx core 0.31.1, which the newest tagged
-release 0.31.6 vendors, computes the wrong GPU gradient after a fine-tune's first step, measured at
-0 of 25 readings matching the CPU against 60 of 60 on core 0.32.2.
+`InferKitMLX/Package.swift` pins `mlx-swift` by **revision** (`5062160f61fc7e5d9e0612ad507f3b412085200b`, 2026-12-12). It is
+two commits after 0.33.1 and vendors the same mlx core, 0.32.5.
 
-**SwiftPM accepts a revision requirement only in a root package.** A consumer that declares
-`InferKitMLX` as a dependency cannot resolve it while that pin stands, so the companion is buildable
-and testable here and not consumable elsewhere. The core package is unaffected: it does not depend on
-mlx-swift.
+- **SwiftPM accepts a revision requirement only in a root package.** A consumer that declares `InferKitMLX` as a
+  dependency cannot resolve it while that pin stands. The core package does not depend on mlx-swift and is unaffected.
+- **Why not 0.33.1.** Its release builds run mlx's debug checks, and a small 4-bit decoder writes 36 % fewer tokens a
+  second (`mlx-runtime-gotchas.md`). mlx-swift#537 is in no tag as of 2026-12-26.
+- **Why not an older tag.** 0.33.0 carries core 0.32.4, whose gradient of a long-kernel convolution is wrong (#4750).
+  0.32.3 carries core 0.32.2, which frees the zero that pads a convolution's channels.
+- **What clears it.** A tag that carries #537. Require it with `exact:`: every parity figure is measured on one core,
+  and a range would let a consumer resolve a core no figure here describes.
+- **The JACCL trait.** mlx-swift declares a package trait, `JACCL`, on by default. It compiles the
+  distributed backend for RDMA over Thunderbolt 5 on macOS, which loads `librdma` at run time. InferKit runs
+  nothing distributed and leaves the default. Naming traits on a dependency needs tools version 6.1, and the
+  companion's manifest is at 5.9.
 
-What clears it: upstream tags an `mlx-swift` release carrying mlx core 0.32 or newer, and the pin
-goes back to a version requirement (`from: "0.32.x"`). As of 2026-09-21 the newest tag is 0.31.6
-(2026-07-02), so the block stands. When the tag lands:
+To move the pin:
 
-1. Change the requirement in `InferKitMLX/Package.swift` back to `from:` with the new version, and
-   delete the comment explaining the revision pin.
+1. Change the requirement in `InferKitMLX/Package.swift` and `Tools/background-probe/Package.swift`, and the three
+   `Package.resolved` files (each package's, and `InferKit.xcworkspace/xcshareddata/swiftpm/`).
 2. Resolve, and check the vendored core in
    `InferKitMLX/.build/checkouts/mlx-swift/Source/Cmlx/mlx/mlx/version.h`. The mlx-swift version and
    the mlx core version differ, and the core version is the one that matters.
-3. Rebuild the Metal library with `Tools/mlx-metallib.sh`; a core bump changes the kernels.
-4. Run the companion's full check, and specifically the fine-tuning gradient tests that motivated the
-   revision pin, since a tagged release must carry the fix for the pin to move.
-5. Record the new core version in `mlx-runtime-gotchas.md` if any kernel behavior moved with it.
+3. Compare `mlx/transforms_impl.h` with the declaration in `NFKMLXGradientTracing.cpp`.
+   Rebuild the Metal library with `Tools/mlx-metallib.sh`; a core bump changes the kernels.
+4. Run the companion's full check, and list every recorded figure that moved, old against new.
+5. Record what moved in `mlx-runtime-gotchas.md`.

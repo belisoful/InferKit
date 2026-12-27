@@ -187,6 +187,34 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
   0.6 GB active with `kIOGPUCommandBufferCallbackErrorInvalidResource`, with or without `depends` ordering.
   The same graph passed with the cache uncapped, and 4 frames passed capped. Evaluating each flow pair
   passed capped at a 1.5 GB peak, so `upscaleSequence` evaluates its flows for inference.
+  This was measured on core 0.32.2, which has the fault below. Whether that fault caused this failure is not
+  measured. Each flow network opens with a 7×7 convolution over 8 channels, which core 0.32.2 pads.
+- **Core 0.32.2 frees the zero that pads a convolution's channels before the GPU reads it (2026-12-26).**
+  MLX's GPU convolution pads its input channels to a multiple of 16 with a scalar zero. In
+  `pad_in_channels_conv_2D_gpu` and `pad_and_slice_conv_3D_gpu` (`metal/conv.cpp`), core 0.32.2 never hands that
+  scalar to the command encoder, so its buffer returns to MLX before the command buffer runs.
+  ml-explore/mlx#4660 adds the two missing lines. Core 0.32.4 and 0.32.5 have them, read in the source.
+  - **When it pads (read in 0.32.2 and 0.32.5, the same in both).** 2-D, and 1-D through it: one group, stride and
+    input dilation 1, at least 256 output positions over the batch, a kernel area of at least 9, output channels
+    at most 16 or a multiple of 16, and input channels above 4 that are no multiple of 16. The input gradient runs
+    the same test with the channels swapped. 3-D: one group and input dilation 1, unless the input channels are a
+    multiple of 16 and the output channels are at most 16 or a multiple of 16.
+  - **With no buffer cache.** Under `MTL_DEBUG_LAYER=1`, an 8-channel plane and a 3-channel volume each end the
+    process on core 0.32.2 ("command buffer references deallocated object"), and a 16-channel plane passes. With
+    #4660 added to core 0.32.2 all three pass, and BasicVSR's release forward passed 10 of 10 without a cache.
+  - **With a cache.** A scalar made meanwhile takes the buffer and becomes the padding, and nothing reports it. One
+    thread making scalars after the convolution was queued: 1 of 20 wrong for the plane and for the volume. A
+    second thread making scalars throughout: every round wrong in released SwinIR ×2 (30 of 30), its lightweight
+    model (60 of 60), and MODNet (60 of 60). Both SwinIR models return 1.0 in every value, a white picture. MODNet
+    differs in 691,200 of 2,764,800 values, by up to 0.266. Each model repeats the same wrong output, with no error.
+    One model alone was right in 24 of 24 runs. With #4660, 36 of 36 runs were right and bit-equal.
+  - **HAT was right in all 18 rounds beside that thread.** Its 180→64 convolution meets the padding conditions, and
+    why it stayed right is not known. The reading does not show that HAT is safe on core 0.32.2.
+  - **On core 0.32.5 (2026-12-26).** The three no-cache cases pass under `MTL_DEBUG_LAYER=1`, and BasicVSR's
+    release training step runs 60 steps without a cache. SwinIR ×2 and its lightweight model return the bits core
+    0.32.2 returns when it is right. MODNet moves by up to 1.6e-6 and HAT by up to 5.2e-6.
+  - `NFKMLXPaddedConvolutionTests` holds the plane, the volume, and an input gradient to exact integers beside a
+    second thread that makes scalars, with an unpadded plane as the control.
 - Never pass `padding:` to an mlx-swift pooling layer. `Pool.callAsFunction` (mlx-swift 0.31.6)
   builds its pad widths as `[0, 0] + padding + [0, 0]`, two entries too many: a four-axis input gets the
   first four, so a 2-D pool pads width and channels instead of height and width. It raises nothing —
@@ -584,6 +612,103 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
   to 40 of 40 (494.5 s, peak 12.3 GB). The evaluation now sits in `NFKMLXTrainer`'s shared loop, so every entry
   point does it, a direct `NFKMLXTrainer.train` caller included (`testAStepOverAnInputDrawnAfterManyUnevaluatedDrawsTrains`).
 
+- **What core 0.32.5 changes against 0.32.2 (read in the source, 2026-12-26).** mlx-swift 0.33.1 vendors core
+  0.32.5, and so does the commit the package pins; it pinned core 0.32.2 before. None of the effects below is
+  measured unless it says so.
+  - **`addmm` rounds once at half precision on every path** (#4769). The matrix-vector kernels add the bias in the
+    accumulation type. `NFKLinear` and the one-row kernel exist because core 0.32.2 rounded twice on one row.
+  - **Attention.** The backward of fused attention has its own kernels (#4563), with scores kept in float32 at half
+    precision (#4910); core 0.32.2 differentiated the unfused form. No gradient in the package takes them: see the
+    entry below. New fused paths cover head dimension 512,
+    causal head dimension 256, and few query rows (#4487, #4518, #4893, #4723). A boolean mask is converted before
+    it is broadcast.
+  - **Convolution.** The loader for kernels above 16 taps checked bounds the wrong way round when flipped, which is
+    the backward (#4750). Kernel positions held in 16 bits are 32 (#4672). Reads past a partial output tile are
+    gone (#4653). Grouped convolutions with 8 channels per group take another kernel (#4617), and so do depthwise
+    ones with a multiple of 8 channels. An input gradient under uneven padding has the right shape (#4662).
+  - **Quantized products.** 3 to 16 rows take a new matrix kernel (#4712, #4787, #4860), and split-K partial sums
+    stay in float32 (#4641). `NFKMLXRowsQuantizedKernel` exists for 2 to 8 rows on core 0.32.2.
+  - **Matrix products.** The gradient of `matmul` and `addmm` multiplies in transposed order when an operand is
+    transposed, so its summation order moves. A long product with few outputs takes other tiles (#4850). `gatherMM`
+    has new kernels (#4567).
+  - **Element-wise.** `sigmoid` uses the precise exponential (#4461), `expm1` reduces its argument more accurately
+    (#4780), and a constant inside a compiled kernel keeps every digit (#4511).
+  - **CPU.** Reductions of half types accumulate in float32 (#4387), `exp`, `sin`, `cos`, and `erf` keep float64
+    (#4789), and quantized products accumulate more precisely (#4803).
+  - **Random numbers.** The unseeded default key differs from thread to thread (#4857). A seeded draw's bits come
+    from the same generator.
+  - **Memory and streams.** A buffer the caller owns is no longer wired (#4883). A checkpointed function's gradients
+    wait for one another (#4907). `depends` places its zeros on the operation's own stream.
+  - **A second GPU queue, on core 0.32.2 only (read in the source).** mlx-swift runs on a stream of its own, so a core
+    operation that names no stream lands on the thread's default one, a second queue. #4746 in core 0.32.5 names the
+    stream in each place below.
+    - A gradient copied every evaluated parameter there, and `depends` made its zeros there. A parameter now shares its
+      buffer, with no copy.
+    - `gather` and `scatter` broadcast their indices there when two or more differ in shape. mlx-swift passes the
+      `0...` of `x[0..., rows]` as an index of its own, so that subscript does it. `resizeBilinear` is built from such
+      subscripts, and image inference through it used both queues. `take(_:axis:)` passes one index and does not.
+    - The first queue then waits for the second, and the second for the first. Core 0.32.3 also changed what a fence
+      waits for, the count of the array it needs in place of the latest count (#4552).
+    - **The timeout it goes with (measured 2026-12-26).** `testASeedMirrorsAndCutsThePictureWithItsMatte` builds a
+      picture through `resizeBilinear`, with no gradient. Alone in a process, with the pins alternating, it ended with
+      "Caused GPU Timeout Error" in 5 of 55 runs on core 0.32.2 and in 0 of 55 on the pinned commit. At equal rates all
+      five fall on the old pin about 1 time in 32. On the old pin a recorder showed the second queue holding only
+      index broadcasts, and the gathers waiting for them.
+    - The runs do not separate #4746 from #4552. No timeout is recorded on `main` itself, and the Wan training
+      timeouts are not measured on this commit.
+  - **mlx-swift.** `compile` keeps one cache per calling thread, so a compiled function is traced again on each
+    thread that calls it. The compiled Qwen3.5 decode step is such a function. `compile(inputs:)` no longer returns a
+    `@Sendable` function, and a custom function's closures must be `@Sendable`.
+    `eval` holds its lock only while it encodes and waits outside it. A bfloat16 scalar is built from
+    its bits, without an `astype`. `Linear.weight` and `bias` are variables. `crossEntropy` and `nllLoss` are right
+    for a class axis other than the last, and `tripletLoss` takes the p-th root.
+  - **Workarounds this may retire.** Each stays until a measurement on core 0.32.5 says otherwise:
+    - `NFKMLXGradientSafeConvolution` and Wav2Vec2's sliced convolution (#4750).
+      `NFKMLXGradientSafeConvolutionTests` prints MLX's own gradient beside the sliced one.
+    - `NFKDemucsConvT1d`'s 1-D operator in training (#4672). Its fault began at 8,192 positions at stride 4, which
+      is position 32,768, one past what 16 bits hold.
+    - `NFKLinear`'s doubled row and the one-row kernel (#4769).
+    - `NFKMLXRowsQuantizedKernel` (#4712, #4787, #4860).
+    - `NFKMLXTrainingCachePolicy/disabledOnGPU`, under the exit condition below.
+    - `upscaleSequence`'s evaluation of each flow pair, if the padding fault caused that failure (#4660).
+  - **Figures that moved (0.33.1 against core 0.32.2, bf16 parity class, 2026-12-26).** 425 of 461 printed lines are
+    identical. The float32 cosines that moved stay at 0.99999999999 or better; Qwen3 32B cut4 moved most, 0.9999999999960
+    to 0.9999999999919. The bf16 summaries that moved: nemotron-3-nano-4b 3.155e-5 to 4.692e-5, pplx-decider-flash 3.58e-6
+    to 9.31e-6, nemotron-nano-9b 9.53e-5 to 1.06e-4, granite-h1b 4.82e-5 to 4.94e-5, nemotron-asr 2.63e-4 to 1.82e-4,
+    qwen3.5-4b 2.97e-5 to 2.16e-5, qwen4-exp-cut2 6.91e-5 to 5.51e-5. MLX's own 128-tap convolution gradient went from
+    cosine 0.880444 to 0.9999999999987 (#4750).
+    These come from the bf16 parity class alone. The other classes were not compared line by line.
+
+- **A gradient never takes MLX's fused attention (2026-12-26).** From core 0.32.4 MLX differentiates
+  `scaledDotProductAttention` with kernels of its own. Core 0.32.5's have four faults:
+  - **8 or fewer query rows end the process.** "the vector kernels do not produce a logsumexp", with no array mask
+    and a shape the vector kernels take. Florence-2's LoRA recipe reached it. ml-explore/mlx#5188 fixes it.
+  - **A view gets another array's gradient, with no error.** The backward applies a contiguous input's buffer offset
+    twice. For batch 1 of 4 the output is right to 1.7e-7, and the query, key, and value gradients are 1.77, 1.75,
+    and 1.52 away, relative. #5223 fixes it. An input the backward copies first, which a transposed one is, has no offset.
+  - **float16 loses accuracy where the cotangent is small** (#5012, in core 0.33.0; not measured here).
+  - **Peaked attention loses accuracy.** The kernel forms the weights as `exp(score − logsumexp)` and takes the row
+    term from the forward's output. In Wav2Vec2's last layer, whose largest weights average 0.75, the query gradient is
+    6.65e-4 from float64 against 9.4e-5 for the separate operations. Separate operations in the kernel's formula give 6.66e-4,
+    and with one softmax for both 9.4e-5. The recipe's gradient cosine fell from 0.99999993 to 0.99987. No upstream fix is known.
+  - **What the package does.** Every model attends through `NFKMLXAttention.scaledDotProductAttention`. It asks MLX
+    whether the thread has an open gradient trace (`NFKMLXIsTracingGradient`) and then runs the separate operations
+    core 0.32.2 ran there; inference keeps MLX's kernel. An app's own loop over a package model is covered too.
+    `NFKMLXAttentionTests` holds the first two cases to float64 and fails on a direct call in the sources.
+    With it, Florence-2's recipe finishes. After one optimizer step, Wav2Vec2's loss is 9.8e-5 from the float64
+    replay's, relative. It was 5.0e-3 on the fused backward, and the bar is 6.4e-4.
+  - **A custom function around the fused forward is no cure.** Its forward runs inside the trace, where MLX still asks
+    the vector kernels for the logsumexp. `MLX_SDPA_VJP_FALLBACK=1` restores MLX's unfused backward for a whole process.
+  - **The query reads mlx's C++.** mlx-c does not report the trace. `NFKMLXGradientTracing.cpp` declares
+    `mlx::core::detail::InTracing::trace_stack` itself, so check it at every pin change.
+- **mlx's debug checks ran in release builds of mlx-swift 0.33.1 (2026-12-26).** From core 0.32.5 every evaluation
+  verifies its buffers unless `NDEBUG` is defined, and 0.33.1 defines it nowhere. Seven release timings, FLUX's decoder
+  to Whisper large-v3's decode step, stayed within 7 % of core 0.32.2. A Qwen3 0.6B decoder at 4 bits fell from
+  94.2 to 60.7 tokens a second, and returned to 91.5 with `NDEBUG` (medians of four runs, M1 Max). mlx-swift#537
+  defines it in release builds, and the pinned commit carries it. In a second session the decoder read 94.8 on core
+  0.32.2, 91.7 on 0.33.1 with `NDEBUG`, and 90.6 on the pinned commit with `NFKMLXAttention`, four runs each.
+  A debug build still runs the checks.
+
 - **A wrong backward pass on the GPU, fixed in mlx core 0.32.0 (2026-09-19, resolved 2026-09-20).**
   Measured on an M1 Max (macOS 26.6.2, Xcode 27, mlx-swift 0.31.6).
   - **The fault is in mlx core and the current release does not have it.** The graph was transcribed
@@ -607,13 +732,11 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
     command. The build takes no source change, and `NFKMLXBufferCacheGradientTests` passes on both
     runtimes. What is still unmeasured on 0.32.x is a training loop with the cache left on, which is
     the condition the trainer default answers to. Measure that before flipping it.
-  - **The exit condition.** mlx-swift's newest tag is 0.31.6, vendoring core 0.31.1. mlx-swift `main`
-    vendors core 0.32.2. `InferKitMLX/Package.swift` has pinned a `main` revision that vendors
-    core 0.32.2 since 2026-09-24. On that pin, run `swift test --filter NFKMLXUpstreamWatchTests`
-    alone in a fresh process, measure a training loop with the cache left on, and make
-    ``NFKMLXTrainingCachePolicy/unchanged`` the trainer default once both report the fault is not
-    observed. The bullets below record the defect as it
-    behaves on core 0.31.1.
+  - **The exit condition.** `InferKitMLX/Package.swift` pinned core 0.32.2 from 2026-09-24 and pins core 0.32.5
+    from 2026-12-26. Run `swift test --filter NFKMLXUpstreamWatchTests` alone in a fresh
+    process, measure a training loop with the cache left on, and make ``NFKMLXTrainingCachePolicy/unchanged`` the
+    trainer default once both report the fault is not observed. The watch on core 0.32.5
+    reports the fault not observed, 20 of 20; the training loop is not measured there. The bullets below record the defect as it behaves on core 0.31.1.
   - **The CPU is the accurate device, arbitrated rather than assumed.** On the smallest graph that
     shows the fault, central finite differences along the CPU gradient's own direction give ratios of
     0.968, 0.9996, and 1.000 at steps of 1e-2, 1e-3, and 1e-4. The norm is 1.42553e-07, returned on
@@ -796,8 +919,7 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
     a training loop needs. The clamp reading above stands as a separate fact about that test's
     conditioning, and is not what made the gradients move.
 - **The GPU backward of a convolution wider than 16 taps returns a wrong input gradient (2026-09-25).**
-  Measured in Python mlx 0.32.2 (the core the package's mlx-swift revision vendors, and the newest
-  release) against the CPU, then confirmed in Swift.
+  Measured in Python mlx 0.32.2 (the core the package pinned until 2026-12-26) against the CPU, then confirmed in Swift.
   - **The fault.** `conv1d`, `conv2d`, and `conv3d` on the GPU compute the gradient with respect to
     their input wrongly when the convolution runs at stride 1 and a kernel axis has 17 or more taps.
     The forward and the weight gradient stay exact. The channel counts that fail follow no rule the
@@ -1040,8 +1162,8 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
   after a warm-up; past 30 s it fails naming the cache, the footprint, and the unowned bytes. Any
   footprint measurement taken after freeing large MLX arrays needs the same check. Its printed line adds
   the start's bytes beside MLX's own.
-- **MLX's GPU error function reads high for arguments from 0.93 to 2 (2026-10-24, mlx-swift's mlx 0.32).**
-  The Metal `erf` takes Norbert Juffa's polynomial and finishes with `-expm1f(r)`. That `expm1f`
+- **MLX's GPU error function reads high for arguments from 0.93 to 2 (2026-10-24, up to core 0.32.4).**
+  Core 0.32.5 fixes it. The Metal `erf` takes Norbert Juffa's polynomial and finishes with `-expm1f(r)`. That `expm1f`
   (`kernels/expm1f.h`) reduces its argument as `fma(j, -6.93145752e-1f, a)`, the high part of `ln 2` alone,
   and drops the low-part step `fma(j, -1.42860677e-6f, f)`. The remainder is off by `|j| · 1.4e-6`.
   - **The readings, in units of 2⁻²⁴ against float64 on a 400,001-point grid.** Mean error +9.0 from 0.928 to
@@ -1073,11 +1195,10 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
     `|x|` exceeds `ln 2 / 2`, by an emulation of the kernel that reproduces the error-function readings above
     bin for bin. The one array call, MetricGAN+'s `expm1(mask * features)`, takes `torchExpm1`, Sleef's
     `expm1f` as torch computes it. Reported upstream as ml-explore/mlx#4765.
-  - **ml-explore/mlx#4780 restores the low-part step (merged 2026-10-31).** The pinned mlx-swift
-    (`9019419`) predates it. Raising the pin past it turns two controls in
-    `testTrainableGELUHoldsFloat32Accuracy` red: MLXNN's `gelu` gradient above 1.4e-7 from float64, and the
-    `erf` mean error above 4 units from 0.94 to 1.25. Each control then needs a form that holds at either
-    version, and the expm1 digest control in the same file is checked again. `torchExpm1` and the GELU
+  - **ml-explore/mlx#4780 restores the low-part step (merged 2026-10-31).** Core 0.32.5
+    has it: MLXNN's `gelu` gradient lands 4.31e-8 from float64, and the `erf` mean error from 0.94 to 1.25 is
+    -0.06 units. `testTrainableGELUHoldsFloat32Accuracy` holds both there, and its control is a gradient four
+    units off. `torchExpm1` and the GELU
     kernels stay, because they reproduce torch's kernels bit for bit and the fixed MLX kernel is a
     different algorithm.
   - **torch 2.13 changed its float32 error function.** From 2.13 on, the exponential inside

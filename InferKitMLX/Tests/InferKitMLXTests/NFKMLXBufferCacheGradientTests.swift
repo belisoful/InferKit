@@ -4,8 +4,8 @@
 //
 //  A GPU backward pass after the first in a process can return a gradient wrong by orders of
 //  magnitude. MLX's Metal buffer cache is involved, and reclaiming it first is the workaround.
-//  The mechanism is not identified. The defect belongs to mlx core, which fixes it in 0.32.0;
-//  mlx-swift 0.31.6 vendors core 0.31.1 and is the newest tag, so the workaround still ships.
+//  The mechanism is not identified. The defect belongs to mlx core, which fixes it in 0.32.0.
+//  The workaround ships until a training loop with the cache left on is measured on the pinned core.
 //  These tests assert the CPU's accuracy and the mitigations, so they pass on either runtime.
 //  The measurements and the minimal reproduction are in
 //  Docs/agent-reference/mlx-runtime-gotchas.md.

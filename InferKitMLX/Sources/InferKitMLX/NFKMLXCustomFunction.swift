@@ -57,7 +57,9 @@ enum NFKMLXCustomFunction {
     static func recomputed(_ module: Module, _ body: @escaping ([MLXArray]) -> [MLXArray]) -> ([MLXArray]) -> [MLXArray] {
         let trainable = module.trainableParameters().flattened()
         let keys = trainable.map(\.0)
-        let forward: ([MLXArray]) -> [MLXArray] = { arrays in
+        // MLX runs these closures on the thread that applies the transform.
+        nonisolated(unsafe) let module = module
+        let forward: @Sendable ([MLXArray]) -> [MLXArray] = { arrays in
             // `update(parameters:)` writes into the arrays the module holds, so the held ones are kept as
             // separate handles.
             let held = module.trainableParameters().flattened().map { ($0.0, sharing($0.1)) }

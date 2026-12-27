@@ -263,8 +263,8 @@ the accelerators, is the open question: both read NO here, so this machine canno
    is what needs rewriting.
 6. Note the OS and the pin. On an OS 27 runtime the NAX gemm and gather kernels are JIT-compiled
    with the system's Metal compiler, and the address-space fix for Metal 4.1 is in mlx core 0.32.1.
-   The companion pins a main revision vendoring core 0.32.2, so that fix is present; a tagged
-   `mlx-swift` carrying core 0.32 did not exist as of 2026-09-21. Record the mlx core version the
+   The companion pins an mlx-swift commit that vendors core 0.32.5, so that fix is present.
+   Record the mlx core version the
    run used, read from `Source/Cmlx/mlx/mlx/version.h` in the checkout, rather than the mlx-swift
    version, because the two have diverged.
 

@@ -4,7 +4,7 @@
 //
 //  The input gradient of a wide stride-1 convolution, computed so the GPU gets it right.
 //
-//  mlx 0.32.2 (the core the package's mlx-swift revision vendors) computes the gradient of `conv1d`,
+//  mlx core 0.32.2 computes the gradient of `conv1d`,
 //  `conv2d`, and `conv3d` with respect to their INPUT wrongly on the GPU when the convolution runs at
 //  stride 1 and a kernel axis has more than 16 taps. The forward and the weight gradient stay exact, and
 //  the CPU is exact. Measured against the CPU on random tensors: a 17-tap `conv1d` at cosine 0.92, a
