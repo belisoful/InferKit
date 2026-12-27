@@ -289,7 +289,7 @@ final class NFKMuScriptorAttention: Module {
         if let cache {
             (k, v) = cache.append(keys: k, values: v)
         }
-        let attended = MLXFast.scaledDotProductAttention(
+        let attended = NFKMLXAttention.scaledDotProductAttention(
             queries: q, keys: k, values: v, scale: 1.0 / sqrt(Float(headDimension)),
             mask: mask.map { $0.asType(q.dtype) })
         return outProjection(attended.transposed(0, 2, 1, 3).reshaped([batch, length, heads * headDimension]))

@@ -1097,7 +1097,7 @@ final class NFKLMAttention: Module {
     func attended(queries: MLXArray, keys: MLXArray, values: MLXArray, mask: MLXArray?, causal: Bool = false) -> MLXArray {
         if rope.placement == .mlx {
             let mode: MLXFast.ScaledDotProductAttentionMaskMode = mask.map { causal ? .causal : .array($0.asType(queries.dtype)) } ?? .none
-            return MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale,
+            return NFKMLXAttention.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale,
                                                      mask: mode)
         }
         // A `.checkpoint`-precision load makes this a bf16 module, and the fused attention refuses

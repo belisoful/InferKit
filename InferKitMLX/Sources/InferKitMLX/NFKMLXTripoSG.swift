@@ -389,7 +389,7 @@ final class NFKTripoSGAttention: Module {
         let scale = 1 / Float(queries.dim(3)).squareRoot()
         return NFKMLXBlockedAttention.applies(to: queries, mask: nil)
             ? NFKMLXBlockedAttention.attention(queries: queries, keys: keys, values: values, scale: scale)
-            : MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: nil)
+            : NFKMLXAttention.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: nil)
     }
 
     /// The attention of heads `[B, H, L, D]` run by run: a shared run of n samples reads its n samples' keys

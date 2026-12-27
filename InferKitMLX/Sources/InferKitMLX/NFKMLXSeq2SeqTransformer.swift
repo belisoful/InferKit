@@ -273,7 +273,7 @@ enum NFKDropout {
     static func attention(queries: MLXArray, keys: MLXArray, values: MLXArray, scale: Float, mask: MLXArray?,
                           rate: Float, active: Bool) -> MLXArray {
         guard active, rate > 0 else {
-            return MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values,
+            return NFKMLXAttention.scaledDotProductAttention(queries: queries, keys: keys, values: values,
                                                      scale: scale, mask: mask)
         }
         return explicitAttention(queries: queries, keys: keys, values: values, scale: scale, mask: mask) {

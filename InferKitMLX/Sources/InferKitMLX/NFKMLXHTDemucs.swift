@@ -421,7 +421,7 @@ final class NFKHTAttention: Module {
             let kept = MLXRandom.bernoulli(MLXArray(keep), weights.shape).asType(weights.dtype)
             out = (weights * kept / keep).matmul(split(v))
         } else {
-            out = MLXFast.scaledDotProductAttention(queries: split(q), keys: split(k), values: split(v),
+            out = NFKMLXAttention.scaledDotProductAttention(queries: split(q), keys: split(k), values: split(v),
                                                     scale: scale, mask: nil)
         }
         let merged = out.transposed(0, 2, 1, 3).reshaped([query.shape[0], query.shape[1], d])

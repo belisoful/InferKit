@@ -151,7 +151,7 @@ final class NFKTrOCRSelfAttention: Module {
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        let attended = MLXFast.scaledDotProductAttention(
+        let attended = NFKMLXAttention.scaledDotProductAttention(
             queries: split(query(x)), keys: split(key(x)), values: split(value(x)),
             scale: 1 / sqrt(Float(headDim)), mask: nil)
         return attended.transposed(0, 2, 1, 3).reshaped([x.dim(0), x.dim(1), heads * headDim])

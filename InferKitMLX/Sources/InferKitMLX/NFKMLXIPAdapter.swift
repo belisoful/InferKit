@@ -139,12 +139,12 @@ public final class NFKMLXIPAdapterAttention: Module {
     public func callAsFunction(_ hidden: MLXArray, text: MLXArray, ipTokens: MLXArray, scale: Float) -> MLXArray {
         let (b, s) = (hidden.dim(0), hidden.dim(1))
         let q = split(toQ(hidden))
-        let textAttn = MLXFast.scaledDotProductAttention(
+        let textAttn = NFKMLXAttention.scaledDotProductAttention(
             queries: q, keys: split(toK(text)), values: split(toV(text)),
-            scale: 1.0 / sqrt(Float(headDim)), mask: .none)
-        let ipAttn = MLXFast.scaledDotProductAttention(
+            scale: 1.0 / sqrt(Float(headDim)), mask: nil)
+        let ipAttn = NFKMLXAttention.scaledDotProductAttention(
             queries: q, keys: split(toKIP[0](ipTokens)), values: split(toVIP[0](ipTokens)),
-            scale: 1.0 / sqrt(Float(headDim)), mask: .none)
+            scale: 1.0 / sqrt(Float(headDim)), mask: nil)
         let merged = (textAttn + scale * ipAttn).transposed(0, 2, 1, 3).reshaped([b, s, heads * headDim])
         return (toOut[0] as! Linear)(merged)
     }

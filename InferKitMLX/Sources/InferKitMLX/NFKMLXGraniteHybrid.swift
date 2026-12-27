@@ -311,11 +311,11 @@ final class NFKGraniteAttention: Module {
             out = NFKReferenceRounding.attention(queries: q, keys: k, values: v, scale: scale,
                                                  mask: NFKMLXLanguageNet.causalMask(length, offset: offset))
         } else if offset == 0 {
-            out = MLXFast.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale, mask: .causal)
+            out = NFKMLXAttention.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale, mask: .causal)
         } else {
             let mask: MLXFast.ScaledDotProductAttentionMaskMode = length == 1
                 ? .none : .array(NFKMLXLanguageNet.causalMask(length, offset: offset).asType(q.dtype))
-            out = MLXFast.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale, mask: mask)
+            out = NFKMLXAttention.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale, mask: mask)
         }
         return outputProjection(out.transposed(0, 2, 1, 3).reshaped([batch, length, headCount * headDimensions]))
     }

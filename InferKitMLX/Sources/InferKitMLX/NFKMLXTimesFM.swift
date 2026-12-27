@@ -186,7 +186,7 @@ final class NFKTimesFMAttention: Module {
         let queryIndex = MLXArray(0 ..< length).reshaped([length, 1]) + offset
         let keyIndex = MLXArray(0 ..< keys.dim(1)).reshaped([1, keys.dim(1)])
         let mask = MLX.where(queryIndex .>= keyIndex, MLXArray(Float(0)), MLXArray(-Float.infinity))
-        let attended = MLXFast.scaledDotProductAttention(
+        let attended = NFKMLXAttention.scaledDotProductAttention(
             queries: queries.transposed(0, 2, 1, 3), keys: keys.transposed(0, 2, 1, 3),
             values: values.transposed(0, 2, 1, 3), scale: 1, mask: .array(mask))
         return out(attended.transposed(0, 2, 1, 3).reshaped([batch, length, width]))

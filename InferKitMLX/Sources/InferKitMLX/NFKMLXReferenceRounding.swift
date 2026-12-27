@@ -78,9 +78,8 @@ enum NFKReferenceRounding {
 
     /// torch's exact `gelu`, `x · 0.5 · (1 + erf(x · √½))`, with the error function torch's CPU kernels compute.
     /// A half-precision input takes ``torchGELU(_:)``, formed in float32 and rounded once. A float32 input takes
-    /// ``torchTrainableGELU(_:)``, whose gradient is torch's `GeluBackward`. MLX's GPU error function reads high
-    /// for arguments from 0.93 to 2, so MLXNN's `gelu` lands 2.0e-7 from float64 where torch's lands 8.8e-8, and
-    /// at float16 its GELU rounds apart from torch's.
+    /// ``torchTrainableGELU(_:)``, whose gradient is torch's `GeluBackward`. MLXNN's `gelu` computes
+    /// another error function, and at float16 rounds apart from torch's.
     static func gelu(_ x: MLXArray) -> MLXArray {
         guard isReduced(x) else { return torchTrainableGELU(x) }
         return torchGELU(x)
@@ -262,7 +261,7 @@ enum NFKReferenceRounding {
     static func float32FlashAttention(queries: MLXArray, keys: MLXArray, values: MLXArray, scale: Float,
                                       mask: MLXArray?, keyBlock: Int = 512) -> MLXArray {
         guard NFKMLXHalfPrecision.arithmetic == .reference else {
-            return MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: mask)
+            return NFKMLXAttention.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: mask)
         }
         return torchFlashBlocks(queries: queries, keys: keys, values: values, scale: scale, mask: mask, keyBlock: keyBlock)
     }
@@ -334,7 +333,7 @@ enum NFKReferenceRounding {
         let fused = rows <= 8 || (width == values.dim(-1) && fusedAttentionHeadWidths.contains(width))
         let rowBytes = queries.shape.dropLast(2).reduce(1, *) * keys.dim(-2) * MemoryLayout<Float>.size
         guard !fused, rows * rowBytes > NFKMLXOrderedBlocks.pieceBytes else {
-            return MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values,
+            return NFKMLXAttention.scaledDotProductAttention(queries: queries, keys: keys, values: values,
                                                      scale: scale, mask: mask)
         }
         let batch = queries.shape.dropLast(2).reduce(1, *)
@@ -342,7 +341,7 @@ enum NFKReferenceRounding {
                                                 outputsPerItem: batch * keys.dim(-2), batch * values.dim(-1))
         return NFKMLXOrderedBlocks.concatenating(pieces, axis: queries.ndim - 2) { block, ordered in
             let blockMask = mask.map { $0.ndim >= 2 && $0.dim(-2) == rows ? $0[.ellipsis, block, 0...] : $0 }
-            return MLXFast.scaledDotProductAttention(queries: ordered(queries[.ellipsis, block, 0...]), keys: keys,
+            return NFKMLXAttention.scaledDotProductAttention(queries: ordered(queries[.ellipsis, block, 0...]), keys: keys,
                                                      values: values, scale: scale, mask: blockMask)
         }
     }
@@ -361,7 +360,7 @@ enum NFKReferenceRounding {
     /// type, then the product with the values at that type. A float32 input takes the fused kernel.
     static func upcastAttention(queries: MLXArray, keys: MLXArray, values: MLXArray, scale: Float) -> MLXArray {
         guard isReduced(queries) else {
-            return MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: nil)
+            return NFKMLXAttention.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: nil)
         }
         let scores = matmul(queries.asType(.float32), keys.asType(.float32).swappedAxes(-1, -2)) * scale
         return matmul(softmaxProbabilities(scores).asType(queries.dtype), values)
@@ -472,7 +471,7 @@ enum NFKReferenceRounding {
     static func attention(queries: MLXArray, keys: MLXArray, values: MLXArray, scale: Float,
                           mask: MLXArray?, softcap: Float = 0, halfSoftmax: Bool = false) -> MLXArray {
         guard isReduced(queries) || softcap > 0 else {
-            return MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values,
+            return NFKMLXAttention.scaledDotProductAttention(queries: queries, keys: keys, values: values,
                                                      scale: scale, mask: mask)
         }
         let groups = queries.dim(1) / keys.dim(1)

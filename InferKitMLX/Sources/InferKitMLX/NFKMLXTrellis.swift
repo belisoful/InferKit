@@ -125,7 +125,7 @@ enum NFKTrellisAttention {
         let scale = 1 / Float(width).squareRoot()
         let out = NFKMLXBlockedAttention.applies(to: queries, mask: nil)
             ? NFKMLXBlockedAttention.attention(queries: queries, keys: keys, values: values, scale: scale)
-            : MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: nil)
+            : NFKMLXAttention.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: nil)
         return out.transposed(0, 2, 1, 3).reshaped([batch, length, heads * width])
     }
 

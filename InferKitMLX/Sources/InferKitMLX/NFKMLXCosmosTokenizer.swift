@@ -170,9 +170,9 @@ final class NFKCosmosAttention2D: Module {
         let (b, h, w, c) = (x.shape[0], x.shape[1], x.shape[2], x.shape[3])
         let normed = norm(x)
         func heads(_ t: MLXArray) -> MLXArray { t.reshaped([b, 1, h * w, c]) }
-        let attended = MLXFast.scaledDotProductAttention(
+        let attended = NFKMLXAttention.scaledDotProductAttention(
             queries: heads(q(normed)), keys: heads(k(normed)), values: heads(v(normed)),
-            scale: 1 / Float(c).squareRoot(), mask: .none)
+            scale: 1 / Float(c).squareRoot(), mask: nil)
         return x + projOut(attended.reshaped([b, h, w, c]))
     }
 }
@@ -508,15 +508,15 @@ final class NFKCosmosAttention3D: Module {
             func sequences(_ y: MLXArray) -> MLXArray {
                 y.transposed(0, 2, 3, 1, 4).reshaped([b * h * w, 1, t, c])
             }
-            attended = MLXFast.scaledDotProductAttention(
+            attended = NFKMLXAttention.scaledDotProductAttention(
                 queries: sequences(q(normed)), keys: sequences(k(normed)), values: sequences(v(normed)),
                 scale: scale, mask: .causal)
                 .reshaped([b, h, w, t, c]).transposed(0, 3, 1, 2, 4)
         } else {
             func frames(_ y: MLXArray) -> MLXArray { y.reshaped([b * t, 1, h * w, c]) }
-            attended = MLXFast.scaledDotProductAttention(
+            attended = NFKMLXAttention.scaledDotProductAttention(
                 queries: frames(q(normed)), keys: frames(k(normed)), values: frames(v(normed)),
-                scale: scale, mask: .none)
+                scale: scale, mask: nil)
                 .reshaped([b, t, h, w, c])
         }
         return x + projOut(attended)

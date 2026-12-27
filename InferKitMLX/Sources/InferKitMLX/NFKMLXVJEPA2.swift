@@ -172,7 +172,7 @@ final class NFKVJEPA2Attention: Module {
         let v = split(value(x))
         q = applyRotary(q, rotary)
         k = applyRotary(k, rotary)
-        let attended = MLXFast.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale, mask: .none)
+        let attended = NFKMLXAttention.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale, mask: nil)
         let merged = attended.transposed(0, 2, 1, 3).reshaped([x.dim(0), x.dim(1), heads * headDim])
         return proj(merged)
     }
@@ -296,7 +296,7 @@ final class NFKVJEPA2Encoder: Module {
 private func vjepa2Attention(_ q: MLXArray, _ k: MLXArray, _ v: MLXArray, heads: Int) -> MLXArray {
     let headDim = q.dim(2) / heads
     func split(_ t: MLXArray) -> MLXArray { t.reshaped([t.dim(0), t.dim(1), heads, headDim]).transposed(0, 2, 1, 3) }
-    let attended = MLXFast.scaledDotProductAttention(queries: split(q), keys: split(k), values: split(v),
+    let attended = NFKMLXAttention.scaledDotProductAttention(queries: split(q), keys: split(k), values: split(v),
                                                      scale: 1 / sqrt(Float(headDim)), mask: nil)
     return attended.transposed(0, 2, 1, 3).reshaped([q.dim(0), q.dim(1), q.dim(2)])
 }

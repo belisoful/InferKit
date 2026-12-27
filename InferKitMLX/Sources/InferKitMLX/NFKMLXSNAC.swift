@@ -130,7 +130,7 @@ final class NFKSNACLocalAttention: Module {
         let (cosTable, sinTable) = rotary()
         q = q * cosTable + Self.rotateHalf(q) * sinTable
         k = k * cosTable + Self.rotateHalf(k) * sinTable
-        let attended = MLXFast.scaledDotProductAttention(
+        let attended = NFKMLXAttention.scaledDotProductAttention(
             queries: q.reshaped([b, heads, windows * window, headDim]).reshaped([b * heads, windows, window, headDim]),
             keys: k.reshaped([b * heads, windows, window, headDim]),
             values: v.reshaped([b * heads, windows, window, headDim]),

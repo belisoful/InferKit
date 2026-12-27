@@ -498,7 +498,7 @@ final class NFKRTDetrMultiheadAttention: Module {
         let q = split(qProj(withPos))
         let k = split(kProj(withPos))
         let v = split(vProj(hidden))
-        let attn = MLXFast.scaledDotProductAttention(
+        let attn = NFKMLXAttention.scaledDotProductAttention(
             queries: q, keys: k, values: v, scale: 1.0 / sqrt(Float(headDim)), mask: mask.map { .array($0) } ?? .none)
         let merged = attn.transposed(0, 2, 1, 3).reshaped([b, n, heads * headDim])
         return outProj(merged)

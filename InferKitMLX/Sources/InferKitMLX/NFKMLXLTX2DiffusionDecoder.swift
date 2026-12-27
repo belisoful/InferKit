@@ -233,7 +233,7 @@ func ltx2WindowedAttention(_ q: MLXArray, _ k: MLXArray, _ v: MLXArray, timeMask
                 .&& colMask.reshaped([1, count, 1, 1, cols.block, 1, 1, cols.box])
             let laid = broadcast(mask.reshaped([maskBatch, count, 1, queries, keys]),
                                  to: [batch, count, 1, queries, keys]).reshaped([batch * count, 1, queries, keys])
-            let out = MLXFast.scaledDotProductAttention(queries: qg, keys: kg, values: vg, scale: 1, mask: laid)
+            let out = NFKMLXAttention.scaledDotProductAttention(queries: qg, keys: kg, values: vg, scale: 1, mask: laid)
             pieces.append(out.reshaped([batch, count, heads, frames, rows.block, cols.block, depth])
                 .transposed(0, 3, 4, 1, 5, 2, 6)
                 .reshaped([batch, frames, rows.block, count * cols.block, heads * depth]))

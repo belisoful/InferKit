@@ -110,7 +110,7 @@ final class NFKPixtralAttention: Module {
         queries = applyRotary(queries, cos: cos, sin: sin)
         keys = applyRotary(keys, cos: cos, sin: sin)
 
-        let attention = MLXFast.scaledDotProductAttention(
+        let attention = NFKMLXAttention.scaledDotProductAttention(
             queries: queries.expandedDimensions(axis: 0), keys: keys.expandedDimensions(axis: 0),
             values: values.expandedDimensions(axis: 0), scale: scale, mask: nil)[0]
         return outputProjection(attention.transposed(1, 0, 2).reshaped([length, heads * headDimensions]))

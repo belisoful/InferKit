@@ -240,7 +240,7 @@ final class NFKS3FSMNAttention: Module {
         let k = MLXFast.RoPE(split(key(x)), dimensions: rotaryDimensions, traditional: false,
                              base: rotaryBase, scale: 1, offset: 0)
         // The reference scales both q and k by headDim^-0.25, which is one scale of headDim^-0.5.
-        let attended = MLXFast.scaledDotProductAttention(queries: q, keys: k, values: split(v),
+        let attended = NFKMLXAttention.scaledDotProductAttention(queries: q, keys: k, values: split(v),
                                                          scale: 1 / sqrt(Float(headDim)), mask: nil)
         let merged = attended.transposed(0, 2, 1, 3).reshaped([batch, length, width])
         return out(merged) + memory

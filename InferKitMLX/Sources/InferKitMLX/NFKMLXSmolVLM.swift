@@ -165,7 +165,7 @@ final class NFKSigLIPAttention: Module {
         } else if NFKReferenceRounding.isReduced(queries) {
             attention = NFKReferenceRounding.attention(queries: queries, keys: keys, values: values, scale: scale, mask: mask)
         } else {
-            attention = MLXFast.scaledDotProductAttention(
+            attention = NFKMLXAttention.scaledDotProductAttention(
                 queries: queries, keys: keys, values: values, scale: scale, mask: mask.map { $0.asType(queries.dtype) })
         }
         return outputProjection(attention.transposed(0, 2, 1, 3).reshaped([batch, length, heads * headDimensions]))

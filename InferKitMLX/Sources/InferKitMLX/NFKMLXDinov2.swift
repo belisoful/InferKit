@@ -141,7 +141,7 @@ final class NFKDinov2Attention: Module {
         let (queries, keys, values) = (split(attention.query(x)), split(attention.key(x)), split(attention.value(x)))
         let scale = 1 / Float(headWidth).squareRoot()
         let attended = NFKReferenceRounding.isReduced(x)
-            ? MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: nil)
+            ? NFKMLXAttention.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: nil)
             : NFKReferenceRounding.float32FlashAttention(queries: queries, keys: keys, values: values, scale: scale, mask: nil)
         return output.dense(attended.transposed(0, 2, 1, 3).reshaped([batch, length, width]))
     }

@@ -132,7 +132,7 @@ final class NFKDeepSeekVisionAttention: Module {
         func headMajor(_ t: MLXArray) -> MLXArray { t.transposed(1, 0, 2).expandedDimensions(axis: 0) }
         let attended: MLXArray
         if x.dtype == .float32 {
-            attended = MLXFast.scaledDotProductAttention(
+            attended = NFKMLXAttention.scaledDotProductAttention(
                 queries: headMajor(queries), keys: headMajor(keys), values: headMajor(values),
                 scale: scale, mask: nil)
         } else {
@@ -140,7 +140,7 @@ final class NFKDeepSeekVisionAttention: Module {
             // backend's. This computes torch's own definition, its MATH backend: widened to
             // float32, the scale split as its square root on queries and keys, rounded once.
             let root = scale.squareRoot()
-            attended = MLXFast.scaledDotProductAttention(
+            attended = NFKMLXAttention.scaledDotProductAttention(
                 queries: headMajor(queries.asType(.float32) * root),
                 keys: headMajor(keys.asType(.float32) * root),
                 values: headMajor(values.asType(.float32)), scale: 1, mask: nil).asType(x.dtype)

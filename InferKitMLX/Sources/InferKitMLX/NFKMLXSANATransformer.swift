@@ -178,7 +178,7 @@ final class NFKSANACrossAttention: Module {
         let k = toK(context).reshaped([lc, heads, headDim]).transposed(1, 0, 2).expandedDimensions(axis: 0)
         let v = toV(context).reshaped([lc, heads, headDim]).transposed(1, 0, 2).expandedDimensions(axis: 0)
         let scale = 1.0 / sqrt(Float(headDim))
-        let out = MLXFast.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale, mask: .none)
+        let out = NFKMLXAttention.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale, mask: nil)
         let merged = out[0].transposed(1, 0, 2).reshaped([n, heads * headDim])
         return (toOut[0] as! Linear)(merged)
     }

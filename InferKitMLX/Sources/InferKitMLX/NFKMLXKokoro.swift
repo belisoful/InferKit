@@ -197,9 +197,9 @@ final class NFKKokoroAlbertAttention: Module {
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
         let (b, n) = (x.dim(0), x.dim(1))
-        let attended = MLXFast.scaledDotProductAttention(
+        let attended = NFKMLXAttention.scaledDotProductAttention(
             queries: split(query(x)), keys: split(key(x)), values: split(value(x)),
-            scale: 1.0 / sqrt(Float(headDim)), mask: .none)
+            scale: 1.0 / sqrt(Float(headDim)), mask: nil)
         let merged = attended.transposed(0, 2, 1, 3).reshaped([b, n, heads * headDim])
         return norm(x + dense(merged))
     }

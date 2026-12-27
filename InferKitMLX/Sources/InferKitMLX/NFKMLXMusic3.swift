@@ -440,7 +440,7 @@ final class NFKMusic3DiTAttention: Module {
                     cosines: cosines, sines: sines).transposed(0, 2, 1, 3)
         }
         let values = toV(x).reshaped([batch, length, heads, headDimensions]).transposed(0, 2, 1, 3)
-        let attended = MLXFast.scaledDotProductAttention(
+        let attended = NFKMLXAttention.scaledDotProductAttention(
             queries: split(toQ(x)), keys: split(toK(x)), values: values,
             scale: 1 / sqrt(Float(headDimensions)), mask: nil)
         return toOut[0](attended.transposed(0, 2, 1, 3).reshaped([batch, length, heads * headDimensions]))

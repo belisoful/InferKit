@@ -145,8 +145,8 @@ final class NFKSAM3Attention: Module {
         let queries = rotary(split(qProj))
         let keys = rotary(split(kProj))
         let values = split(vProj)
-        let attended = MLXFast.scaledDotProductAttention(
-            queries: queries, keys: keys, values: values, scale: 1 / sqrt(Float(headDim)), mask: .none)
+        let attended = NFKMLXAttention.scaledDotProductAttention(
+            queries: queries, keys: keys, values: values, scale: 1 / sqrt(Float(headDim)), mask: nil)
         return oProj(attended.transposed(0, 2, 1, 3).reshaped([batch, height, width, heads * headDim]))
     }
 }
@@ -520,7 +520,7 @@ final class NFKSAM3TextAttention: Module {
         func split(_ projection: Linear) -> MLXArray {
             projection(x).reshaped([batch, tokens, heads, headDim]).transposed(0, 2, 1, 3)
         }
-        let attended = MLXFast.scaledDotProductAttention(
+        let attended = NFKMLXAttention.scaledDotProductAttention(
             queries: split(qProj), keys: split(kProj), values: split(vProj),
             scale: 1 / sqrt(Float(headDim)), mask: mask.map { .array($0) } ?? .none)
         return outProj(attended.transposed(0, 2, 1, 3).reshaped([batch, tokens, heads * headDim]))

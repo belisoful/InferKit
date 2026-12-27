@@ -127,7 +127,7 @@ final class NFKModernBertAttention: Module {
         keys = MLXFast.RoPE(keys, dimensions: headDimensions, traditional: false, base: base, scale: 1, offset: 0)
 
         let mask = global ? globalMask : localMask
-        let attention = MLXFast.scaledDotProductAttention(
+        let attention = NFKMLXAttention.scaledDotProductAttention(
             queries: queries, keys: keys, values: values, scale: scale,
             mask: mask.map { $0.asType(queries.dtype) })
         return wo(attention.transposed(0, 2, 1, 3).reshaped([batch, length, heads * headDimensions]))

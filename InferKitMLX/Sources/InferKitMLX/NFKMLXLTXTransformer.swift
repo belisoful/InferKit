@@ -207,7 +207,7 @@ final class NFKLTXAttention: Module {
         let scale = 1 / sqrt(Float(headDim))
         let attended = NFKMLXBlockedAttention.applies(to: queries, mask: bias)
             ? NFKMLXBlockedAttention.attention(queries: queries, keys: keys, values: values, scale: scale, mask: bias)
-            : MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: bias)
+            : NFKMLXAttention.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: bias)
         let merged = attended.transposed(0, 2, 1, 3).reshaped([x.shape[0], x.shape[1], heads * headDim])
         return toOut[0](merged)
     }

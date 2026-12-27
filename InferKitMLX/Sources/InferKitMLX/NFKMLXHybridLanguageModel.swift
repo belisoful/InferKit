@@ -286,7 +286,7 @@ final class NFKHybridAttention: Module {
         if cache != nil && NFKMLXHalfPrecision.arithmetic == .fast {
             // Generation through the cache takes MLX's fused attention, which reads the grouped keys and values
             // once; the eager form spreads them to every query head on every step.
-            attended = MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale,
+            attended = NFKMLXAttention.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale,
                                                          mask: mask.map { .array($0.asType(queries.dtype)) } ?? .none)
         } else if c.halfPrecisionAttention == .sdpaMath && NFKReferenceRounding.isReduced(queries) {
             // transformers repeats each key and value head for its group of query heads before the SDPA call.

@@ -97,7 +97,7 @@ final class NFKT3AttentionBlock: Module {
             t.reshaped([batch, t.dim(1), heads, headDim]).transposed(0, 2, 1, 3)
         }
         let normed2 = norm(x2)
-        let attended = MLXFast.scaledDotProductAttention(
+        let attended = NFKMLXAttention.scaledDotProductAttention(
             queries: split(toQuery(norm(x1))), keys: split(toKey(normed2)), values: split(toValue(normed2)),
             scale: 1 / sqrt(Float(headDim)), mask: nil)
         let merged = attended.transposed(0, 2, 1, 3).reshaped([batch, x1.dim(1), width])

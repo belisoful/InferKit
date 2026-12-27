@@ -110,7 +110,7 @@ final class NFKQwen25VLVisionBlock: Module {
                                                       values: v[0..., 0..., run], scale: scale, mask: nil)
             }, axis: 2)
         } else {
-            attended = MLXFast.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale,
+            attended = NFKMLXAttention.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale,
                                                          mask: mask.map { .array($0) } ?? .none)
         }
         let h = x + attention.proj(attended[0].transposed(1, 0, 2).reshaped([tokens, width]))

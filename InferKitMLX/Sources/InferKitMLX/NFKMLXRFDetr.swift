@@ -399,8 +399,8 @@ final class NFKRFDetrDinov2SelfAttention: Module {
     func callAsFunction(_ x: MLXArray) -> MLXArray {
         let (b, n) = (x.dim(0), x.dim(1))
         let q = split(query(x)), k = split(key(x)), v = split(value(x))
-        let attn = MLXFast.scaledDotProductAttention(
-            queries: q, keys: k, values: v, scale: 1.0 / sqrt(Float(headDim)), mask: .none)
+        let attn = NFKMLXAttention.scaledDotProductAttention(
+            queries: q, keys: k, values: v, scale: 1.0 / sqrt(Float(headDim)), mask: nil)
         return attn.transposed(0, 2, 1, 3).reshaped([b, n, heads * headDim])
     }
 }
@@ -721,8 +721,8 @@ final class NFKRFDetrSelfAttention: Module {
         let (b, n) = (hidden.dim(0), hidden.dim(1))
         let withPos = hidden + position
         let q = split(qProj(withPos)), k = split(kProj(withPos)), v = split(vProj(hidden))
-        let attn = MLXFast.scaledDotProductAttention(
-            queries: q, keys: k, values: v, scale: 1.0 / sqrt(Float(headDim)), mask: .none)
+        let attn = NFKMLXAttention.scaledDotProductAttention(
+            queries: q, keys: k, values: v, scale: 1.0 / sqrt(Float(headDim)), mask: nil)
         return oProj(attn.transposed(0, 2, 1, 3).reshaped([b, n, heads * headDim]))
     }
 }

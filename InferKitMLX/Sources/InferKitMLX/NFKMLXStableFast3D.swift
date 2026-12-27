@@ -132,7 +132,7 @@ final class NFKSF3DDinoSelfAttention: Module {
         let (batch, tokens, width) = (x.dim(0), x.dim(1), x.dim(2))
         let headDim = width / heads
         func split(_ t: MLXArray) -> MLXArray { t.reshaped([batch, tokens, heads, headDim]).transposed(0, 2, 1, 3) }
-        let attended = MLXFast.scaledDotProductAttention(queries: split(query(x)), keys: split(key(x)), values: split(value(x)),
+        let attended = NFKMLXAttention.scaledDotProductAttention(queries: split(query(x)), keys: split(key(x)), values: split(value(x)),
                                                          scale: 1 / sqrtf(Float(headDim)), mask: nil)
         return attended.transposed(0, 2, 1, 3).reshaped([batch, tokens, width])
     }
@@ -292,7 +292,7 @@ final class NFKSF3DAttention: Module {
         let v = wv(context).reshaped([batch, keys, heads, headDim]).transposed(0, 2, 1, 3)
         // The fused kernel holds no queries × keys score matrix: the triplane stream's 27,648 queries over
         // 3,089 latents would take 5.5 GB at float32.
-        let attended = MLXFast.scaledDotProductAttention(queries: q, keys: k, values: v, scale: 1 / sqrtf(Float(headDim)), mask: nil)
+        let attended = NFKMLXAttention.scaledDotProductAttention(queries: q, keys: k, values: v, scale: 1 / sqrtf(Float(headDim)), mask: nil)
         return proj(attended.transposed(0, 2, 1, 3).reshaped([batch, queries, width]))
     }
 }

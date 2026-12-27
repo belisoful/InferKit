@@ -601,7 +601,7 @@ final class NFKGraniteTextAttention: Module {
         let out = NFKReferenceRounding.isReduced(q)
             ? NFKReferenceRounding.attention(queries: q, keys: k, values: v, scale: scale,
                                            mask: NFKMLXLanguageNet.causalMask(length, offset: 0))
-            : MLXFast.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale, mask: .causal)
+            : NFKMLXAttention.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale, mask: .causal)
         return outputProjection(out.transposed(0, 2, 1, 3).reshaped([batch, length, headCount * headDimensions]))
     }
 
@@ -620,7 +620,7 @@ final class NFKGraniteTextAttention: Module {
         if NFKReferenceRounding.isReduced(q) {
             out = NFKReferenceRounding.attention(queries: q, keys: k, values: v, scale: scale, mask: mask)
         } else {
-            out = MLXFast.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale,
+            out = NFKMLXAttention.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale,
                                                     mask: mask.map { .array($0) } ?? .none)
         }
         return outputProjection(out.transposed(0, 2, 1, 3).reshaped([batch, length, headCount * headDimensions]))

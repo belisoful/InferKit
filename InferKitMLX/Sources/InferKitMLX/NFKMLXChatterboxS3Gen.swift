@@ -677,7 +677,7 @@ final class NFKS3EstimatorAttention: Module {
         let (batch, length) = (x.dim(0), x.dim(1))
         func split(_ t: MLXArray) -> MLXArray { t.reshaped([batch, length, heads, -1]).transposed(0, 2, 1, 3) }
         let q = split(toQ(x)), k = split(toK(x)), v = split(toV(x))
-        let attended = MLXFast.scaledDotProductAttention(queries: q, keys: k, values: v,
+        let attended = NFKMLXAttention.scaledDotProductAttention(queries: q, keys: k, values: v,
                                                          scale: 1 / sqrt(Float(q.dim(3))), mask: nil)
         return toOut(attended.transposed(0, 2, 1, 3).reshaped([batch, length, -1]))
     }

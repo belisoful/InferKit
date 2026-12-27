@@ -230,7 +230,7 @@ final class NFKQwen3TTSCodecAttention: Module {
         func heads(_ v: MLXArray) -> MLXArray { v.reshaped([b, t, headCount, headDimension]).transposed(0, 2, 1, 3) }
         let q = rope(heads(query(x)))
         let k = rope(heads(key(x)))
-        let attended = MLXFast.scaledDotProductAttention(queries: q, keys: k, values: heads(value(x)),
+        let attended = NFKMLXAttention.scaledDotProductAttention(queries: q, keys: k, values: heads(value(x)),
                                                          scale: pow(Float(headDimension), -0.5), mask: .array(mask))
         return output(attended.transposed(0, 2, 1, 3).reshaped([b, t, -1]))
     }

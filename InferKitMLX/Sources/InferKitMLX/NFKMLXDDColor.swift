@@ -281,7 +281,7 @@ final class NFKDDColorAttention: Module {
         let k = split(project(key, 1))
         let v = split(project(value, 2))
         let scale = 1.0 / sqrtf(Float(headDimensions))
-        let context = MLXFast.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale, mask: nil)
+        let context = NFKMLXAttention.scaledDotProductAttention(queries: q, keys: k, values: v, scale: scale, mask: nil)
         let merged = context.transposed(0, 2, 1, 3).reshaped([query.shape[0], width])
         return outProj(merged).reshaped([query.shape[0], 1, width])
     }

@@ -135,7 +135,7 @@ final class NFKApolloRoformer: Module {
         let q = rotated(projected[0..., 0..., 0..., ..<headDimension])
         let k = rotated(projected[0..., 0..., 0..., headDimension ..< 2 * headDimension])
         let v = projected[0..., 0..., 0..., (2 * headDimension)...]
-        let attended = MLXFast.scaledDotProductAttention(queries: q, keys: k, values: v,
+        let attended = NFKMLXAttention.scaledDotProductAttention(queries: q, keys: k, values: v,
                                                          scale: 1 / Float(headDimension).squareRoot(), mask: nil)
         let merged = attended.transposed(0, 2, 1, 3).reshaped([b, s, n])
         let residual = output(merged) + input

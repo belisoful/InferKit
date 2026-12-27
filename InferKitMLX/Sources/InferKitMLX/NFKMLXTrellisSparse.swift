@@ -400,7 +400,7 @@ final class NFKTrellisWindowedAttention: Module {
         let windows = take(qkv, partition.gather.reshaped([-1]), axis: 0)
             .reshaped([partition.windows, partition.length, 3, heads, headWidth])
         func part(_ index: Int) -> MLXArray { windows[0..., 0..., index].transposed(0, 2, 1, 3) }
-        let attended = MLXFast.scaledDotProductAttention(queries: part(0), keys: part(1), values: part(2),
+        let attended = NFKMLXAttention.scaledDotProductAttention(queries: part(0), keys: part(1), values: part(2),
                                                          scale: 1 / Float(headWidth).squareRoot(), mask: partition.mask)
         let rows = attended.transposed(0, 2, 1, 3).reshaped([partition.windows * partition.length, width])
         return toOut(take(rows, partition.scatter, axis: 0))

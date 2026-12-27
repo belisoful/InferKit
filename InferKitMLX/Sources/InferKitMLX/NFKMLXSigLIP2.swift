@@ -193,7 +193,7 @@ final class NFKSigLIP2ProbeAttention: Module {
             attended = matmul(NFKReferenceRounding.halfSoftmax(scores, fast: softmax(scores, axis: -1, precise: true)),
                               split(v, length))
         } else {
-            attended = MLXFast.scaledDotProductAttention(
+            attended = NFKMLXAttention.scaledDotProductAttention(
                 queries: split(q, 1), keys: split(k, length), values: split(v, length), scale: scale, mask: nil)
         }
         return outProj(attended.transposed(0, 2, 1, 3).reshaped([batch, 1, hidden]))

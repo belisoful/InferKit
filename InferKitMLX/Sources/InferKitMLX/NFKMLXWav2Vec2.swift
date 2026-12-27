@@ -306,9 +306,9 @@ final class NFKWav2Vec2Attention: Module {
         let (batch, length, width) = (x.dim(0), x.dim(1), x.dim(2))
         let headDimension = width / heads
         func split(_ t: MLXArray) -> MLXArray { t.reshaped([batch, length, heads, headDimension]).transposed(0, 2, 1, 3) }
-        let attended = MLXFast.scaledDotProductAttention(
+        let attended = NFKMLXAttention.scaledDotProductAttention(
             queries: split(qProj(x)), keys: split(kProj(x)), values: split(vProj(x)),
-            scale: 1 / Float(headDimension).squareRoot(), mask: .none)
+            scale: 1 / Float(headDimension).squareRoot(), mask: nil)
         return outProj(attended.transposed(0, 2, 1, 3).reshaped([batch, length, width]))
     }
 }

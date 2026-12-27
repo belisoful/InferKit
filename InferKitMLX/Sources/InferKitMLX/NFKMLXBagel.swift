@@ -408,7 +408,7 @@ final class NFKBagelAttention: Module {
             attention = NFKReferenceRounding.flashAttention2(queries: stackedQueries, keys: allKeys, values: allValues,
                                                              mask: mask)
         } else {
-            attention = MLXFast.scaledDotProductAttention(queries: stackedQueries, keys: allKeys, values: allValues,
+            attention = NFKMLXAttention.scaledDotProductAttention(queries: stackedQueries, keys: allKeys, values: allValues,
                                                           scale: scale, mask: causal && length > 1 ? .causal : .none)
         }
         let merged = attention.squeezed(axis: 0).transposed(1, 0, 2).reshaped([length, heads * headDimensions])

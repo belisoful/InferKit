@@ -298,7 +298,7 @@ final class NFKGemma3nVisionMultiQuery: Module {
         // key head takes torch's MATH kernel.
         let attended = NFKReferenceRounding.isReduced(queries)
             ? NFKReferenceRounding.mathAttention(queries: queries, keys: keys, values: values, scale: scale, mask: nil)
-            : MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: nil)
+            : NFKMLXAttention.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: nil)
         return output(attended.transposed(0, 2, 1, 3).reshaped([batch, height, width, heads * keyDimensions]))
     }
 }

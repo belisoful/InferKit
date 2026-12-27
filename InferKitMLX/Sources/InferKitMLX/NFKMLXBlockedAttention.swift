@@ -3,7 +3,7 @@ import MLXFast
 
 /// Attention whose forward and backward each hold one block of queries' scores at a time.
 ///
-/// Under a gradient, MLX's `scaledDotProductAttention` runs unfused on Metal in both directions, so a
+/// Under a gradient, ``NFKMLXAttention`` runs separate operations in both directions, so a
 /// training step holds whole `[B, H, N, N]` score matrices: 2.9 GB each at float32 for Wan 2.1 1.3B's
 /// 7,800 tokens of a 17-frame 480 × 832 clip. This function is a custom function with the same value:
 /// its forward attends one query block at a time, and its backward recomputes each block's softmax over
@@ -80,12 +80,12 @@ enum NFKMLXBlockedAttention {
                 let (q, k, v) = (arrays[0], arrays[1], arrays[2])
                 var attended = [MLXArray]()
                 for block in blocks {
-                    // Under a gradient MLX attends unfused; each block waits on the one before it, so only one
+                    // Under a gradient the attention is unfused; each block waits on the one before it, so only one
                     // block's scores exist at a time.
                     let queries = attended.last.map { depends(inputs: [q[.ellipsis, block, 0...]], dependencies: [$0])[0] }
                         ?? q[.ellipsis, block, 0...]
                     attended.append(attend?(queries, k, v, blockMask(block))
-                                    ?? MLXFast.scaledDotProductAttention(queries: queries, keys: k, values: v,
+                                    ?? NFKMLXAttention.scaledDotProductAttention(queries: queries, keys: k, values: v,
                                                                          scale: scale, mask: blockMask(block)))
                 }
                 return [blocks.count == 1 ? attended[0] : concatenated(attended, axis: -2)]
