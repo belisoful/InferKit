@@ -208,7 +208,7 @@ extension NFKMLXNeuralG2P {
         guard !lexicon.isEmpty else {
             throw NFKMLXError.trainingDataMismatch("\(lexiconURL.lastPathComponent) holds no word said in the given phoneme symbols")
         }
-        let g2p = try weightsURL.map { try g2p(weightsURL: $0, phonemeSymbols: phonemeSymbols) }
+        let g2p = try weightsURL.map { try Self.g2p(weightsURL: $0, phonemeSymbols: phonemeSymbols) }
             ?? NFKMLXNeuralG2P(phonemeSymbols: phonemeSymbols)
         let sampler = NFKMLXBatchSampler(count: lexicon.count, batchSize: max(options.batchSize, 1), seed: options.seed)
         let losses = try fineTune(g2p, pronunciations: { step in sampler.indices(forStep: step).map { lexicon[$0] } },
