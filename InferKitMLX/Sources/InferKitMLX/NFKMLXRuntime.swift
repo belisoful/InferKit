@@ -39,6 +39,8 @@ public enum NFKMLXArithmetic: Int {
     /// - Speed: MLX's.
     /// - Precision: 24% of float32 exponentials, about 1 in 4,000 float16 layer-norm outputs, and most float32
     ///   layer-norm outputs differ from PyTorch's, so a forward sits farther from the PyTorch reference's.
+    /// - Grounding DINO computes its layer norms, sigmoids, logarithms, and sine embeddings with PyTorch's
+    ///   arithmetic in this mode too.
     @objc(NFKMLXArithmeticFast) case fast = 0
 
     /// PyTorch's CPU arithmetic in Metal kernels: Sleef's `expf`, the softmax's sum in torch's lane order, and the

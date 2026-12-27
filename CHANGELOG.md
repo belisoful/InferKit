@@ -614,6 +614,12 @@ Runtime:
   own loop. Core 0.32.5's fused attention ends the process on a short query there, and returns a wrong gradient for a
   view into a larger array. Inference keeps the fused kernel.
 
+#### Grounding DINO sits closer to its reference by default
+
+- `NFKMLXGroundingDINO` computes its layer norms, sigmoids, logarithms, and sine embeddings with PyTorch's arithmetic in
+  either `NFKMLXHalfPrecision.arithmetic`. The mean distance from a float64 run falls by 29% (tiny) and 19% (base), below
+  PyTorch's own float32 run's. A detection takes 3.5% to 3.8% longer, and scores can change in their last digits.
+
 #### The pronunciation model trains on your own lexicon
 
 - `NFKMLXNeuralG2P.fineTune` trains the grapheme-to-phoneme model on a lexicon in CMUdict's format. The model has no published

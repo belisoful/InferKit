@@ -14,7 +14,8 @@
 //  MIDI-3D's requirements pin, whose text tower attends through scaled_dot_product_attention) joins the reruns at
 //  each seam it computes differently. One rerun sums as MLX does, and the port matches it exactly at every recorded
 //  seam. The fast arithmetic is held to the seams recorded beyond the
-//  widest rerun. The preparation and the pipeline's detections are held to the record exactly.
+//  widest rerun, and across the seams to the reference's own mean distance from float64. The preparation and the
+//  pipeline's detections are held to the record exactly.
 //
 
 import XCTest
@@ -233,9 +234,10 @@ final class NFKMLXGroundingDINOParityTests: XCTestCase {
     // MARK: Fast arithmetic
 
     // The seams and labels in the fast arithmetic (the default), each seam's distance from float64 reported as a
-    // multiple of the reference's widest summation-order rerun. No more than `recorded` of them sit beyond it, and
-    // the farthest, `seam`, is no farther than `farthest` times it.
-    private func measureFastArithmetic(_ variant: NFKMLXGroundingDINOVariant, beyond recorded: Int, seam: String,
+    // multiple of the reference's widest summation-order rerun. No more than `recorded` of them sit beyond it, the
+    // farthest is no farther than `farthest` times it, and their mean is no larger than the reference's own run's.
+    // Which seam is farthest follows the rounding, so it is reported and not held.
+    private func measureFastArithmetic(_ variant: NFKMLXGroundingDINOVariant, beyond recorded: Int,
                                        farthest: Double) throws {
         let ranks = NFKMLXTripoSGRanks()
         try checkSeams(variant, ranks: ranks)
@@ -246,19 +248,21 @@ final class NFKMLXGroundingDINOParityTests: XCTestCase {
             throw XCTSkip("set IK_PARITY_GROUNDING_DINO_\(name.uppercased())_ORDERS to hold the fast arithmetic to the reruns")
         }
         let beyond = shares.filter { $0.share > 1 }.count
+        let mean = shares.map(\.share).reduce(0, +) / Double(shares.count)
+        let reference = shares.map(\.reference).reduce(0, +) / Double(shares.count)
         NFKMLXTripoSGFloors.report("Grounding DINO fast arithmetic \(name): \(shares.count) seams, \(beyond) beyond the "
-                                   + "widest rerun; farthest " + shares.prefix(5).map { "\($0.name) \($0.share)" }
-                                       .joined(separator: ", "))
+                                   + "widest rerun; mean \(mean), the reference's own \(reference); farthest "
+                                   + shares.prefix(5).map { "\($0.name) \($0.share)" }.joined(separator: ", "))
         XCTAssertEqual(shares.count, 140, "\(name): seams held to the reruns")
         XCTAssertLessThanOrEqual(beyond, recorded, "\(name): seams beyond the widest rerun")
-        XCTAssertEqual(widest.name, seam, "\(name): the farthest seam")
         XCTAssertLessThanOrEqual(widest.share, farthest, "\(name): \(widest.name)")
+        XCTAssertLessThanOrEqual(mean, reference, "\(name): the mean distance from float64")
     }
 
-    func testTheTinyFastArithmeticIsMeasured() throws { try measureFastArithmetic(.tiny, beyond: 7, seam: "label3.decoder.delta4", farthest: 1.94) }
+    func testTheTinyFastArithmeticIsMeasured() throws { try measureFastArithmetic(.tiny, beyond: 7, farthest: 1.94) }
 
-    // `checkSeams` and `checkLabels` both reach label 0, so one of its seams is counted twice among the six.
-    func testTheBaseFastArithmeticIsMeasured() throws { try measureFastArithmetic(.base, beyond: 6, seam: "label3.decoder.delta4", farthest: 1.16) }
+    // `checkSeams` and `checkLabels` both reach label 0, so its decoder seams, logits, and boxes are counted twice.
+    func testTheBaseFastArithmeticIsMeasured() throws { try measureFastArithmetic(.base, beyond: 6, farthest: 1.16) }
 
     // MARK: MLX-order rerun
 

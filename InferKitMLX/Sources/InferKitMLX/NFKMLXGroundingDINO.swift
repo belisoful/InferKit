@@ -321,14 +321,14 @@ enum NFKGDINOSine {
         return concatenated(parts, axis: -1)
     }
 
-    /// `[..., F]` to `[..., F]` with sine at the even features and cosine at the odd ones. In reference arithmetic
-    /// they are torch's (``NFKReferenceRounding/torchSinusoid(_:sine:)``).
+    /// `[..., F]` to `[..., F]` with sine at the even features and cosine at the odd ones, torch's in either
+    /// arithmetic (``NFKReferenceRounding/torchSinusoid(_:sine:)``).
     static func interleaved(_ x: MLXArray) -> MLXArray {
         let features = x.dim(-1)
         let pairs = x.reshaped(x.shape.dropLast() + [features / 2, 2])
-        let reference = NFKMLXHalfPrecision.arithmetic == .reference && x.dtype == .float32
-        let sines = reference ? NFKReferenceRounding.torchSinusoid(pairs[.ellipsis, 0], sine: true) : sin(pairs[.ellipsis, 0])
-        let cosines = reference ? NFKReferenceRounding.torchSinusoid(pairs[.ellipsis, 1], sine: false) : cos(pairs[.ellipsis, 1])
+        let single = x.dtype == .float32
+        let sines = single ? NFKReferenceRounding.torchSinusoid(pairs[.ellipsis, 0], sine: true) : sin(pairs[.ellipsis, 0])
+        let cosines = single ? NFKReferenceRounding.torchSinusoid(pairs[.ellipsis, 1], sine: false) : cos(pairs[.ellipsis, 1])
         return stacked([sines, cosines], axis: -1).reshaped(x.shape)
     }
 
@@ -350,30 +350,29 @@ enum NFKGDINOSine {
 }
 
 /// `torch.special.logit(x, eps)`: the input clamped to `[eps, 1 - eps]`, then `log(x / (1 - x))`, with torch's
-/// logarithm in reference arithmetic.
+/// logarithm.
 func nfkGDINOLogit(_ x: MLXArray, eps: Float = 1e-5) -> MLXArray {
     let clamped = clip(x, min: eps, max: 1 - eps)
     return nfkGDINOLog(clamped / (1 - clamped))
 }
 
-/// `log(x)`: torch's float32 logarithm (``NFKReferenceRounding/torchLog(_:)``) in reference arithmetic.
+/// `log(x)`: torch's float32 logarithm (``NFKReferenceRounding/torchLog(_:)``) in either arithmetic.
 func nfkGDINOLog(_ x: MLXArray) -> MLXArray {
-    guard NFKMLXHalfPrecision.arithmetic == .reference, x.dtype == .float32 else { return log(x) }
-    return NFKReferenceRounding.torchLog(x)
+    x.dtype == .float32 ? NFKReferenceRounding.torchLog(x) : log(x)
 }
 
-/// `sigmoid(x)`: torch's float32 sigmoid (``NFKReferenceRounding/torchSigmoid(_:)``) in reference arithmetic.
+/// `sigmoid(x)`: torch's float32 sigmoid (``NFKReferenceRounding/torchSigmoid(_:)``) in either arithmetic.
 func nfkGDINOSigmoid(_ x: MLXArray) -> MLXArray {
-    guard NFKMLXHalfPrecision.arithmetic == .reference, x.dtype == .float32 else { return sigmoid(x) }
-    return NFKReferenceRounding.torchSigmoid(x)
+    x.dtype == .float32 ? NFKReferenceRounding.torchSigmoid(x) : sigmoid(x)
 }
 
-/// MLXNN's `LayerNorm` in the arithmetic ``NFKMLXHalfPrecision/arithmetic`` selects at every input type
-/// (``NFKReferenceRounding/layerNorm(_:weight:bias:eps:moments:)``): MLX's fused kernel, or torch's float32
-/// algorithm with the fused moments of the torch release the reference runs (2.14).
+/// MLXNN's `LayerNorm` as torch computes it
+/// (``NFKReferenceRounding/torchLayerNorm(_:weight:bias:eps:moments:)``), with the fused moments of the torch release
+/// the reference runs (2.14), in either arithmetic. MLX's fused kernel moves the decoder's seams farther from the
+/// float64 result.
 final class NFKGDINOLayerNorm: LayerNorm {
     override func callAsFunction(_ x: MLXArray) -> MLXArray {
-        NFKReferenceRounding.layerNorm(x, weight: weight, bias: bias, eps: eps, moments: .fused)
+        NFKReferenceRounding.torchLayerNorm(x, weight: weight, bias: bias, eps: eps, moments: .fused)
     }
 }
 

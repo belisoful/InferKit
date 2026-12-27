@@ -538,13 +538,26 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     float64 power), torch's `grid_sample` weights in the deformable sampling, the sampled points added in
     order, and Sleef's `logf` with torch's `1 / (1 + exp(0 − x))` in the proposals, the box refinements, and
     the reference points. The kernels are in `mlx-companion.md`.
-  - Fast arithmetic (the default), held by `testThe{Tiny,Base}FastArithmeticIsMeasured` to its 140 seams, to
-    no more seams beyond the widest rerun than recorded, and to the farthest seam and its distance. Seven
-    seams of tiny and five of base sit beyond the widest rerun, all in the decoder and the
-    labels' outputs, at most 1.94 (tiny) and 1.16 (base) times its distance from float64, both at label 3's
-    `decoder.delta4`. The labels' logits and boxes reach cosines 0.99999995 (tiny) and 0.99999999 (base) or
-    closer, at most 8.27 (tiny, label 3's boxes) and 6.79 (base, label 0's logits) times torch's own distance
-    from float64. The pipeline's detections match the record's labels and pixel boxes exactly
+  - Fast arithmetic (the default) takes the torch kernels for the layer norms, the sigmoid, the logarithm, and
+    the sine embeddings' sine and cosine. The products, the attention, the group norms, the sampling weights, and
+    the embeddings' frequencies stay MLX's. `testThe{Tiny,Base}FastArithmeticIsMeasured` holds its 140 seams, each
+    measured as a multiple of the widest rerun's distance from float64, to three limits:
+    - The mean over the seams is no larger than torch's own float32 run's, computed from the records: 0.416
+      against 0.578 (tiny) and 0.492 against 0.582 (base).
+    - The farthest seam is at most 1.94 (tiny) and 1.16 (base): 1.02 at label 3's `decoder.layer2` and 1.154 at
+      label 3's `decoder.delta2`. Which seam is farthest follows the rounding, so the test reports it.
+    - At most 7 (tiny) and 6 (base) seams sit beyond the widest rerun: 1 and 2.
+
+    The labels' logits and boxes reach cosines 0.9999999915 (tiny) and 0.9999999975 (base) or closer, at most
+    1.38 (tiny, label 3's logits) and 3.12 (base, label 0's logits) times torch's own distance from float64.
+  - With MLX's kernel for all four, the mean is 0.588 (tiny) and 0.609 (base), farther than torch's own run. MLX's
+    layer norm accounts for most of it: torch's alone brings the mean to 0.490 and 0.499. The base release's
+    farthest seam moves between 1.05 and 1.60 as single functions change, so a change near its limit is read
+    beside the mean. The four kernels add 3.8% (tiny) and 3.5% (base) to a detection in a release build on an
+    M1 Max, nearly all of it the layer norm's, where reference arithmetic adds 6.7%.
+  - Reference arithmetic is no substitute for the default: against float64 its mean over the 133 seams with 25
+    or 26 reruns is 0.421 (tiny) and 0.659 (base), where the default's is 0.414 and 0.494.
+  - The pipeline's detections match the record's labels and pixel boxes exactly
     (`testThe{Tiny,Base}DetectionsMatchThePipeline`, run in the default arithmetic).
 - `NFKMLXGroundedSegmentation` (`@objc`) — grounded segmentation, MIDI-3D's automatic label map
   (`grounding_sam.py`): Grounding DINO boxes each phrase, SAM ViT-B segments each box, and the detections
