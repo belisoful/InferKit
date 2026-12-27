@@ -4,6 +4,40 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
 
 # MLX on-device training and fine-tuning
 
+## The training engine
+
+An app trains through one interface in both languages: the core's `NFKTraining*` types (plain Objective-C, no
+MLX) and `NFKMLXTrainingEngine`, which adopts `NFKTrainingEngine`. The engine lists its recipes from
+`NFKMLXTrainingEngine.runners`; a recipe joins by adopting the internal `NFKMLXTrainingRunner`:
+
+1. `recipe` describes the ports, the settings (`NFKModelOption`, defaults from the reference's recipe), the
+   output kind, and whether the steps extend. Steps extend only under a schedule that does not read the step
+   count.
+2. `memoryEstimate(for:settings:)` answers a recorded peak as `measured`, one derived from recorded peaks as
+   `approximate`, and nothing where neither exists.
+3. `run(_:)` calls `prepareItems`, then `load`, then `train(_:save:body:)`. The order keeps the encoders and the
+   trained network out of memory together: what `prepareItems` loaded is released before `load` runs.
+   `body` is the model's own `fineTune`, with the checkpoint and the observer passed on.
+
+What the engine owns, so that no recipe repeats it:
+
+- **Exact resume.** A checkpoint holds the trainable parameters and running statistics, the optimizer's state,
+  and the run's random state. The item order is a function of the seed and the batch index
+  (`NFKMLXTrainingOrder`). A recipe that splits its own key per batch takes it from `NFKMLXStepKeys`, which
+  answers by index; a key split serially inside the `arrays` closure repeats the first steps' draws after a
+  resume. `NFKMLXTrainingEngineTests` compares a stopped and resumed run with an uninterrupted one, bit for
+  bit, over a network with dropout.
+- **The hooks.** `NFKMLXTrainingCheckpoint.Hooks` replaces the two fixed files with the engine's directories. A
+  hooked checkpoint is written after the observer sees the step, and again at the run's last step. It holds
+  neither a loss scale nor a partly accumulated gradient, so the trainer refuses it with float16 or a grouping
+  rule. A recipe that needs either adds that state first.
+- **One run at a time.** The cache policy is the process's own setting, so every engine shares one queue.
+- **The thread.** mlx differentiates recursively, and a dispatch thread's stack is 512 KB. A run gets a thread
+  with 16 MB.
+- **A failed evaluation.** Its loss reads as zero. The observer reads `NFKMLXErrorScope.hasFailed` before it
+  reports a step or allows a checkpoint.
+- **Items.** The encoded items sit in the temporary directory, one file each, and go when the run ends.
+
 ## Customization is part of parity
 
 A model is at parity when its inference matches the reference and its customization path is shipped

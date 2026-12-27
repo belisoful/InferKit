@@ -51,6 +51,19 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - A client that leaves right after the upgrade ends its session, and a message that arrives together with the upgrade
   request is answered.
 
+#### Training from Objective-C and Swift
+
+- `NFKTrainingEngine` is the protocol of an object that trains models. It lists `NFKTrainingRecipe` values (what
+  an item holds, the settings and their defaults, what the run writes), reports a request's problems before
+  anything loads, estimates the run's memory, and starts an `NFKTrainingJob`.
+- `NFKTrainingItem` holds one example as inputs and outputs under the model's own keys. `NFKTrainingItemSource`
+  gives the items one at a time, and `NFKTrainingItemList` holds them in memory.
+- `NFKTrainingJob` reports the phase, each step (loss, learning rate, gradient norm, duration), and each
+  checkpoint. Its handlers run one at a time and in order, and one set late receives the earlier reports.
+  `cancel` writes no output, and `stopAndSave` writes the output as of the last step.
+- `NFKTrainingCheckpoint` is a directory that takes its name once it is complete. It holds the adapter or the
+  weights as of its step, with the options that load them.
+
 #### An input that cannot be read has its own error code
 
 - `kNFKError_InferenceUnreadableInput` (9) reports an input that is present and cannot be read: a file that is
@@ -639,6 +652,18 @@ Runtime:
 - `NFKMLXGroundingDINO` computes its layer norms, sigmoids, logarithms, and sine embeddings with PyTorch's arithmetic in
   either `NFKMLXHalfPrecision.arithmetic`. The mean distance from a float64 run falls by 29% (tiny) and 19% (base), below
   PyTorch's own float32 run's. A detection takes 3.5% to 3.8% longer, and scores can change in their last digits.
+
+#### A training engine for Objective-C and Swift
+
+- `NFKMLXTrainingEngine` adopts the core's `NFKTrainingEngine`: it runs one request at a time on a thread of its
+  own, reads each item once, writes checkpoints, and resumes from one. A resumed run continues the item order,
+  the random draws, and the optimizer's state, so it ends where an uninterrupted run ends. It ships with no
+  recipe yet.
+- `NFKMLXTrainingStep` reports the learning rate, the gradient norm before the clip, and the step's duration.
+- `NFKMLXTrainer.train(arrays:)`, `NFKMLXFineTune.run(arrays:)`, and `NFKMLXFlux3.fineTune(examples:)` take a
+  closure that can throw, and an error it throws ends the run.
+- A FLUX 3 fine-tune draws its noise by the step's index, so a resumed run does not repeat the first steps'
+  draws. A run from the first step draws what it drew before.
 
 #### The pronunciation model trains on your own lexicon
 

@@ -244,6 +244,24 @@ prefers ``NFKInferenceJob`` for anything interactive. See <doc:TheInferenceContr
 - ``NFKHardwareProfile``
 - ``NFKComputePlan``
 
+### Training
+
+- ``NFKTrainingEngine``
+- ``NFKTrainingRecipe``
+- ``NFKTrainingLevelLoRA``
+- ``NFKTrainingMemoryEstimate``
+- ``NFKTrainingItem``
+- ``NFKTrainingItemSource``
+- ``NFKTrainingItemList``
+- ``NFKTrainingRequest``
+- ``NFKTrainingProblem``
+- ``NFKTrainingJob``
+- ``NFKTrainingPhase``
+- ``NFKTrainingStepReport``
+- ``NFKTrainingCheckpoint``
+- ``NFKTrainingResult``
+- ``NFKTrainingError``
+
 ### Library
 
 - ``NFKInferKit``

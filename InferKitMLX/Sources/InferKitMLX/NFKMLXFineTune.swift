@@ -54,7 +54,8 @@ public enum NFKMLXFineTune {
     ///   - referenceSchedule: builds the schedule the reference runs over these steps. It is evaluated
     ///     only when it is the one that applies.
     ///   - steps: how many batches to train on.
-    ///   - arrays: supplies the per-step tensors, which the loss reads positionally.
+    ///   - arrays: supplies the per-step tensors, which the loss reads positionally. An error it throws
+    ///     ends the run and is thrown on.
     ///   - loss: scores the network on one step's tensors.
     ///   - clipGradientNorm: bounds the global gradient norm. Pass the reference's value; nil is the
     ///     reference setting no clip.
@@ -96,7 +97,7 @@ public enum NFKMLXFineTune {
         reference: () -> Optimizer,
         referenceSchedule: () -> NFKMLXLearningRateSchedule,
         steps: Int,
-        arrays: (Int) -> [MLXArray],
+        arrays: (Int) throws -> [MLXArray],
         loss: @escaping (Net, [MLXArray]) -> MLXArray,
         clipGradientNorm: Float?,
         accumulationSteps: Int = 1,
@@ -109,6 +110,9 @@ public enum NFKMLXFineTune {
         seed: UInt64? = nil,
         observer: NFKMLXTrainer.Observer? = nil
     ) throws -> [Float] {
+        let randomState = seed.map { MLXRandom.RandomState(seed: $0) }
+        var checkpoint = checkpoint
+        checkpoint?.randomState = randomState
         func sequence() throws -> [Float] {
             try freezing()
             // A caller's optimizer with no schedule runs untouched: the trainer then never asks it for a
@@ -123,10 +127,10 @@ public enum NFKMLXFineTune {
                 checkpoint: checkpoint, cachePolicy: cachePolicy, constraint: constraint,
                 observer: observer)
         }
-        guard let seed else {
+        guard let randomState else {
             return try sequence()
         }
-        return try withRandomState(MLXRandom.RandomState(seed: seed)) { try sequence() }
+        return try withRandomState(randomState) { try sequence() }
     }
 
     /// The unlabeled form, for a recipe whose loss reads one array per step and no target, such as a

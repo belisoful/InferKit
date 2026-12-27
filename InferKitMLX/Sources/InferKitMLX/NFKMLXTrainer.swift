@@ -15,6 +15,7 @@ import Foundation
 import MLX
 import MLXNN
 import MLXOptimizers
+import MLXRandom
 
 /// One completed step of a training run.
 public struct NFKMLXTrainingStep: Sendable {
@@ -34,11 +35,32 @@ public struct NFKMLXTrainingStep: Sendable {
     /// Introduced in InferKit 0.4.0.
     public let updated: Bool
 
-    init(index: Int, count: Int, loss: Float, updated: Bool = true) {
+    /// The learning rate the step's update used, the first group's for an optimizer of several groups. Nil
+    /// for an optimizer without a single rate.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    public let learningRate: Float?
+
+    /// The global norm of the update's gradient before the clip, with non-finite entries counted as zero.
+    /// Nil for a run that clips nothing, and for a step that ends without an update.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    public let gradientNorm: Float?
+
+    /// The seconds the step took, its batch included, and its checkpoint and observer not.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    public let duration: TimeInterval
+
+    init(index: Int, count: Int, loss: Float, updated: Bool = true, learningRate: Float? = nil,
+         gradientNorm: Float? = nil, duration: TimeInterval = 0) {
         self.index = index
         self.count = count
         self.loss = loss
         self.updated = updated
+        self.learningRate = learningRate
+        self.gradientNorm = gradientNorm
+        self.duration = duration
     }
 }
 
@@ -116,6 +138,30 @@ public struct NFKMLXTrainingCheckpoint: Sendable {
     /// Whether a run continues from the files this checkpoint names when both exist.
     public let resumes: Bool
 
+    /// What a training engine does in place of writing and reading the files above.
+    ///
+    /// @discussion The hooks run after the observer has seen the step, so a run reports a step before the
+    /// checkpoint that follows it.
+    struct Hooks: Sendable {
+        /// Loads the run to continue, and answers its completed updates; 0 starts a run.
+        let resume: @Sendable (Module, Optimizer, MLXRandom.RandomState?) throws -> Int
+        /// Whether to write after a step, given whether the interval falls on it and whether the run ends there.
+        let writes: @Sendable (_ due: Bool, _ ends: Bool) -> Bool
+        /// Writes the run's state after that many completed updates.
+        let write: @Sendable (Module, Optimizer, MLXRandom.RandomState?, Int) throws -> Void
+    }
+
+    private(set) var hooks: Hooks?
+
+    /// The state a seeded run draws from, which the hooks save and restore.
+    var randomState: MLXRandom.RandomState?
+
+    /// A checkpoint whose reads and writes are the engine's own.
+    init(directory: URL, everySteps: Int, hooks: Hooks) {
+        self.init(url: directory, everySteps: everySteps)
+        self.hooks = hooks
+    }
+
     public init(url: URL, everySteps: Int, optimizerStateURL: URL? = nil, resumes: Bool = false) {
         self.url = url
         // The loop writes on `(step + 1) % everySteps`, which traps on zero. A caller asking for a
@@ -128,6 +174,9 @@ public struct NFKMLXTrainingCheckpoint: Sendable {
     /// The completed-update count of the run to continue, after loading its weights into `model` and
     /// its state into `optimizer`; 0 when there is nothing to resume.
     func resume(_ model: Module, optimizer: Optimizer) throws -> Int {
+        if let hooks {
+            return try hooks.resume(model, optimizer, randomState)
+        }
         guard resumes, let optimizerStateURL,
               FileManager.default.fileExists(atPath: url.path),
               FileManager.default.fileExists(atPath: optimizerStateURL.path) else {
@@ -142,6 +191,10 @@ public struct NFKMLXTrainingCheckpoint: Sendable {
 
     /// Writes the model and, when one is named, the optimizer's state after `completedSteps` updates.
     func write(_ model: Module, optimizer: Optimizer, completedSteps: Int) throws {
+        if let hooks {
+            try hooks.write(model, optimizer, randomState, completedSteps)
+            return
+        }
         try NFKMLXWeights.save(model, to: url)
         if let optimizerStateURL {
             try NFKMLXOptimizerState.save(optimizer, completedSteps: completedSteps, to: optimizerStateURL)
@@ -424,7 +477,8 @@ public enum NFKMLXTrainer {
     /// variable's `kernel_constraint` after `apply_gradients`, whatever the optimizer, so the
     /// constraint is a property of the run and applies whichever optimizer is passed. It was
     /// introduced in InferKit 0.4.0. `accumulationSteps` averages that many batches into each update,
-    /// as the supervised form describes; the constraint runs once per update.
+    /// as the supervised form describes; the constraint runs once per update. An error `arrays` throws ends
+    /// the run and is thrown on.
     ///
     /// Introduced in InferKit 0.4.0.
     @discardableResult
@@ -432,7 +486,7 @@ public enum NFKMLXTrainer {
         _ model: Model,
         optimizer: Optimizer,
         steps: Int,
-        arrays: (Int) -> [MLXArray],
+        arrays: (Int) throws -> [MLXArray],
         loss: @escaping (Model, [MLXArray]) -> MLXArray,
         clipGradientNorm: Float? = nil,
         accumulationSteps: Int = 1,
@@ -493,7 +547,7 @@ public enum NFKMLXTrainer {
         _ model: Model,
         optimizer: Optimizer,
         steps: Int,
-        arrays: (Int) -> [MLXArray],
+        arrays: (Int) throws -> [MLXArray],
         loss: @escaping (Model, [MLXArray]) -> MLXArray,
         accumulationSteps: Int,
         clipGradientNorm: Float?,
@@ -505,8 +559,8 @@ public enum NFKMLXTrainer {
         constraint: ((Model) -> Void)? = nil,
         observer: Observer?
     ) throws -> [Float] {
-        func evaluatedArrays(_ index: Int) -> [MLXArray] {
-            let batch = arrays(index)
+        func evaluatedArrays(_ index: Int) throws -> [MLXArray] {
+            let batch = try arrays(index)
             eval(batch)
             return batch
         }
@@ -561,6 +615,11 @@ public enum NFKMLXTrainer {
             throw NFKMLXError.unsupportedConfiguration(
                 "an update averages at least one batch; accumulationSteps was \(accumulationSteps)")
         }
+        guard checkpoint?.hooks == nil || (accumulation == nil && precision != .float16) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "an engine's checkpoint holds no loss scale and no partly accumulated gradient, so it takes neither "
+                + "float16 nor a grouping rule")
+        }
         let fullPrecision = valueAndGrad(model: model) { model, arrays in [loss(model, arrays)] }
         var lossScale = NFKMLXLossScale()
         // A resumed run loads its float32 checkpoint before the frozen parameters are cast.
@@ -577,14 +636,25 @@ public enum NFKMLXTrainer {
         var history: [Float] = []
         history.reserveCapacity(steps)
 
-        // One optimizer update from an update's combined gradient; false when float16 skips it.
-        func apply(_ gradients: ModuleParameters, at step: Int) -> Bool {
+        let rateGroup = NFKMLXLearningRateSchedule.scheduledGroups(of: optimizer)?.first?.0
+        let clock = ContinuousClock()
+        func report(_ step: Int, loss: Float, updated: Bool = true, norm: MLXArray?,
+                    since start: ContinuousClock.Instant) -> NFKMLXTrainingStep {
+            let duration = clock.now - start
+            return NFKMLXTrainingStep(index: step, count: steps, loss: loss, updated: updated,
+                                      learningRate: rateGroup?.learningRate, gradientNorm: norm?.item(Float.self),
+                                      duration: duration / .seconds(1))
+        }
+
+        // One optimizer update from an update's combined gradient, answering the norm the clip measured. A
+        // float16 update that overflows is skipped.
+        func apply(_ gradients: ModuleParameters, at step: Int) -> MLXArray? {
             if let learningRateSchedule {
                 let scale = learningRateSchedule.multiplier(step)
                 for (group, rate) in scheduled { group.learningRate = rate * scale }
             }
             guard precision != .float16 || lossScale.record(finite: allFinite(gradients)) else {
-                return false
+                return nil
             }
             if clipGradientNorm != nil {
                 // The norm reads the gradients one parameter at a time. Evaluated from the norm, the backward
@@ -593,10 +663,10 @@ public enum NFKMLXTrainer {
                 // each block's activations go once its gradients exist.
                 eval(Array(gradients.flattened().map(\.1)))
             }
-            let update = clipGradientNorm.map { bounded(gradients, maxNorm: $0) } ?? gradients
-            optimizer.update(model: model, gradients: update)
+            let clipped = clipGradientNorm.flatMap { measured(gradients, maxNorm: $0) }
+            optimizer.update(model: model, gradients: clipped?.gradients ?? gradients)
             constraint?(model)
-            return true
+            return clipped?.norm
         }
         func checked(_ loss: MLXArray, at step: Int) throws -> Float {
             let value = loss.item(Float.self)
@@ -625,10 +695,11 @@ public enum NFKMLXTrainer {
             var gradientSums = [String: MLXArray]()
             var batches = 0
             for batch in firstStep ..< steps {
+                let start = clock.now
                 if cachePolicy == .reclaimedEachStep {
                     NFKMLXGPU.clearCache()
                 }
-                let (values, gradients) = lossAndGradient(model, evaluatedArrays(batch))
+                let (values, gradients) = lossAndGradient(model, try evaluatedArrays(batch))
                 for (key, gradient) in gradients.flattened() {
                     gradientSums[key] = gradientSums[key].map { $0 + gradient } ?? gradient
                 }
@@ -637,50 +708,60 @@ public enum NFKMLXTrainer {
                 let batchLoss = try checked(values[0], at: batch)
                 history.append(batchLoss)
                 let completes = accumulation.completesUpdate(batch, previousUpdate)
+                var norm: MLXArray?
                 if completes {
                     let scale: Float = accumulation.reduction == .mean ? 1 / Float(batches) : 1
-                    _ = apply(ModuleParameters.unflattened(gradientSums.map { ($0.key, scale == 1 ? $0.value : $0.value * scale) }),
-                              at: batch)
+                    norm = apply(ModuleParameters.unflattened(gradientSums.map { ($0.key, scale == 1 ? $0.value : $0.value * scale) }),
+                                 at: batch)
                     eval(model, optimizer)
                     previousUpdate = batch
                     gradientSums.removeAll()
                     batches = 0
                     updates += 1
-                    if let checkpoint, updates % checkpoint.everySteps == 0 {
-                        try write(after: batch + 1)
-                    }
                 }
-                if observer?(NFKMLXTrainingStep(index: batch, count: steps, loss: batchLoss, updated: completes)) == false {
+                let step = report(batch, loss: batchLoss, updated: completes, norm: norm, since: start)
+                if completes, let checkpoint, updates % checkpoint.everySteps == 0 {
+                    try write(after: batch + 1)
+                }
+                if observer?(step) == false {
                     break
                 }
             }
             return history
         }
 
-        for step in firstStep ..< steps {
+        // A resumed run that had already ended trains nothing more.
+        for step in firstStep ..< max(firstStep, steps) {
+            let start = clock.now
             if cachePolicy == .reclaimedEachStep {
                 NFKMLXGPU.clearCache()
             }
             let lossValue: MLXArray
             let gradients: ModuleParameters
             if accumulationSteps == 1 {
-                let (values, batchGradients) = lossAndGradient(model, evaluatedArrays(step))
+                let (values, batchGradients) = lossAndGradient(model, try evaluatedArrays(step))
                 (lossValue, gradients) = (values[0], batchGradients)
             } else {
-                (lossValue, gradients) = averaged(over: accumulationSteps) {
-                    lossAndGradient(model, evaluatedArrays(step * accumulationSteps + $0))
+                (lossValue, gradients) = try averaged(over: accumulationSteps) {
+                    lossAndGradient(model, try evaluatedArrays(step * accumulationSteps + $0))
                 }
             }
-            _ = apply(gradients, at: step)
+            let norm = apply(gradients, at: step)
             // MLX builds the step lazily; this is where it runs.
             eval(model, optimizer)
 
             let stepLoss = try checked(lossValue, at: step)
             history.append(stepLoss)
-            if let checkpoint, (step + 1) % checkpoint.everySteps == 0 {
+            let completed = report(step, loss: stepLoss, norm: norm, since: start)
+            let due = checkpoint.map { (step + 1) % $0.everySteps == 0 } ?? false
+            if due, checkpoint?.hooks == nil {
                 try write(after: step + 1)
             }
-            if observer?(NFKMLXTrainingStep(index: step, count: steps, loss: stepLoss)) == false {
+            let continues = observer?(completed) ?? true
+            if let hooks = checkpoint?.hooks, hooks.writes(due, !continues || step + 1 == steps) {
+                try write(after: step + 1)
+            }
+            if !continues {
                 break
             }
         }
@@ -767,13 +848,19 @@ public enum NFKMLXTrainer {
     /// Individually non-finite entries are replaced with zero first, because one such entry poisons
     /// the norm and with it every other parameter's update.
     static func bounded(_ gradients: ModuleParameters, maxNorm: Float) -> ModuleParameters {
+        measured(gradients, maxNorm: maxNorm)?.gradients ?? gradients
+    }
+
+    /// ``bounded(_:maxNorm:)`` with the norm it measured, or nil when there is no gradient.
+    private static func measured(_ gradients: ModuleParameters,
+                                 maxNorm: Float) -> (gradients: ModuleParameters, norm: MLXArray)? {
         // `where(isFinite)` rather than `nanToNum`: mlx core 0.32 maps an infinity to the float's
         // largest magnitude even when the binding asks for zero, which makes the reference below
         // 3.4e38 and overflows the norm to infinity, scaling every FINITE gradient to zero. Testing
         // finiteness states the intent and does not depend on the core's replacement values.
         let zero = MLXArray(Float(0))
         let sanitized = gradients.flattened().map { ($0.0, MLX.where(isFinite($0.1), $0.1, zero)) }
-        guard !sanitized.isEmpty else { return gradients }
+        guard !sanitized.isEmpty else { return nil }
 
         let magnitudes = sanitized.map { abs($0.1).max() }
         let largest = magnitudes.dropFirst().reduce(magnitudes[0]) { maximum($0, $1) }
@@ -785,7 +872,7 @@ public enum NFKMLXTrainer {
         let norm = sqrt(sumOfSquares) * reference
         let factor = minimum(MLXArray(maxNorm) / maximum(norm, MLXArray(Float.leastNormalMagnitude)),
                              MLXArray(Float(1)))
-        return ModuleParameters.unflattened(sanitized.map { ($0.0, $0.1 * factor) })
+        return (ModuleParameters.unflattened(sanitized.map { ($0.0, $0.1 * factor) }), norm)
     }
 
     /// The loss and the gradient with respect to the float32 masters, through a forward in `dtype`.
@@ -818,11 +905,12 @@ public enum NFKMLXTrainer {
     /// The mean loss and the mean gradients of `count` batches, each batch evaluated before the next
     /// runs, so the graph and the memory it holds stay one batch deep.
     private static func averaged(over count: Int,
-                                 _ batch: (Int) -> ([MLXArray], ModuleParameters)) -> (MLXArray, ModuleParameters) {
+                                 _ batch: (Int) throws -> ([MLXArray], ModuleParameters))
+        rethrows -> (MLXArray, ModuleParameters) {
         var lossSum = MLXArray(Float(0))
         var gradientSums = [String: MLXArray]()
         for index in 0 ..< count {
-            let (values, gradients) = batch(index)
+            let (values, gradients) = try batch(index)
             lossSum = lossSum + values[0]
             for (key, gradient) in gradients.flattened() {
                 gradientSums[key] = gradientSums[key].map { $0 + gradient } ?? gradient

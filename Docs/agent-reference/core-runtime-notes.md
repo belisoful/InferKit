@@ -535,6 +535,25 @@ options and the build"). The decisions behind them:
 - **`vocabularySize` is in the memory facts.** The draft rule (same family, same vocabulary size, fewer
   parameters) needed a field the spec did not list; the facts carry it.
 
+## Training types
+
+`NFKTraining*` describes a training run without a runtime: the core trains nothing, and `NFKMLXTrainingEngine`
+in InferKitMLX adopts `NFKTrainingEngine` (`mlx-training.md`, "The training engine").
+
+- An item keeps `inputs` and `outputs` apart because `NFKInputImage` and `NFKOutputImage` are both `"image"`; the
+  audio and mask keys collide the same way.
+- `NFKTrainingJob` runs its handlers on a serial queue of its own. Steps and checkpoints sit in one list, and
+  each handler reads it from its own position, which is how a handler set late misses nothing. Progress is
+  coalesced and completion comes last.
+- A running job stays `running` after `cancel` until the engine ends it, unlike `NFKInferenceJob`, so that
+  completion means the run's memory is free. A waiting job is cancelled in the same critical section that finds
+  it waiting.
+- `writeCheckpointForRequest:…` writes under a hidden temporary name and renames, so any directory
+  `checkpointsInDirectoryURL:` lists is whole. A taken name gets a further number: a run never replaces or
+  removes a checkpoint it did not write.
+- Settings are `NFKModelOption` values, validated through a descriptor built from the recipe, so a training
+  setting is checked and coerced exactly as a load option is.
+
 ## Hugging Face hub cache policy
 
 `NFKHFHub` manages its cache in snapshots, one `<cache>/<repo>/<revision>` folder each (added

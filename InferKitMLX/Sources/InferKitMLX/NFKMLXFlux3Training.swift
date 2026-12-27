@@ -146,6 +146,7 @@ extension NFKMLXFlux3 {
     /// - Parameters:
     ///   - net: the base transformer to train.
     ///   - examples: one batch per step; every example in a batch holds the same latent grid and text length.
+    ///     An error it throws ends the run and is thrown on.
     ///   - trainable: the trainer's LoRA (rank 4, alpha 4). Adapters persist on `net`.
     ///   - optimizer: nil uses torch's AdamW at `learningRate` and `weightDecay`.
     ///   - learningRate: the reference optimizer's learning rate, the trainer's 1e-4 by default.
@@ -167,7 +168,7 @@ extension NFKMLXFlux3 {
     @discardableResult
     public static func fineTune(
         _ net: NFKMLXFlux3TransformerNet,
-        examples: (Int) -> [NFKMLXFlux3TrainingExample],
+        examples: (Int) throws -> [NFKMLXFlux3TrainingExample],
         trainable: NFKMLXFlux3Trainable = .reference,
         optimizer: Optimizer? = nil,
         learningRate: Float = referenceLearningRate,
@@ -184,7 +185,7 @@ extension NFKMLXFlux3 {
         guard !net.config.flowMap else {
             throw NFKMLXError.unsupportedConfiguration("the trainer fine-tunes the base release's transformer")
         }
-        var key = MLXRandom.key(seed)
+        var stepKeys = NFKMLXStepKeys(seed: seed, count: 3)
         var grid = (height: 0, width: 0)
         let recomputed = net.recomputesBlocksInBackward
         net.recomputesBlocksInBackward = recomputesBlocksInBackward
@@ -206,12 +207,11 @@ extension NFKMLXFlux3 {
                 referenceSchedule: { .constant },
                 steps: steps,
                 arrays: { step in
-                    let batch = examples(step)
+                    let batch = try examples(step)
                     guard let first = batch.first else { return [] }
                     grid = (first.height, first.width)
                     let latents = MLX.stacked(batch.map(\.latents))
-                    let keys = MLXRandom.split(key: key, into: 3)
-                    key = keys[0]
+                    let keys = stepKeys.keys(at: step)
                     let sigma = NFKMLXFlux3Objective.sigmas(
                         uniform: MLXRandom.uniform(low: 0, high: 1, [batch.count], key: keys[1]))
                     return [latents, MLX.stacked(batch.map(\.text)), sigma, MLXRandom.normal(latents.shape, key: keys[2])]

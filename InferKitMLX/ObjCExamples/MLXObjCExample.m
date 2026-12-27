@@ -2650,4 +2650,25 @@
 	return image;
 }
 
+#pragma mark Training
+
+- (void)testTheTrainingEngineAnswersFromObjectiveC
+{
+	id<NFKTrainingEngine> engine = NFKMLXTrainingEngine.sharedEngine;
+	NSURL *folder = [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
+	NFKTrainingItem *item = [[NFKTrainingItem alloc] initWithInputs:@{ NFKInputPrompt: @"a red bicycle" }
+															outputs:@{ NFKOutputImage: folder }];
+	NFKTrainingRequest *request =
+		[[NFKTrainingRequest alloc] initWithRecipeIdentifier:@"no-such-recipe" modelURL:folder
+													   items:[[NFKTrainingItemList alloc] initWithItems:@[ item ]]
+												   outputURL:[folder URLByAppendingPathComponent:@"style.safetensors"]];
+	XCTAssertNil([engine recipeWithIdentifier:request.recipeIdentifier]);
+	XCTAssertEqualObjects([engine problemsWithRequest:request].firstObject.code, NFKTrainingProblemUnknownRecipe);
+	XCTAssertEqualObjects([engine memoryEstimateForRequest:request].basis, NFKTrainingMemoryBasisUnknown);
+	NSError *error = nil;
+	XCTAssertNil([engine startTrainingWithRequest:request error:&error]);
+	XCTAssertEqualObjects(error.domain, NFKTrainingErrorDomain);
+	XCTAssertEqual(error.code, NFKTrainingErrorInvalidRequest);
+}
+
 @end

@@ -66,6 +66,12 @@
 #import <InferKit/NFKModelBuilding.h>
 #import <InferKit/NFKModelResolver.h>
 #import <InferKit/NFKModelSanityCheck.h>
+#import <InferKit/NFKTrainingItem.h>
+#import <InferKit/NFKTrainingRequest.h>
+#import <InferKit/NFKTrainingRecipe.h>
+#import <InferKit/NFKTrainingCheckpoint.h>
+#import <InferKit/NFKTrainingJob.h>
+#import <InferKit/NFKTrainingEngine.h>
 #import <InferKit/NFKAppleModelDescriptors.h>
 #import <InferKit/NFKPassthroughBackend.h>
 #import <InferKit/NFKCoreMLBackend.h>
