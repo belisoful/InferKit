@@ -13,6 +13,8 @@ swift test
 
 # Cross-platform build check (the core supports macOS 11 / iOS 14 / tvOS 14)
 xcodebuild build -scheme InferKit -destination 'generic/platform=iOS'
+xcodebuild build -scheme InferKit -destination 'generic/platform=iOS Simulator'
+xcodebuild build -workspace InferKit.xcworkspace -scheme InferKit -sdk appletvsimulator -arch arm64
 # tvOS goes through the SDK, not a destination — see the Full Check below.
 xcodebuild build -workspace InferKit.xcworkspace -scheme InferKit -sdk appletvos -arch arm64
 
@@ -194,8 +196,18 @@ The causes and their fixes:
    (2026-12-26): the Objective-C `- (void)test` methods under `Tests/` (2449) and in
    `Examples/NFKExamples.m` (73, the `InferKitExamples` target), plus the `func test` methods in
    `SwiftExamples/` (66).
-2. `xcodebuild build` for a `generic/platform=iOS` destination (cross-platform compile), and for tvOS
+2. `xcodebuild build` for a `generic/platform=iOS` destination (cross-platform compile), for
+   `generic/platform=iOS Simulator`, and for tvOS
    through the SDK: `-workspace InferKit.xcworkspace -scheme InferKit -sdk appletvos -arch arm64`.
+   The Simulator leg is its own check because the Simulator SDK is not the device SDK. VideoToolbox's
+   frame-processor headers wrap their contents in `#if ! TARGET_OS_SIMULATOR`, so a file that names a
+   processor configuration compiles for the device and fails for the Simulator. That went unseen from
+   2026-09-24 to 2026-12-26, because this check and hosted CI both built the device destination
+   alone; the iOS Simulator compile of `NFKVideoToolboxBackend.m` was failing with 106 errors and the
+   tvOS Simulator with 13. Both Simulator legs are checked: the iOS one by destination, the tvOS one
+   by SDK (`-sdk appletvsimulator`), which is the same reason the tvOS device leg names its SDK. The
+   three Simulator, tvOS and device combinations are the three states the `NFK_VT_HAS_*` switches
+   take, so each is compiled.
    A tvOS destination does not resolve here and that is not the same as tvOS being unbuildable.
    Xcode derives destinations from installed platform *support*, which a machine without the tvOS
    platform lacks even when the tvOS SDK is present — and the SDK is what a compile needs. Naming the

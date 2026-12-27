@@ -12,17 +12,28 @@
 #import <CoreVideo/CoreVideo.h>
 #import <VideoToolbox/VideoToolbox.h>
 
-// The frame processors are unavailable on tvOS except interpolation, and every one of them
-// postdates the core's floor, so each path is both compiled out where the names do not exist and
-// checked at run time where they do.
-#if TARGET_OS_TV
+// The frame processors are unavailable on tvOS except interpolation, and the Simulator SDK has none
+// of them: every VTFrameProcessor_*.h wraps its contents in `#if ! TARGET_OS_SIMULATOR`, so each
+// configuration and parameters class is absent there while VTFrameProcessor and
+// VTFrameProcessorFrame remain. Every processor also postdates the core's floor, so each path is
+// both compiled out where the names do not exist and checked at run time where they do.
+#if TARGET_OS_SIMULATOR
 	#define NFK_VT_HAS_SUPER_RESOLUTION 0
+	#define NFK_VT_HAS_FRAME_INTERPOLATION 0
+	#define NFK_VT_HAS_OPTICAL_FLOW 0
+	#define NFK_VT_HAS_FRAME_RATE_CONVERSION 0
+	#define NFK_VT_HAS_MOTION_BLUR 0
+	#define NFK_VT_HAS_NOISE_FILTER 0
+#elif TARGET_OS_TV
+	#define NFK_VT_HAS_SUPER_RESOLUTION 0
+	#define NFK_VT_HAS_FRAME_INTERPOLATION 1
 	#define NFK_VT_HAS_OPTICAL_FLOW 0
 	#define NFK_VT_HAS_FRAME_RATE_CONVERSION 0
 	#define NFK_VT_HAS_MOTION_BLUR 0
 	#define NFK_VT_HAS_NOISE_FILTER 0
 #else
 	#define NFK_VT_HAS_SUPER_RESOLUTION 1
+	#define NFK_VT_HAS_FRAME_INTERPOLATION 1
 	#define NFK_VT_HAS_OPTICAL_FLOW 1
 	#define NFK_VT_HAS_FRAME_RATE_CONVERSION 1
 	#define NFK_VT_HAS_MOTION_BLUR 1
@@ -119,9 +130,11 @@ NSString * const NFKVideoToolboxParameterNoiseFilterStrength = @"NFKVideoToolbox
 #endif
 			return NO;
 		case NFKVideoToolboxTaskFrameInterpolation:
+#if NFK_VT_HAS_FRAME_INTERPOLATION
 			if (@available(macOS 26.0, iOS 26.0, tvOS 26.0, *)) {
 				return VTLowLatencyFrameInterpolationConfiguration.isSupported;
 			}
+#endif
 			return NO;
 		case NFKVideoToolboxTaskOpticalFlow:
 #if NFK_VT_HAS_OPTICAL_FLOW
@@ -308,6 +321,7 @@ NSString * const NFKVideoToolboxParameterNoiseFilterStrength = @"NFKVideoToolbox
 										timestep:(nullable NSNumber *)timestep
 										   error:(NSError **)outError
 {
+#if NFK_VT_HAS_FRAME_INTERPOLATION
 	if (timestep == nil) {
 		return [self interpolateAtLowLatencyFrom:previous to:source phase:0.5 error:outError];
 	}
@@ -327,8 +341,13 @@ NSString * const NFKVideoToolboxParameterNoiseFilterStrength = @"NFKVideoToolbox
 	}
 #endif
 	return [self interpolateAtLowLatencyFrom:previous to:source phase:phase error:outError];
+#else
+	[self failWithError:outError code:kNFKError_InferenceUnsupported reason:@"interpolation needs macOS 26, iOS 26, or tvOS 26"];
+	return nil;
+#endif
 }
 
+#if NFK_VT_HAS_FRAME_INTERPOLATION
 - (nullable NFKInferenceResult *)interpolateAtLowLatencyFrom:(CVPixelBufferRef)previous
 														  to:(CVPixelBufferRef)source
 													   phase:(double)phase
@@ -374,6 +393,7 @@ NSString * const NFKVideoToolboxParameterNoiseFilterStrength = @"NFKVideoToolbox
 	[self failWithError:outError code:kNFKError_InferenceUnsupported reason:@"interpolation needs macOS 26, iOS 26, or tvOS 26"];
 	return nil;
 }
+#endif
 
 #if NFK_VT_HAS_FRAME_RATE_CONVERSION
 - (nullable NFKInferenceResult *)convertFrameRateFrom:(CVPixelBufferRef)previous

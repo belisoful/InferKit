@@ -76,9 +76,11 @@ extern NSString * const NFKVideoToolboxParameterNoiseFilterStrength;
 				Every processor needs Apple silicon and a recent OS, and upscaling needs a model the
 				system downloads once. isReady reports whether the configured task can run here, and
 				prepare() starts that download and reports what it is waiting for, so a pending model
-				is a backend that is not ready rather than a run that fails. A frame must be a size
-				the processor accepts, and a source in an unsupported pixel format is refused by
-				name rather than silently converted.
+				is a backend that is not ready rather than a run that fails. The Simulator carries no
+				processor: its SDK declares none of their configurations, so every task reports
+				isReady NO there and a run reports kNFKError_InferenceUnsupported. tvOS carries
+				interpolation alone. A frame must be a size the processor accepts, and a source in an
+				unsupported pixel format is refused by name rather than silently converted.
 
 				Real-ESRGAN, SwinIR, and HAT are the alternatives for upscaling a still on chosen
 				weights, RIFE for interpolation, RAFT for flow, and NAFNet for denoising a still.

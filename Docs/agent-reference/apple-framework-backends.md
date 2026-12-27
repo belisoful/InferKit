@@ -308,6 +308,22 @@ Measured on an M1 Max with a probe program, because none of this is in the heade
 below are from macOS 26.6.2, and the ones dated 2026-12-22 from macOS 27.3 on the same machine. One
 processor on this list has never run here at all, which its own bullet names.
 
+**The Simulator SDK declares no frame processor.** Every `VTFrameProcessor_*.h` wraps its contents in
+`#if ! TARGET_OS_SIMULATOR`, so `VTSuperResolutionScalerConfiguration`,
+`VTLowLatencySuperResolutionScalerConfiguration`, `VTLowLatencyFrameInterpolationConfiguration`,
+`VTOpticalFlowConfiguration`, `VTMotionBlurConfiguration`, `VTTemporalNoiseFilterConfiguration`, and
+`VTFrameRateConversionConfiguration` are all absent there (probed against the iPhoneSimulator 27.0
+SDK, 2026-12-26). `VTFrameProcessor` and `VTFrameProcessorFrame` remain, which is why a file can look
+half-compilable. `NFK_VT_HAS_*` therefore keys on `TARGET_OS_SIMULATOR` before `TARGET_OS_TV`, and
+interpolation has its own `NFK_VT_HAS_FRAME_INTERPOLATION`: it is the one processor tvOS carries, so
+before this it was the one path with no macro, and it was also the only path failing on the tvOS
+Simulator. A device compile cannot catch this. From a76043b3 (2026-09-24) to 2026-12-26 the core did
+not compile for the iOS Simulator at all, 106 errors in that one file, 13 on the tvOS Simulator, and
+neither the full check nor hosted CI noticed because both built `generic/platform=iOS` alone. The
+xcframework build's simulator slice is what surfaced it. Both now compile the iOS Simulator by
+destination and the tvOS Simulator by SDK, which covers all three states the switches take: every
+processor, interpolation alone, and none.
+
 - `VTSuperResolutionScalerConfiguration.supportedScaleFactors` is **[4]** on this machine. A
   configuration built with any other factor returns nil and logs "unsupported scaleFactor". The
   backend's `scaleFactor` therefore defaults to 0, meaning the smallest factor the machine offers,

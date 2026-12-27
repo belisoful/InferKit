@@ -30,7 +30,8 @@ Pure Apple frameworks, always available:
 - ``NFKVisionCoreMLBackend`` — a Core ML model run through Vision, which resizes and crops the image
   the model's description asks for.
 - ``NFKVideoToolboxBackend`` — Apple's neural video processors: upscaling, frame interpolation,
-  optical flow, motion blur, and the temporal noise filter, on Apple silicon.
+  optical flow, motion blur, and the temporal noise filter, on Apple silicon. The Simulator carries
+  none of them.
 - ``NFKSpeechRecognitionBackend`` — Apple's speech recognizer, transcribing a recording into text and
   per-word segments once the user allows it.
 - ``NFKSoundClassificationBackend`` — Apple's everyday-sound taxonomy, a segment per analysis window.

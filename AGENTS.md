@@ -35,6 +35,8 @@ swift test
 
 # Cross-platform compile checks (the core supports macOS 11 / iOS 14 / tvOS 14)
 xcodebuild build -scheme InferKit -destination 'generic/platform=iOS'
+xcodebuild build -scheme InferKit -destination 'generic/platform=iOS Simulator'
+xcodebuild build -workspace InferKit.xcworkspace -scheme InferKit -sdk appletvsimulator -arch arm64
 xcodebuild build -workspace InferKit.xcworkspace -scheme InferKit -sdk appletvos -arch arm64
 
 # MLX companion (Apple Silicon, macOS 14 / iOS 17). Place MLX's Metal library first or the
@@ -60,8 +62,11 @@ The reasons behind each step, and how to find the offender when a leg breaks, ar
 
 1. `swift build` + `swift test` on the host: **0 warnings**, all tests green. Grep the log for
    `warning:` without a `tail`; a tail has hidden warnings before.
-2. `xcodebuild build` for `generic/platform=iOS`, and for tvOS through the SDK via the workspace
+2. `xcodebuild build` for `generic/platform=iOS` and for `generic/platform=iOS Simulator`, and for
+   tvOS through the SDK via the workspace
    (the command above). A tvOS destination does not resolve on this machine; naming the SDK builds it.
+   The Simulator SDKs declare less than the device SDKs, so the two Simulator legs catch what the
+   device legs cannot. Both Simulator SDKs are compiled, since the switches they drive differ.
 3. `xcodebuild analyze -scheme InferKit -derivedDataPath <FRESH DIR>`: **0 analyzer issues**. The
    analyzer is cached, so a reused derived-data path silently reports nothing.
 4. `InferKitMLX/`: when a change touches the companion, run `Tools/mlx-metallib.sh` then `swift test`,

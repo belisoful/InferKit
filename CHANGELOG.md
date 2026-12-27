@@ -32,6 +32,18 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKit (core)
 
+#### The core compiles for the Simulator
+
+- The Simulator SDK declares none of VideoToolbox's frame-processor configurations, because every
+  `VTFrameProcessor_*.h` wraps its contents in `#if ! TARGET_OS_SIMULATOR`. `NFKVideoToolboxBackend`
+  named them whenever the platform was not tvOS, so an app built for the iOS Simulator failed to
+  compile against the core. The `NFK_VT_HAS_*` switches now read `TARGET_OS_SIMULATOR` first, and
+  frame interpolation has its own switch, which is what the tvOS Simulator needed.
+- Every task reports `isReady` NO in the Simulator and a run reports
+  `kNFKError_InferenceUnsupported`, as on a machine whose processor is absent.
+- The full check and CI compile `generic/platform=iOS Simulator` beside the device destination, which
+  is the leg that would have caught this.
+
 #### An input that cannot be read has its own error code
 
 - `kNFKError_InferenceUnreadableInput` (9) reports an input that is present and cannot be read: a file that is
