@@ -643,6 +643,27 @@ and `hasUnifiedMemory` gates whether results need `synchronizeResults`.
 
 ---
 
+## Speed in debug builds
+
+### A debug build checks every evaluation, and a large decoder runs at 0.4 of its speed
+
+From mlx core 0.32.5, which mlx-swift 0.33.1 vendors, a build without `NDEBUG` verifies the buffers of every
+evaluation. Release builds of the mlx-swift commit InferKit pins define `NDEBUG` and skip the check. Release builds of
+0.33.1 itself do not (ml-explore/mlx-swift#537).
+
+**Measured:** Qwen3.8 27B at 4 bits on an M1 Max, debug build, two runs each: 1.60 and 1.60 tokens a second with the
+check, 4.08 and 3.97 without it.
+
+- **Run in Xcode uses the Debug configuration**, so an app runs slower there than the app it ships. Set the scheme's
+  Run action to Release to judge speed.
+- **A command-line build** can leave the check out: `swift build --scratch-path .build-ndebug -Xcxx -DNDEBUG`. The
+  flag changes the layout of mlx's classes, so give it a build folder of its own. It also turns off mlx's other C++
+  asserts.
+- **In an Xcode build** no way to define `NDEBUG` for the mlx-swift package has been tested.
+- The check stops at an operation that is handed memory already freed. Keep it on while you look for such a fault.
+
+---
+
 ## Testing hazards
 
 Two ways a test can lie about the code it covers, both hit here.

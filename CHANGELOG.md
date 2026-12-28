@@ -605,7 +605,8 @@ Runtime:
 #### mlx core 0.32.5
 
 - `InferKitMLX` pins mlx-swift at `5062160`, two commits after 0.33.1. It vendors mlx core 0.32.5 and leaves mlx's
-  debug checks out of release builds.
+  debug checks out of release builds. A debug build runs them, Run in Xcode included, and a large decoder generates
+  at about 0.4 of its speed there. `Docs/mlx-runtime-hazards.md` says how to leave them out.
 - Core 0.32.2 freed the zero that pads a convolution's channels before the GPU read it. A process with no buffer cache
   could end with Metal's "Invalid Resource", and one whose other threads made arrays could get a wrong picture with no
   error. ml-explore/mlx#4660 fixes it, and `NFKMLXPaddedConvolutionTests` watches for it.

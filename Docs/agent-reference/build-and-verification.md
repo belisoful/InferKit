@@ -74,6 +74,30 @@ same day. The function carries `@_optimize(none)` until the compiler is fixed. A
 remove the attribute and run `swift build -c release --package-path InferKitMLX`: a clean build means
 the workaround can go. Measured 2026-09-15, Xcode 27.0 (27A266a), swiftlang-6.4.0.34.1.
 
+### Debug builds without mlx's check
+
+From mlx core 0.32.5 a debug build verifies the buffers of every evaluation, and a large decoder generates at 0.4 of
+its speed (figures in `mlx-runtime-gotchas.md`). Command-line debug builds and tests of `InferKitMLX` define `NDEBUG`,
+which leaves the check out:
+
+```bash
+cd InferKitMLX
+swift build --build-tests --scratch-path .build-ndebug -Xcxx -DNDEBUG
+xcrun xctest -XCTest InferKitMLXTests.NFKMLXTrainerTests .build-ndebug/out/Products/Debug/InferKitMLXTests.xctest
+```
+
+- **A build folder of its own.** `NDEBUG` adds and removes members of mlx's `Allocator` and `CommandEncoder`. Objects
+  built with it and without it disagree about those classes, so they never share a folder. A plain `swift build` keeps
+  `.build`.
+- **It covers the whole build.** `-Xcxx` reaches every C++ file, and mlx's other `assert` calls go with the check.
+- **One part of the full check runs without the flag.** The check stops at an operation that is handed memory
+  already freed. That part is a group of tests with small networks and no large decoder.
+- **The Metal library.** `Tools/mlx-metallib.sh` looks only in `.build`. Under Xcode 27 SwiftPM bundles the library in
+  either folder, and the script is not needed. Under an earlier SwiftPM, build with the flag in `.build` itself.
+- **Xcode and xcodebuild.** No way to define `NDEBUG` for the mlx-swift dependency there has been tested. The three
+  xcodebuild schemes run with the check.
+- **CI is unchanged.** Its InferKitMLX step compiles the package and runs no MLX test.
+
 ## Full Check (required before commit)
 
 Code is commit-ready only when every check below passes.

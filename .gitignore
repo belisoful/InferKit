@@ -16,6 +16,7 @@ InferKit.xcworkspace/xcuserdata/
 
 # Swift Package Manager
 .build/
+.build-ndebug/
 Packages/
 # .swiftpm holds local Xcode state, EXCEPT the shared schemes, which have to be committed to be
 # shared. A package with several test targets needs one scheme per testable: Xcode's generated scheme

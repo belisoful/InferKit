@@ -720,7 +720,14 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
   94.2 to 60.7 tokens a second, and returned to 91.5 with `NDEBUG` (medians of four runs, M1 Max). mlx-swift#537
   defines it in release builds, and the pinned commit carries it. In a second session the decoder read 94.8 on core
   0.32.2, 91.7 on 0.33.1 with `NDEBUG`, and 90.6 on the pinned commit with `NFKMLXAttention`, four runs each.
-  A debug build still runs the checks.
+  A debug build still runs the checks, under `swift build`, `swift test`, and Run in Xcode alike.
+- **A debug build pays for mlx's check on every evaluation (2026-12-27).** Qwen3.8 27B at 4 bits with the published
+  loop bridge, one pass, 160 tokens, debug, on an M1 Max: 1.60 and 1.60 tokens a second with the check, 4.08 and 3.97
+  with `-Xcxx -DNDEBUG`, in the order with, without, without, with. Core 0.32.2 read 4.23 on another day.
+  `NFKMLXDeepSeekTests` took 348 s with the check and 127 s without, one run each. The check runs once for
+  every operation mlx encodes on the GPU. The commands are in `build-and-verification.md`
+  ("Debug builds without mlx's check"). A package cannot define a macro for its dependency, so an app built in Debug
+  runs the check. A speed figure comes from a release build.
 
 - **A wrong backward pass on the GPU, fixed in mlx core 0.32.0 (2026-09-19, resolved 2026-09-20).**
   Measured on an M1 Max (macOS 26.6.2, Xcode 27, mlx-swift 0.31.6).
