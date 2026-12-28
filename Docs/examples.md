@@ -3262,6 +3262,69 @@ reference parity against diffusers), sized by `NFKMLXSDInpaintConfiguration` —
 released SD 1.5 inpainting geometry. Loading the released two-checkpoint layout and the text
 conditioning is shown under "Latent diffusion with real weights" below.
 
+Built from a release directory, the inpainter fills the region from a prompt and holds LoRA adapters:
+
+```swift
+let painter = try NFKMLXStableDiffusionInpaint.backend(directoryURL: releaseDirectory, adapterURLs: [adapterURL], strengths: [1])
+let filled = try painter.runInference(for: NFKInferenceRequest(
+    inputs: [NFKInputImage: plate, NFKInputMask: mask, NFKInputPrompt: "a wooden bench"],
+    parameters: [NFKParameterAdapterStrengths: [0.8]]))
+```
+
+An adapter trained on Stable Diffusion 1.5 fits the inpainting release too. A request without a prompt
+continues the plate.
+
+### Teaching Stable Diffusion your own pictures
+
+A LoRA fine-tune teaches Stable Diffusion 1.5 or 2.1 a subject or a style from captioned images. The objective
+and the settings are those of diffusers' trainers. The autoencoder and the text encoder run once, for the
+examples, and only the UNet stays loaded for the training.
+
+```swift
+let examples: [NFKMLXSDTrainingExample]
+do {
+    let reader = try NFKMLXSDExampleReader(directoryURL: releaseDirectory)
+    examples = try mySet.map { try reader.example(image: $0.image, caption: $0.caption) }
+}
+let unet = try NFKMLXTextToImage.network(directoryURL: releaseDirectory)
+try NFKMLXTextToImage.fineTune(unet, examples: { [examples[$0 % examples.count]] }, steps: 500)
+let adapter = try NFKMLXTextToImage.saveAdapters(of: unet, toDirectoryURL: tuned)
+let painter = try NFKMLXTextToImage.backend(model: .stableDiffusion15, directoryURL: releaseDirectory,
+                                            adapterURLs: [adapter], strengths: [1])
+```
+
+From Objective-C, one call reads the images, trains, and writes the adapter:
+
+<!-- objc-check: given NSURL *diffusionDirectory; NSArray *pictures; NSArray<NSString *> *captions; NSURL *loraDirectory; -->
+```objc
+NFKMLXStableDiffusionFineTuneOptions *options = [[NFKMLXStableDiffusionFineTuneOptions alloc] init];
+options.steps = 500;
+NSArray<NSNumber *> *losses = [NFKMLXStableDiffusionFineTuning fineTuneWithModel:NFKMLXStableDiffusionModelStableDiffusion15
+                                                                    directoryURL:diffusionDirectory
+                                                                          images:pictures
+                                                                        captions:captions
+                                                                         options:options
+                                                              outputDirectoryURL:loraDirectory
+                                                                           error:&error];
+NSURL *lora = [loraDirectory URLByAppendingPathComponent:@"pytorch_lora_weights.safetensors"];
+id<NFKInferenceBackend> tuned = [NFKMLXTextToImage backendWithModel:NFKMLXStableDiffusionModelStableDiffusion15
+                                                       directoryURL:diffusionDirectory
+                                                        adapterURLs:@[ lora ]
+                                                          strengths:@[ @1 ]
+                                                              error:&error];
+```
+
+- Inpainting trains through the same recipe. `NFKMLXStableDiffusionInpaint.network(directoryURL:)` opens the
+  release and `reader.inpaintingExample(image:mask:caption:seed:)` reads a picture with your mask, or with a
+  random one that a new `seed` redraws. Objective-C calls
+  `fineTuneInpaintingWithDirectoryURL:images:masks:captions:options:outputDirectoryURL:error:`.
+- `objective: .init(snrGamma: 5)` weighs the timesteps by their signal-to-noise ratio, which often converges in
+  fewer steps. A release that predicts the velocity takes `.init(predictionType: .vPrediction)`.
+- A smaller `resolution` for the reader needs less memory. It is a multiple of 64.
+- The reader cuts each picture to a square, as the trainers do. `reader.example(image:caption:width:height:)` keeps
+  the whole picture, scaled to sides that are multiples of 64. The pictures of one batch share a size.
+- SDXL and the few-step distillations have no recipe, and `network` refuses them.
+
 ### ControlNet and LCM — without reimplementing Stable Diffusion
 
 ControlNet and LCM plug into the existing diffusion seam; neither needs a from-scratch SD UNet+VAE.

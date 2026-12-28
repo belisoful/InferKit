@@ -409,6 +409,9 @@ final class NFKSDResnetBlock: Module {
     @ModuleInfo(key: "conv2") var conv2: Conv2d
     @ModuleInfo(key: "conv_shortcut") var shortcut: Conv2d?
 
+    /// Recomputes the block's activations in the backward pass.
+    var recomputesInBackward = false
+
     /// `eps` is the UNet's `1e-5` by default. The autoencoder's reference passes `resnet_eps=1e-6`
     /// to every block it builds, and the two normalizations are otherwise identical, so the value is
     /// the caller's rather than a constant here.
@@ -427,6 +430,13 @@ final class NFKSDResnetBlock: Module {
     }
 
     func callAsFunction(_ x: MLXArray, time: MLXArray?) -> MLXArray {
+        guard recomputesInBackward else { return forward(x, time: time) }
+        return NFKMLXCustomFunction.recomputed(self) { arrays in
+            [self.forward(arrays[0], time: arrays.count > 1 ? arrays[1] : nil)]
+        }([x] + (time.map { [$0] } ?? []))[0]
+    }
+
+    private func forward(_ x: MLXArray, time: MLXArray?) -> MLXArray {
         let staged = NFKSDDecodeStaging.evaluated
         var h = staged(normalizedConvolved(norm1, conv1, x))
         if let timeProjection, let time {
@@ -608,6 +618,9 @@ final class NFKSDTransformer2D: Module {
     @ModuleInfo(key: "proj_out_linear") var projOutLinear: Linear?
     @ModuleInfo(key: "transformer_blocks") var blocks: [NFKSDTransformerBlock]
 
+    /// Recomputes the block's activations in the backward pass.
+    var recomputesInBackward = false
+
     init(channels: Int, contextDimensions: Int, heads: Int, depth: Int, groups: Int,
          usesLinearProjection: Bool, onlyCrossAttention: Bool = false) {
         // The reference's input norm is the one place its epsilon is 1e-6 rather than 1e-5.
@@ -637,6 +650,15 @@ final class NFKSDTransformer2D: Module {
 
     func callAsFunction(_ x: MLXArray, context: MLXArray?,
                         ip: NFKSDImageConditioning? = nil) -> MLXArray {
+        guard recomputesInBackward else { return forward(x, context: context, ip: ip) }
+        let inputs = [x] + (context.map { [$0] } ?? []) + (ip.map { [$0.tokens] } ?? [])
+        return NFKMLXCustomFunction.recomputed(self) { arrays in
+            [self.forward(arrays[0], context: context == nil ? nil : arrays[1],
+                          ip: ip.map { NFKSDImageConditioning(tokens: arrays[arrays.count - 1], scale: $0.scale) })]
+        }(inputs)[0]
+    }
+
+    private func forward(_ x: MLXArray, context: MLXArray?, ip: NFKSDImageConditioning?) -> MLXArray {
         let shape = x.shape
         var h = norm(x)
         // A convolution projects before the tokens are flattened; a linear layer projects after.
@@ -937,6 +959,19 @@ public final class NFKMLXSDUNet: Module {
     var upcastsAttention: Bool {
         get { NFKSDEncoderHalf.upcastsAttention(in: self) }
         set { NFKSDEncoderHalf.setUpcastsAttention(newValue, in: self) }
+    }
+
+    /// Whether every residual block and every transformer recomputes its activations in the backward pass, as
+    /// diffusers' `enable_gradient_checkpointing` has them do. The values and the gradients are the plain
+    /// pass's. False by default. Introduced in InferKit 0.4.0.
+    public var recomputesBlocksInBackward: Bool {
+        get { modules().contains { ($0 as? NFKSDResnetBlock)?.recomputesInBackward == true } }
+        set {
+            for module in modules() {
+                (module as? NFKSDResnetBlock)?.recomputesInBackward = newValue
+                (module as? NFKSDTransformer2D)?.recomputesInBackward = newValue
+            }
+        }
     }
 
     /// The cross-attention layers, in the diffusers `attn_processors` order — down blocks, then up

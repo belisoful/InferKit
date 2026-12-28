@@ -19,6 +19,9 @@ public struct NFKMLXSDInpaintConfiguration: Sendable {
     public var unet: NFKMLXSDUNetConfiguration = .inpainting
     public var vae: NFKMLXSDVAEConfiguration = .stableDiffusion
     public var steps: Int = 20
+    /// The classifier-free guidance weight of a run with a prompt, the reference pipeline's default. A run without
+    /// one conditions on the empty prompt alone and takes no guidance. Introduced in InferKit 0.4.0.
+    public var guidanceScale: Float = 7.5
 
     public var latentChannels: Int { vae.latentChannels }
     public var scaleFactor: Float { vae.scaleFactor }
@@ -76,27 +79,50 @@ public final class NFKMLXStableDiffusionInpaint: NSObject {
     /// Builds from a downloaded release directory: `unet/` and `vae/`, each `diffusion_pytorch_model.safetensors`
     /// or the `.fp16.safetensors` the release publishes, and `text_encoder/` with `tokenizer/`.
     ///
-    /// @discussion The networks load at float32. The text encoder encodes the empty prompt the inpainter
-    /// conditions on, as diffusers' `StableDiffusionInpaintPipeline` encodes `""`, and is released after.
+    /// @discussion The networks load at float32. `NFKInputPrompt` states what fills the region and
+    /// `NFKInputNegativePrompt` what it avoids, under classifier-free guidance
+    /// (`NFKParameterGuidanceScale`, 7.5 by default). A request with neither conditions on the empty prompt, as
+    /// diffusers' `StableDiffusionInpaintPipeline` encodes `""`, and runs one pass a step.
     /// Run inference off the render thread. Introduced in InferKit 0.4.0.
     @objc(backendWithDirectoryURL:error:)
     public static func backend(directoryURL: URL) throws -> any NFKInferenceBackend {
+        try backend(directoryURL: directoryURL, adapters: [])
+    }
+
+    /// Builds from a release directory with LoRA adapters held beside its weights.
+    ///
+    /// @discussion The adapters are the ones ``NFKMLXTextToImage/backend(model:directoryURL:adapterURLs:strengths:)``
+    /// takes: diffusers' or kohya's layouts, over the UNet and the text encoder. They stay unmerged and stack in
+    /// order, and a request sets each one's strength through `NFKParameterAdapterStrengths`. An adapter trained on
+    /// Stable Diffusion 1.5 fits the inpainting release too, whose attention layers have the same shapes.
+    ///
+    /// - Parameters:
+    ///   - directoryURL: the downloaded release.
+    ///   - adapterURLs: the adapters' safetensors files.
+    ///   - strengths: one strength per adapter; 1 runs an adapter as trained.
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` when the counts disagree, and
+    ///   `NFKMLXError.loRANotApplicable` when an adapter does not fit the release.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:adapterURLs:strengths:error:)
+    public static func backend(directoryURL: URL, adapterURLs: [URL], strengths: [NSNumber]) throws -> any NFKInferenceBackend {
+        guard adapterURLs.count == strengths.count else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(adapterURLs.count) adapters take \(adapterURLs.count) strengths, not \(strengths.count)")
+        }
+        return try backend(directoryURL: directoryURL, adapters: zip(adapterURLs, strengths).map { ($0, $1.floatValue) })
+    }
+
+    static func backend(directoryURL: URL, adapters: [(url: URL, strength: Float)]) throws -> any NFKInferenceBackend {
         let files = try NFKMLXSDReleaseFiles(directoryURL: directoryURL)
         let model = makeModel()
         try model.pipeline.loadWeights(unetURL: files.unet, vaeURL: files.vae, precision: .float32)
-        model.pipeline.textContext = try emptyPromptContext(textEncoderURL: files.textEncoder,
-                                                            tokenizerURL: files.tokenizer)
+        let encoder = try NFKMLXSDTextEncoder.net(configuration: .stableDiffusion15, weightsURL: files.textEncoder)
+        encoder.train(false)
+        model.prompts = try NFKMLXSDInpaintModel.PromptEncoder(
+            net: encoder, tokenizer: NFKMLXSDPromptTokenizer(directoryURL: files.tokenizer))
+        try model.attachAdapters(adapters)
         return model.makeBackend()
-    }
-
-    /// The `[tokens, 768]` embedding of the empty prompt, from the release's CLIP text encoder.
-    static func emptyPromptContext(textEncoderURL: URL, tokenizerURL: URL) throws -> MLXArray {
-        let configuration = NFKMLXSDTextEncoderConfiguration.stableDiffusion15
-        let encoder = try NFKMLXSDTextEncoder.net(configuration: configuration, weightsURL: textEncoderURL)
-        let tokenizer = try NFKMLXSDPromptTokenizer(directoryURL: tokenizerURL)
-        let hidden = encoder.encode(tokenizer.tokens(for: "", contextLength: configuration.contextLength)).hidden[0]
-        eval(hidden)
-        return hidden
     }
 
     /// Downloads the checkpoint from Hugging Face, then builds — no registry required.
@@ -123,13 +149,18 @@ public final class NFKMLXStableDiffusionInpaint: NSObject {
     }
 
     /// Registers SD inpainting (`sd-inpaint`) with `NFKMLXModelRegistry`: a release directory builds through
-    /// ``backend(directoryURL:)``, and a single checkpoint through ``backend(weightsURL:)``.
+    /// ``backend(directoryURL:)``, and a single checkpoint through ``backend(weightsURL:)``. A directory takes the
+    /// `NFKModelLoadOptionAdapters` load option.
     @objc public static func register() {
-        NFKMLXModelRegistry.register(name: modelName) { weightsURL in
+        NFKMLXModelRegistry.register(name: modelName, consumes: [NFKModelLoadOptionAdapters]) { weightsURL, options in
             var isDirectory: ObjCBool = false
             if let weightsURL, FileManager.default.fileExists(atPath: weightsURL.path, isDirectory: &isDirectory),
                isDirectory.boolValue {
-                return try backend(directoryURL: weightsURL)
+                return try backend(directoryURL: weightsURL, adapters: options.adapters())
+            }
+            guard try options.adapters().isEmpty else {
+                throw NFKMLXError.unsupportedConfiguration("\(modelName) holds adapters beside a release directory, not a "
+                                                          + "single checkpoint")
             }
             return try backend(weightsURL: weightsURL)
         }
@@ -138,8 +169,33 @@ public final class NFKMLXStableDiffusionInpaint: NSObject {
 
 /// Owns the pipeline and builds the diffusion backend around it.
 final class NFKMLXSDInpaintModel {
+    /// The release's text tower, for a request's prompts.
+    struct PromptEncoder {
+        let net: NFKMLXSDTextEncoderNet
+        let tokenizer: NFKMLXSDPromptTokenizer?
+
+        /// `[1, tokens, width]`.
+        func states(of prompt: String) -> MLXArray {
+            let length = net.configuration.contextLength
+            return net.encode(tokenizer?.tokens(for: prompt, contextLength: length)
+                              ?? Array(repeating: 0, count: length)).hidden
+        }
+    }
+
     let pipeline: NFKMLXSDPipeline
     let configuration: NFKMLXSDInpaintConfiguration
+    /// Nil for a model built without the release's text files, which conditions on the pipeline's context.
+    var prompts: PromptEncoder?
+    /// The strengths the held adapters were loaded at, in load order.
+    private(set) var adapterStrengths: [Float] = []
+
+    /// Holds `adapters` unmerged beside the UNet and the text tower, in order.
+    func attachAdapters(_ adapters: [(url: URL, strength: Float)]) throws {
+        guard !adapters.isEmpty else { return }
+        try NFKMLXSDLoRA.attach(adapters, startingAt: adapterStrengths.count, unet: pipeline.unet,
+                                textEncoder: prompts?.net, secondaryTextEncoder: nil)
+        adapterStrengths += adapters.map(\.strength)
+    }
 
     init(_ configuration: NFKMLXSDInpaintConfiguration) {
         self.configuration = configuration
@@ -151,21 +207,46 @@ final class NFKMLXSDInpaintModel {
     /// runs the DDIM loop and the per-step inpaint compositing.
     func makeBackend() -> NFKMLXDiffusionBackend {
         let holder = NFKMLXSDInpaintHolder(self)
-        var backendConfiguration = NFKDiffusionConfiguration(steps: configuration.steps)
+        var backendConfiguration = NFKDiffusionConfiguration(steps: configuration.steps,
+                                                             guidanceScale: configuration.guidanceScale)
         backendConfiguration.latentChannels = configuration.latentChannels
 
         return NFKMLXDiffusionBackend(
             identifier: NFKMLXStableDiffusionInpaint.modelName,
             configuration: backendConfiguration,
             scheduler: NFKDDIMScheduler(predictionType: .epsilon),
-            encode: { _, image, mask in try holder.model.encode(image: image, mask: mask) },
-            denoise: { latent, timestep, context, _ in
-                holder.model.denoise(latent, timestep, context)
+            encodedInputKeys: prompts == nil ? [] : [NFKInputPrompt, NFKInputNegativePrompt],
+            encodedParameterKeys: adapterStrengths.isEmpty ? [] : [NFKParameterAdapterStrengths],
+            encode: { request, image, mask in
+                try holder.model.encode(request: request, image: image, mask: mask)
+            },
+            denoise: { latent, timestep, context, guidance in
+                holder.model.denoise(latent, timestep, context, guidance)
             },
             decode: { latent in holder.model.decode(latent) })
     }
 
     private var scale: Float { configuration.scaleFactor }
+
+    /// The picture and mask's conditioning with the request's prompts and adapter strengths beside it.
+    func encode(request: NFKInferenceRequest, image: MLXArray?, mask: MLXArray?) throws -> NFKDiffusionContext {
+        let strengths = try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)
+        var context = try encode(image: image, mask: mask)
+        if let strengths {
+            context.conditioning[NFKMLXSDTextToImageModel.adapterStrengthsKey] = MLXArray(strengths)
+        }
+        guard let prompts else { return context }
+        let (prompt, negative) = (request.prompt ?? "", request.negativePrompt ?? "")
+        NFKMLXAdapterRun.$strengths.withValue(strengths) {
+            context.conditioning["context"] = prompts.states(of: prompt)
+            // Guidance between two equal prompts is the prediction itself, so equal ones run one pass.
+            if prompt != negative {
+                context.conditioning["uncontext"] = prompts.states(of: negative)
+            }
+            eval(Array(context.conditioning.values))
+        }
+        return context
+    }
 
     // The diffusion backend works with unbatched `[h, w, c]` latents, so the context tensors are 3-D;
     // the networks run batched, and the batch dimension is added and dropped at those calls.
@@ -203,8 +284,10 @@ final class NFKMLXSDInpaintModel {
         return (fitted .>= 0.5).asType(mask.dtype)
     }
 
+    /// One step's prediction. Above a guidance of 1, a prompt that differs from the negative one runs with it as
+    /// one batch of two, the negative first, as the reference batches them.
     func denoise(_ latent: MLXArray, _ timestep: NFKDiffusionTimestep,
-                 _ context: NFKDiffusionContext) -> MLXArray {
+                 _ context: NFKDiffusionContext, _ guidanceScale: Float = 1) -> MLXArray {
         guard let masked = context.conditioning["masked"],
               let maskLatent = context.conditioning["maskLatent"] else {
             return latent
@@ -215,10 +298,18 @@ final class NFKMLXSDInpaintModel {
         let batchedMask = maskLatent.reshaped([1, context.height, context.width, 1])
         // The released UNet takes the noisy latent, then the mask, then the masked-image latent.
         let input = concatenated([batched, batchedMask, batchedMasked], axis: 3)
-        let prediction = pipeline.unet(
-            input, timestep: MLXArray([Int32(timestep.train)]),
-            context: pipeline.batchedContext(dimensions: configuration.unet.crossAttentionDimensions))
-        return prediction.reshaped(latent.shape)
+        let step = MLXArray([Int32(timestep.train)])
+        let conditional = context.conditioning["context"]
+            ?? pipeline.batchedContext(dimensions: configuration.unet.crossAttentionDimensions)
+        let strengths = context.conditioning[NFKMLXSDTextToImageModel.adapterStrengthsKey]?.asArray(Float.self)
+        return NFKMLXAdapterRun.$strengths.withValue(strengths) {
+            guard guidanceScale > 1, let unconditional = context.conditioning["uncontext"] else {
+                return pipeline.unet(input, timestep: step, context: conditional).reshaped(latent.shape)
+            }
+            let pair = pipeline.unet(concatenated([input, input], axis: 0), timestep: step,
+                                     context: concatenated([unconditional, conditional], axis: 0))
+            return NFKReferenceRounding.guided(pair[0], pair[1], scale: guidanceScale).reshaped(latent.shape)
+        }
     }
 
     func decode(_ latent: MLXArray) -> MLXArray {

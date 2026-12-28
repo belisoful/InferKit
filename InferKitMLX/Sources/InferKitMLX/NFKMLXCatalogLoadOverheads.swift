@@ -307,7 +307,7 @@ extension NFKMLXCatalogMeasurements {
     ]
 
     private static let loadOverheads10: [String: NFKMLXLoadOverhead] = [
-        "sd-inpaint/default": NFKMLXLoadOverhead(bytes: 11392778240, basis: .measured, loadBytes: 0, requestBytes: 11392778240, weights: .initial),
+        "sd-inpaint/default": NFKMLXLoadOverhead(bytes: 12389974016, basis: .measured, loadBytes: 274726912, requestBytes: 12389974016, weights: .stored),
         "sd-x4-upscaler/default": NFKMLXLoadOverhead(bytes: 15318646784, basis: .measured, loadBytes: 0, requestBytes: 15318646784, weights: .initial),
         "sd3-controlnet/default": NFKMLXLoadOverhead(bytes: 7634681856, basis: .family, source: "sd3.5-large/default"),
         "sd3-medium/default": NFKMLXLoadOverhead(bytes: 7632584704, basis: .measured, loadBytes: 167772160, requestBytes: 7632584704, weights: .stored),

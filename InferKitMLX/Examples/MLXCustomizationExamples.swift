@@ -238,6 +238,32 @@ final class MLXCustomizationExamples: XCTestCase {
         }
     }
 
+    // Docs/examples.md: Teaching Stable Diffusion your own pictures
+    func testExampleTeachingStableDiffusionOwnPictures() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A tiny UNet and an example of random latents stand in for a release and its reader.
+        var configuration = NFKMLXSDUNetConfiguration()
+        configuration.blockChannels = [32, 64]
+        configuration.attends = [true, false]
+        configuration.attentionHeads = [2, 2]
+        configuration.onlyCrossAttention = [false, false]
+        configuration.transformerLayers = [1, 1]
+        configuration.layersPerBlock = 1
+        configuration.crossAttentionDimensions = 32
+        let unet = NFKMLXSDUNet(configuration: configuration)
+        let example = NFKMLXSDTrainingExample(mean: MLXRandom.normal([8, 8, 4]), logVariance: MLXArray.zeros([8, 8, 4]) - 10,
+                                              context: MLXRandom.normal([77, 32]))
+        let history = try NFKMLXTextToImage.fineTune(unet, examples: { _ in [example] }, steps: 2)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertTrue(history.allSatisfy(\.isFinite))
+
+        let tuned = FileManager.default.temporaryDirectory.appendingPathComponent("sd-lora-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+        let adapter = try NFKMLXTextToImage.saveAdapters(of: unet, toDirectoryURL: tuned)
+        XCTAssertEqual(adapter.lastPathComponent, "pytorch_lora_weights.safetensors")
+    }
+
     // Docs/examples.md: Adapting Florence-2 to your own task
     func testExampleAdaptingFlorence2OnOwnAnswers() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

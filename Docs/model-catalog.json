@@ -78918,13 +78918,17 @@
       ]
     },
     {
+      "adapterBases" : [
+        "stable-diffusion-1"
+      ],
       "displayName" : "Stable Diffusion 1.5 Inpainting",
       "engine" : "mlx",
       "family" : "stable-diffusion",
       "id" : "sd-inpaint",
       "inputModalities" : [
         "image",
-        "mask"
+        "mask",
+        "text"
       ],
       "inputs" : [
         {
@@ -78940,6 +78944,20 @@
           "required" : true,
           "title" : "Mask",
           "valueType" : "mask"
+        },
+        {
+          "help" : "What fills the region. A run without one continues the plate.",
+          "key" : "prompt",
+          "required" : false,
+          "title" : "Prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "What the region should avoid.",
+          "key" : "negativePrompt",
+          "required" : false,
+          "title" : "Negative prompt",
+          "valueType" : "text"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -78949,6 +78967,12 @@
         "note" : "Use restrictions apply.",
         "restrictsCommercialUse" : false,
         "url" : "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-inpainting"
+      },
+      "memoryModel" : {
+        "adapters" : "adapters",
+        "stagePrecisions" : {
+          "model" : "float32"
+        }
       },
       "options" : [
         {
@@ -78962,8 +78986,8 @@
           "title" : "Steps"
         },
         {
-          "default" : 1,
-          "help" : "The guidance weight the denoiser receives. The inpainter conditions on an empty prompt.",
+          "default" : 7.5,
+          "help" : "The classifier-free guidance weight of a run with a prompt. A run without one takes none.",
           "key" : "guidanceScale",
           "kind" : "number",
           "minimum" : 0,
@@ -78986,6 +79010,24 @@
           "kind" : "integer",
           "stage" : "request",
           "title" : "Seed"
+        },
+        {
+          "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
+          "key" : "adapterStrengths",
+          "kind" : "number-list",
+          "maximum" : 2,
+          "minimum" : -2,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Adapter strengths"
+        },
+        {
+          "group" : "Loading",
+          "help" : "LoRA adapters held beside the weights, in order: an array of {path, strength}, each path a safetensors file and strength 1 as trained. The adapters stack, and a request changes their strengths through adapterStrengths without a reload.",
+          "key" : "adapters",
+          "kind" : "json",
+          "stage" : "load",
+          "title" : "Adapters"
         }
       ],
       "outputModalities" : [
@@ -79002,7 +79044,7 @@
       ],
       "registryName" : "sd-inpaint",
       "requirements" : {
-        "minimumMemoryBytes" : 20964994784,
+        "minimumMemoryBytes" : 24646989125,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -79013,7 +79055,7 @@
         "resident"
       ],
       "standIn" : false,
-      "summary" : "A latent-diffusion inpainter that regenerates the masked region of a plate.",
+      "summary" : "A latent-diffusion inpainter that regenerates the masked region of a plate, from a prompt or without one.",
       "tasks" : [
         "inpainting"
       ],
@@ -79025,7 +79067,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "measured",
-            "loadOverheadBytes" : 11392778240,
+            "loadOverheadBytes" : 12389974016,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -79038,12 +79080,12 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 20964994784,
+          "minimumMemoryBytes" : 24646989125,
           "parameterCount" : 1066249784,
-          "peakBytes" : 13525278270,
+          "peakBytes" : 16654973460,
           "precision" : "float16",
           "registryName" : "sd-inpaint",
-          "residentBytes" : 2132500030,
+          "residentBytes" : 4264999444,
           "source" : {
             "files" : [
               {

@@ -292,6 +292,7 @@ extension NFKMLXLoadPlan {
         }(),
         NFKMLXTranslateGemma.modelName: .stored,
         NFKMLXQwen3Embedding.modelName: .float32,
+        NFKMLXStableDiffusionInpaint.modelName: .float32,
         NFKMLXFluxControlNetGenerator.modelName: staged(textEncoders(clip: .stored, t5: .float32), denoiser: [:],
                                                         controlNet: .stored, vae: .stored),
         NFKMLXSD3ControlNetGenerator.modelName: sd3(controlNet: .stored),

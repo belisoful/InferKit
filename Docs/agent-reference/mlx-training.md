@@ -379,6 +379,7 @@ transfer, AdaIN) lists nothing for it.
 | Colorizer ECCV-16 | richzhang/colorization a1642d6 `caffe` branch, `solver.prototxt`: Caffe's Adam 3.16e-5, momenta 0.9 / 0.99, delta 1e-8 on the uncorrected root, L2 decay 1e-3 on every convolution blob (`NFKMLXKerasAdam(l2:)`); ×0.316 at 215,000 and 430,000 of 500,000 iterations (`NFKMLXColorizer.referenceSchedule(steps:)`); the normalizations and the readout held, the normalizations on batch statistics (`NFKCaffeBatchNorm`) | the 176-pixel crop and mirror, the caller's data choices; the batch of 40 (`NFKMLXColorizer.referenceBatchSize`) |
 | Colorizer SIGGRAPH-17 | richzhang/colorization-pytorch 66a1cb2, `train_siggraph.sh`'s regression phase: `torch.optim.Adam` 1e-5, betas 0.9 / 0.999, no decay, no clip, a constant rate; the hint sampler at `--sample_p 0.125` (`hintSeed:`) | the classification phases, which train `model_class`, a head the port does not carry; the 176-pixel crop and mirror, the caller's data choices; the batch of 25 (`NFKMLXSiggraphColorizer.referenceBatchSize`) |
 | RIFE v4 | hzwer/Practical-RIFE's v4.15 training code (`RIFE4.15`, linked at bbfd2ea): `torch.optim.AdamW` at a peak of 1e-4, decay 0.01 on every parameter, clip 1; `get_learning_rate`'s 2,000-update linear warm-up then a half cosine to zero, plus 1e-7 (`NFKMLXRIFEv4.referenceSchedule(steps:warmupSteps:)`); the batch doubled by its mirror (`mirrors:`, on by default); the block scales drawn per update (`scaleSeed:`); the target encoder's 1% moving average after each update | `dataset.py`'s 448-pixel crop, resize, flips, and frame swap, the caller's data choices; the batch of 8 (`NFKMLXRIFEv4.referenceBatchSize`) |
+| Stable Diffusion 1.5, 2.1, and 1.5 Inpainting | diffusers 6edb1d8 `train_text_to_image_lora.py` and `train_dreambooth_inpaint_lora.py`: AdamW 1e-4, decay 0.01, clip 1, a constant rate; LoRA rank 4, alpha 4, Gaussian, on `to_q`, `to_k`, `to_v`, and `to_out.0` | the inpainting trainer's own rate, 5e-6, which `learningRate:` takes; its prior preservation and its text tower's adapters; `--random_flip` and the random crop, which the caller chooses per picture |
 | BiRefNet | ZhengPeng7/BiRefNet 0dcc783 `train.py` and `config.py`: AdamW at a decay of 0.01, 1e-4 or 1e-5 by the task times the square root of a quarter of the batch, a constant rate, no clip, the whole network | a frozen backbone by default; the closing passes run only when asked; the crop and the synthesized backgrounds, which `config.py` switches off; the recipe steps on the batch `examples` returns |
 | RAFT | princeton-vl/RAFT 2888e15 `train.py` with `train_standard.sh`: AdamW at a peak of 4e-4 on the first stage, 1.25e-4 on the next two, and 1e-4 on the last, clip 1; a one-cycle over the run plus 100 updates that rises for its first twentieth, then falls in a line | each stage's own range of resizing: the examples draw the Sintel stage's; the recipe steps on the batch `examples` returns |
 | RetinaFace | biubug6/Pytorch_Retinaface b984b4b `train.py` and `cfg_mnet`: `torch.optim.SGD` 1e-3, momentum 0.9, weight decay 5e-4 on every parameter, no clip; ×0.1 at epochs 190 and 220 of 250 (`NFKMLXRetinaFace.referenceSchedule(steps:)`) | `preproc`'s random crop, color distortion, mirror, and 640-pixel resize, the caller's data choices; the batch of 32 (`NFKMLXRetinaFace.referenceBatchSize`) |
@@ -392,8 +393,8 @@ counts below are the ledger's, over its 190 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 99 |
-| `trainable`, no recipe yet | 27 |
+| `ships` | 101 |
+| `trainable`, no recipe yet | 25 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 21 |

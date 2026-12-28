@@ -544,9 +544,11 @@ models.
   sampler it was distilled for: LCM-LoRA on SD 1.5 under `NFKLCMScheduler`, SDXL-Lightning and the
   Hyper-SD N-step and CFG-preserved adapters under trailing DDIM, and the Hyper-SD unified adapters
   under the trajectory consistency sampler (`NFKTCDScheduler`), each measured against diffusers with
-  the adapter fused.
+  the adapter fused. `fineTune` trains LoRA adapters for Stable Diffusion 1.5 and 2.1 on your own pictures and
+  captions, and `saveAdapters` writes them as diffusers does.
 - **`NFKMLXStableDiffusionInpaint`** — a latent-diffusion inpainter (VAE + UNet in MLXNN) on the
-  diffusion backend: VAE-encode the plate, denoise a 9-channel input over the DDIM loop, VAE-decode.
+  diffusion backend: VAE-encode the plate, denoise a 9-channel input over the DDIM loop, VAE-decode. It holds
+  LoRA adapters, and `NFKMLXTextToImage.fineTune` trains them on your own pictures.
 - **`NFKMLXMarigold`** / **`NFKMLXSDUpscaler`** — image-conditioned latent-diffusion models on the
   diffusion backend: Marigold depth (image → depth) and the SD ×4 latent upscaler (image → ×4 image).
 - **`NFKMLXStableNormal`** — StableNormal-turbo (`stablenormal-turbo`), a one-step surface-normal estimator
@@ -1277,7 +1279,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. Ninety-nine models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred one models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

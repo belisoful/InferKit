@@ -343,6 +343,7 @@ final class NFKMLXSDAdapterTests: XCTestCase {
         let descriptors = Dictionary(uniqueKeysWithValues: NFKMLXModelDescriptors.modelDescriptors().map { ($0.identifier, $0) })
         let expected = ["stable-diffusion-v1-5": NFKModelAdapterBaseStableDiffusion1,
                         "stable-diffusion-2-1-base": NFKModelAdapterBaseStableDiffusion2,
+                        "sd-inpaint": NFKModelAdapterBaseStableDiffusion1,
                         "stable-diffusion-xl-base-1.0": NFKModelAdapterBaseStableDiffusionXL,
                         "sdxl-turbo": NFKModelAdapterBaseStableDiffusionXL,
                         "lcm-dreamshaper-v7": NFKModelAdapterBaseStableDiffusion1,

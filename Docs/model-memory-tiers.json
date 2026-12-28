@@ -1754,10 +1754,10 @@
       "32" : "resident 14073360140 fits"
     },
     "sd-inpaint/default" : {
-      "8" : "resident 13525278270 refused",
-      "16" : "resident 13525278270 refused",
-      "24" : "resident 13525278270 refused",
-      "32" : "resident 13525278270 fits"
+      "8" : "resident 16654973460 refused",
+      "16" : "resident 16654973460 refused",
+      "24" : "resident 16654973460 refused",
+      "32" : "resident 16654973460 fits"
     },
     "sd-x4-upscaler/default" : {
       "8" : "staged 17433542572 refused",

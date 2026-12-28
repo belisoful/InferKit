@@ -648,15 +648,20 @@ enum NFKMLXCatalogImage {
     }
 
     static var sdInpaint: NFKMLXCatalogEntry {
-        model(NFKMLXStableDiffusionInpaint.modelName, "Stable Diffusion 1.5 Inpainting", family: "stable-diffusion",
-              summary: "A latent-diffusion inpainter that regenerates the masked region of a plate.",
+        let configuration = NFKMLXSDInpaintConfiguration.stableDiffusion15
+        var entry = model(NFKMLXStableDiffusionInpaint.modelName, "Stable Diffusion 1.5 Inpainting", family: "stable-diffusion",
+              summary: "A latent-diffusion inpainter that regenerates the masked region of a plate, from a prompt or without one.",
               tasks: [NFKModelTaskInpainting],
               inputs: [imageInput("The plate to fill."),
                        .input(NFKInputMask, required: true, title: "Mask",
-                              help: "White regenerates the region, and black keeps it.")],
+                              help: "White regenerates the region, and black keeps it."),
+                       .input(NFKInputPrompt, title: "Prompt",
+                              help: "What fills the region. A run without one continues the plate."),
+                       .input(NFKInputNegativePrompt, title: "Negative prompt",
+                              help: "What the region should avoid.")],
               outputs: [imageOutput("The plate with the masked region regenerated.")],
-              parameters: diffusionOptions(steps: NFKMLXSDInpaintConfiguration.stableDiffusion15.steps, guidance: 1,
-                                           guidanceHelp: "The guidance weight the denoiser receives. The inpainter conditions on an empty prompt."),
+              parameters: diffusionOptions(steps: configuration.steps, guidance: Double(configuration.guidanceScale),
+                                           guidanceHelp: "The classifier-free guidance weight of a run with a prompt. A run without one takes none."),
               license: .license(nil, name: "CreativeML Open RAIL-M License",
                                 url: "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-inpainting",
                                 note: "Use restrictions apply."),
@@ -668,6 +673,8 @@ enum NFKMLXCatalogImage {
                                    file("unet/diffusion_pytorch_model.fp16.safetensors"),
                                    file("vae/diffusion_pytorch_model.fp16.safetensors"),
                                    file("text_encoder/model.fp16.safetensors")]))
+        entry.takesAdapters(trainedOn: [NFKModelAdapterBaseStableDiffusion1])
+        return entry
     }
 
     static var taesd: NFKMLXCatalogEntry {

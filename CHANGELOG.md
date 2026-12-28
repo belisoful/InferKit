@@ -634,6 +634,25 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Stable Diffusion fine-tunes on your own pictures
+
+- `NFKMLXTextToImage.fineTune` trains LoRA adapters on Stable Diffusion 1.5 and 2.1 with the objective and the
+  settings of diffusers' `train_text_to_image_lora.py`: the noise or the velocity, optionally weighted by the
+  clamped signal-to-noise ratio. `NFKMLXStableDiffusionInpaint.network(directoryURL:)` opens the inpainting
+  release to the same recipe, as `train_dreambooth_inpaint_lora.py` trains it.
+- `NFKMLXSDExampleReader` turns an image and its caption into a training example, with your mask or a random one
+  for inpainting. `example(image:caption:width:height:)` keeps the whole picture at a size of your choice.
+- A drawn mask covers the pixels Pillow paints for the inpainting trainer.
+- `saveAdapters(of:toDirectoryURL:baseModel:)` writes the `pytorch_lora_weights.safetensors` diffusers' trainers write, and
+  `saveAdapters(of:toFileURL:baseModel:)` writes the same to a file you name. The file states the Stable Diffusion
+  generation and the base model you give.
+- `sd-inpaint` holds LoRA adapters beside its weights (`backendWithDirectoryURL:adapterURLs:strengths:error:`, the
+  `NFKModelLoadOptionAdapters` load option, and `NFKParameterAdapterStrengths` per request). Built from a release
+  directory it reads `NFKInputPrompt` and `NFKInputNegativePrompt` under classifier-free guidance; a request
+  without a prompt runs as before.
+- Objective-C runs the whole sequence through `NFKMLXStableDiffusionFineTuning` and
+  `NFKMLXStableDiffusionFineTuneOptions`.
+
 #### BiRefNet learns your own mattes
 
 - `NFKMLXBiRefNet.fineTune` trains the high-resolution background remover on pictures and mattes at its authors' objective:

@@ -664,6 +664,123 @@ def run_sd_unet(image, checkpoint):
     return out[0].permute(1, 2, 0).contiguous()                 # [height, width, 4]
 
 
+def run_sd_lora_loss(image):
+    """The step of diffusers' Stable Diffusion LoRA trainers (`train_text_to_image_lora.py` and
+    `train_dreambooth_inpaint_lora.py`, 6edb1d8) on tiny random UNets: `DDPMScheduler.add_noise`, the target of
+    either prediction type, `compute_snr`'s weights, and the gradient of every adapter.
+
+    `eps.` is Stable Diffusion 1.x's shape and `v.` 2.x's (linear projections, per-level heads, the velocity).
+    `paint.` is the nine-channel inpainting UNet, given the noisy latents, the mask, and the masked latents in the
+    trainer's order. Each records the frozen weights, the adapters, the batch, the loss with and without
+    `--snr_gamma 5`, the adapters' gradients under each, and the names `save_lora_weights` writes them under.
+    `masks.` holds rectangles and ellipses as Pillow paints them for the inpainting trainer's `random_mask`.
+    Runs under the `sd` environment (diffusers 0.31.0, peft 0.13.2). `image` unused.
+    """
+    import random
+    import tempfile
+    import torch.nn.functional as F
+    from PIL import Image, ImageDraw
+    from diffusers import DDPMScheduler, StableDiffusionPipeline, UNet2DConditionModel
+    from diffusers.training_utils import compute_snr
+    from diffusers.utils import convert_state_dict_to_diffusers
+    from peft import LoraConfig
+    from peft.utils import get_peft_model_state_dict
+    from safetensors.torch import load_file
+
+    rank, alpha, gamma = 4, 4, 5.0
+    extra, summary = {}, []
+    for index, (prefix, channels, velocity) in enumerate((("eps.", 4, False), ("v.", 4, True), ("paint.", 9, False))):
+        torch.manual_seed(60 + index)
+        unet = UNet2DConditionModel(
+            sample_size=8, in_channels=channels, out_channels=4, layers_per_block=1, block_out_channels=(32, 64),
+            down_block_types=("CrossAttnDownBlock2D", "DownBlock2D"), up_block_types=("UpBlock2D", "CrossAttnUpBlock2D"),
+            cross_attention_dim=24, attention_head_dim=(2, 4) if velocity else 2, norm_num_groups=32,
+            use_linear_projection=velocity)
+        unet.requires_grad_(False)
+        for name, value in unet.state_dict().items():
+            extra[f"{prefix}w::{name}"] = value.detach().clone().contiguous()
+        unet.add_adapter(LoraConfig(r=rank, lora_alpha=alpha, init_lora_weights="gaussian",
+                                    target_modules=["to_k", "to_q", "to_v", "to_out.0"]))
+        adapters = {name: parameter for name, parameter in unet.named_parameters() if parameter.requires_grad}
+        # PEFT starts the up projections at zero, where the down projections take no gradient.
+        with torch.no_grad():
+            for name, parameter in adapters.items():
+                if "lora_B" in name:
+                    parameter.copy_(torch.randn_like(parameter) * 0.05)
+
+        scheduler = DDPMScheduler(beta_start=0.00085, beta_end=0.012, beta_schedule="scaled_linear",
+                                  num_train_timesteps=1000, clip_sample=False,
+                                  prediction_type="v_prediction" if velocity else "epsilon")
+        generator = torch.Generator().manual_seed(70 + index)
+        latents = torch.randn(3, 4, 8, 8, generator=generator)
+        noise = torch.randn(3, 4, 8, 8, generator=generator)
+        context = torch.randn(3, 7, 24, generator=generator)
+        timesteps = torch.tensor([3, 421, 987])
+        noisy = scheduler.add_noise(latents, noise, timesteps)
+        inputs = noisy
+        if channels == 9:
+            mask = (torch.rand(3, 1, 8, 8, generator=generator) > 0.5).float()
+            masked = torch.randn(3, 4, 8, 8, generator=generator)
+            inputs = torch.cat([noisy, mask, masked], dim=1)
+            extra[prefix + "mask"] = mask.permute(0, 2, 3, 1).contiguous()
+            extra[prefix + "masked"] = masked.permute(0, 2, 3, 1).contiguous()
+        target = scheduler.get_velocity(latents, noise, timesteps) if velocity else noise
+
+        def score(prediction, weighted):
+            if not weighted:
+                return F.mse_loss(prediction.float(), target.float(), reduction="mean")
+            snr = compute_snr(scheduler, timesteps)
+            weights = torch.stack([snr, gamma * torch.ones_like(timesteps)], dim=1).min(dim=1)[0]
+            weights = weights / (snr + 1 if velocity else snr)
+            loss = F.mse_loss(prediction.float(), target.float(), reduction="none")
+            return (loss.mean(dim=list(range(1, len(loss.shape)))) * weights).mean()
+
+        totals = []
+        for weighted in (False, True):
+            unet.zero_grad()
+            prediction = unet(inputs, timesteps, context, return_dict=False)[0]
+            loss = score(prediction, weighted)
+            loss.backward()
+            kind = "snr" if weighted else "plain"
+            totals.append(loss.item())
+            extra[f"{prefix}{kind}.loss"] = loss.detach().reshape(1)
+            for name, parameter in adapters.items():
+                extra[f"{prefix}{kind}.g::{name}"] = parameter.grad.detach().clone().contiguous()
+        for name, tensor in {"latents": latents, "noise": noise, "noisy": noisy, "target": target,
+                             "prediction": prediction.detach()}.items():
+            extra[prefix + name] = tensor.permute(0, 2, 3, 1).contiguous().clone()
+        extra[prefix + "context"] = context.contiguous()
+        extra[prefix + "timesteps"] = timesteps.to(torch.int32)
+        for name, parameter in adapters.items():
+            extra[f"{prefix}a::{name}"] = parameter.detach().clone().contiguous()
+        with tempfile.TemporaryDirectory() as directory:
+            StableDiffusionPipeline.save_lora_weights(
+                save_directory=directory, safe_serialization=True,
+                unet_lora_layers=convert_state_dict_to_diffusers(get_peft_model_state_dict(unet)))
+            for name, value in load_file(os.path.join(directory, "pytorch_lora_weights.safetensors")).items():
+                extra[f"{prefix}saved::{name}"] = value.contiguous()
+        summary.append(f"{prefix[:-1]} {totals[0]:.6f} plain, {totals[1]:.6f} weighted, {len(adapters)} adapter tensors")
+    # The boxes `random_mask` draws, sizes of nothing at every place included, as (center, half size, is an ellipse).
+    for side, count in ((24, 160), (128, 24)):
+        draw, shapes, painted = random.Random(side), [], []
+        for number in range(count):
+            half = [draw.randint(0, 1 if number % 4 == 3 else side) // 2 for _ in "xy"]
+            center = [draw.choice((size, side - size)) if number % 4 == 1 else draw.randint(size, side - size) for size in half]
+            shapes.append([*center, *half, number // 4 % 2])
+        shapes += [[side, side // 2, 0, 3, kind] for kind in (0, 1)] + [[side // 2, side, 3, 0, kind] for kind in (0, 1)]
+        for x, y, across, down, ellipse in shapes:
+            plate = Image.new("L", (side, side), 0)
+            getattr(ImageDraw.Draw(plate), "ellipse" if ellipse else "rectangle")(
+                [(x - across, y - down), (x + across, y + down)], fill=255)
+            painted.append(torch.tensor(list(plate.tobytes()), dtype=torch.uint8).reshape(side, side, 1) // 255)
+        extra[f"masks.{side}.shapes"] = torch.tensor(shapes, dtype=torch.int32)
+        extra[f"masks.{side}"] = torch.stack(painted)
+    extra["alphas_cumprod"] = scheduler.alphas_cumprod.contiguous()
+    print("sd lora loss: " + "; ".join(summary))
+    globals()["_extra"] = extra
+    return extra["eps.prediction"].clone()
+
+
 def run_sd_vae(image, checkpoint):
     """A Stable Diffusion autoencoder round trip, `[height, width, 3]`.
 
@@ -29980,7 +30097,7 @@ MODELS = {"birefnet_loss": run_birefnet_loss, "qwen25vl_vision_tiny": run_qwen25
           "segformer_loss": run_segformer_loss, "basic_pitch_targets": run_basic_pitch_targets, "gtcrn_loss": run_gtcrn_loss, "nemotron_asr_streaming_loss": run_nemotron_asr_streaming_loss, "yolo_training_setup": run_yolo_training_setup, "yolo_e2e_loss": run_yolo_e2e_loss, "rtdetr_loss": run_rtdetr_loss, "rtdetr_training_forward": run_rtdetr_training_forward, "rtdetr_training_setup": run_rtdetr_training_setup, "yolo_loss": run_yolo_loss, "convtasnet_loss": run_convtasnet_loss, "allin1_training": run_allin1_training, "vjepa2_probe": run_vjepa2_probe,
           "clip_text": run_clip_text, "sd_tokenizer": run_sd_tokenizer,
           "rope_scaling": run_rope_scaling, "silero_vad": run_silero_vad, "dac": run_dac,
-          "snac": run_snac, "siglip2_probe": run_siglip2_probe, "clip_probe": run_clip_probe, "siglip2": run_siglip2, "taesd": run_taesd, "ltx_vae": run_ltx_vae, "ltx_transformer": run_ltx_transformer, "sana_adapters": run_sana_adapters, "ltx_t5": run_ltx_t5, "z_image": run_z_image, "glue_rounding": run_glue_rounding, "gelu_rounding": run_gelu_rounding, "sana": run_sana, "sd3": run_sd3, "flux": run_flux, "sd3_controlnet": run_sd3_controlnet, "sd3_controlnet_single": run_sd3_controlnet_single, "flux_controlnet": run_flux_controlnet, "flux_controlnet_hint": run_flux_controlnet_hint, "wan": run_wan, "wan_animate": run_wan_animate, "sam2_video": run_sam2_video, "sam3_vision": run_sam3_vision, "sam3_text": run_sam3_text, "sam3_detector": run_sam3_detector, "sam2_loss": run_sam2_loss, "sam3_loss": run_sam3_loss, "flux_vae": run_flux_vae, "dc_ae": run_dc_ae, "wan_vae": run_wan_vae, "dpm_solver": run_dpm_solver, "unipc": run_unipc, "gemma2": run_gemma2, "gemma3_tiny": run_gemma3_tiny, "gemma3n_tiny": run_gemma3n_tiny, "gemma3n_audio": run_gemma3n_audio, "gemma3_bidirectional_tiny": run_gemma3_bidirectional_tiny, "umt5": run_umt5, "wan_vae_21": run_wan_vae_21, "dc_ae_real": run_dc_ae_real, "ip_adapter": run_ip_adapter, "rtdetr": run_rtdetr, "rtdetr_v2": run_rtdetr_v2, "rf_detr": run_rf_detr,
+          "sd_lora_loss": run_sd_lora_loss, "snac": run_snac, "siglip2_probe": run_siglip2_probe, "clip_probe": run_clip_probe, "siglip2": run_siglip2, "taesd": run_taesd, "ltx_vae": run_ltx_vae, "ltx_transformer": run_ltx_transformer, "sana_adapters": run_sana_adapters, "ltx_t5": run_ltx_t5, "z_image": run_z_image, "glue_rounding": run_glue_rounding, "gelu_rounding": run_gelu_rounding, "sana": run_sana, "sd3": run_sd3, "flux": run_flux, "sd3_controlnet": run_sd3_controlnet, "sd3_controlnet_single": run_sd3_controlnet_single, "flux_controlnet": run_flux_controlnet, "flux_controlnet_hint": run_flux_controlnet_hint, "wan": run_wan, "wan_animate": run_wan_animate, "sam2_video": run_sam2_video, "sam3_vision": run_sam3_vision, "sam3_text": run_sam3_text, "sam3_detector": run_sam3_detector, "sam2_loss": run_sam2_loss, "sam3_loss": run_sam3_loss, "flux_vae": run_flux_vae, "dc_ae": run_dc_ae, "wan_vae": run_wan_vae, "dpm_solver": run_dpm_solver, "unipc": run_unipc, "gemma2": run_gemma2, "gemma3_tiny": run_gemma3_tiny, "gemma3n_tiny": run_gemma3n_tiny, "gemma3n_audio": run_gemma3n_audio, "gemma3_bidirectional_tiny": run_gemma3_bidirectional_tiny, "umt5": run_umt5, "wan_vae_21": run_wan_vae_21, "dc_ae_real": run_dc_ae_real, "ip_adapter": run_ip_adapter, "rtdetr": run_rtdetr, "rtdetr_v2": run_rtdetr_v2, "rf_detr": run_rf_detr,
           "gemma4_shared_kv": run_gemma4_shared_kv}
 CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run_t5_layer_probe, "sa2va_probe": run_sa2va_probe, "sa2va_grounding_probe": run_sa2va_grounding_probe, "sa2va_qwen_probe": run_sa2va_qwen_probe, "clip_text_probe": run_clip_text_probe, "sd_vae_probe": run_sd_vae_probe, "gemma3n_audio_probe": run_gemma3n_audio_probe, "sd_unet_probe": run_sd_unet_probe, "z_image_release_probe": run_z_image_release_probe, "wan_release_probe": run_wan_release_probe, "sa2va_llava_probe": run_sa2va_llava_probe, "whisper_f16_probe": run_whisper_f16_probe, "t5_seq2seq_probe": run_t5_seq2seq_probe, "sa2va_sam3_probe": run_sa2va_sam3_probe, "gemma3_vision_probe": run_gemma3_vision_probe, "gemma4_vision_probe": run_gemma4_vision_probe, "gemma3n_vision_probe": run_gemma3n_vision_probe, "hf_bf16_spread": run_hf_bf16_spread, "flux2_prompt": run_flux2_prompt, "flux2_real": run_flux2_real, "flux3_real": run_flux3_real, "flux3_real_truncated": run_flux3_real_truncated, "flux3_real_packed": run_flux3_real_packed, "flux3_text_real": run_flux3_text_real, "flux3_pup_i2i": run_flux3_pup_i2i, "flux3_pup_tower": run_flux3_pup_tower, "flux2_real_f32": run_flux2_real_f32, "flux2_real_truncated": run_flux2_real_truncated, "flux2_kv_real": run_flux2_kv_real, "flux2_kv_real_truncated": run_flux2_kv_real_truncated, "flux2_vae_real": run_flux2_vae_real, "flux2_text_real": run_flux2_text_real, "flux2_text_real_bf16": run_flux2_text_real_bf16, "flux2_text_real_truncated": run_flux2_text_real_truncated, "laya": run_laya, "laya_loss": run_laya_loss, "laya_episode": run_laya_episode, "open_jev_deberta": run_open_jev_deberta, "open_jev_deberta_budget": run_open_jev_deberta_budget, "open_jev": run_open_jev, "open_jev_layerwise": run_open_jev_layerwise, "pplx_decider": run_pplx_decider, "pplx_decider_tiny": run_pplx_decider_tiny, "translategemma": run_translategemma, "translategemma_layerwise": run_translategemma_layerwise, "dense_layerwise": run_dense_layerwise, "pixtral_fused_layerwise": run_pixtral_fused_layerwise, "florence2": run_florence2, "florence2_generate": run_florence2_generate, "florence2_loss": run_florence2_loss, "trocr": run_trocr, "trocr_loss": run_trocr_loss, "marian": run_marian, "m2m100": run_m2m100, "small100": run_small100, "nllb": run_nllb, "madlad": run_madlad, "seedx": run_seedx, "hymt": run_hymt, "hymt_moe_tiny": run_hymt_moe_tiny, "hymt_beam": run_hymt_beam, "hymt_tokenizer": run_hymt_tokenizer, "madlad_layerwise": run_madlad_layerwise, "hft": run_hft, "qwenimage21_text": run_qwenimage21_text, "qwenimage21_pipeline": run_qwenimage21_pipeline, "qwenimage21_vae": run_qwenimage21_vae, "qwenimage21_scheduler": run_qwenimage21_scheduler, "qwenimage21_real": run_qwenimage21_real, "muscriptor_real": run_muscriptor_real, "basic_pitch": run_basic_pitch, "basic_pitch_training": run_basic_pitch_training, "chatterbox_mtl_tokens": run_chatterbox_mtl_tokens, "rf_detr_seg": run_rf_detr_seg, "chatterbox_mtl_t3": run_chatterbox_mtl_t3, "allin1": run_allin1, "sam_encoder": run_sam_encoder, "sam2_encoder": run_sam2_encoder, "sa2va_teacher": run_sa2va_teacher, "sa2va_loss": run_sa2va_loss, "sa2va_qwen": run_sa2va_qwen, "sa2va_qwen_generate": run_sa2va_qwen_generate, "sa2va_processor": run_sa2va_processor, "internvit_qknorm_tiny": run_internvit_qknorm_tiny, "internlm2_tiny": run_internlm2_tiny, "internlm2_tokenizer": run_internlm2_tokenizer, "sa2va_llava_teacher": run_sa2va_llava_teacher, "sam2_decoder": run_sam2_decoder, "sam2_memory": run_sam2_memory, "sam": run_sam, "sam_decoder": run_sam_decoder,
                      "swinir": run_swinir,

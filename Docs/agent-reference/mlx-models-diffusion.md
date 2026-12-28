@@ -126,8 +126,10 @@ The diffusion backend seam and schedulers, the SD networks and pipelines, IP-Ada
   under `sd-inpaint`: a release directory builds through `backendWithDirectoryURL:error:`, a single
   checkpoint through `backendWithWeightsURL:error:`. The catalog downloads the release directory as
   published (`unet/`, `vae/`, `text_encoder/` as `.fp16.safetensors`, `tokenizer/`, and the two network
-  configurations); the networks load at float32, and the release's CLIP text encoder encodes the empty
-  prompt the UNet cross-attends to, as diffusers' pipeline encodes `""`, then is released. Pipeline and
+  configurations); the networks load at float32, and the release's CLIP text encoder stays loaded for the
+  request's prompts. A request without a prompt encodes `""`, as diffusers' pipeline does, and runs one pass a
+  step; a prompt that differs from the negative one runs classifier-free guidance, 7.5 by default. The directory
+  factory holds LoRA adapters unmerged (`backendWithDirectoryURL:adapterURLs:strengths:error:`). Pipeline and
   offline round-trip tested under xcodebuild; no reference-parity record yet. Two departures from
   diffusers' `StableDiffusionInpaintPipeline` stood in the way of one; one remains: the backend
   composites the kept region back at every step, where the reference's nine-channel path does not. At
@@ -193,6 +195,16 @@ The diffusion backend seam and schedulers, the SD networks and pipelines, IP-Ada
     publishes float16 and loads as published; the adapters, whose merge into a float16 UNet has none.
   `testAFloat16LoadConvertsEachNetworkAsAFloat32LoadAndACastDo` holds the converting load to the bits a
   float32 load and a cast give, which is what the parity tests measure.
+  `NFKMLXStableDiffusionTraining.swift` ports the LoRA step of diffusers' `train_text_to_image_lora.py` and
+  `train_dreambooth_inpaint_lora.py` at 6edb1d8 (`run_reference.py sd_lora_loss`, `sd` env,
+  `IK_PARITY_SD_LORA_LOSS`, three tiny random UNets: the noise, the velocity, and the inpainting UNet's nine
+  channels). The loss, plain and under `--snr_gamma 5`, is within 2e-7 of the reference, and the lowest gradient
+  cosine over the 64 adapter tensors of each is 0.99999999995938. The adapter file carries the trainers' names,
+  `.lora.down.weight` and `.lora.up.weight`. The inpainting trainer's `random_mask` paints with Pillow, whose
+  ellipse is a walk along the outline that no closed formula gives: testing each pixel against the ellipse's
+  equation moved 1.7 % of the painted pixels at 24 pixels a side and 0.25 % at 128. A side drawn as 0 or 1 can put
+  the shape's center one past the last pixel, where Pillow paints nothing. The released SD 1.5 trained for 16
+  steps on one 256-pixel picture takes a held-out loss from 0.00185 to 0.00105.
 - `NFKMLXSDTextEncoderNet` / `NFKMLXSDTextEncoder` — the CLIP text tower the releases cross-attend to,
   built from `NFKMLXCLIP`'s own blocks (one implementation, four configurations). `NFKSDTextOutput`
   spells the difference between the releases: SD 1.x and 2.x read the last hidden state after the final

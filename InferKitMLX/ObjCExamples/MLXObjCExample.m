@@ -2476,6 +2476,39 @@
 	               @selector(backendWithVariant:directoryURL:birefnetWeightsURL:residency:adapterURLs:strengths:error:)]);
 }
 
+// Docs/examples.md: Teaching Stable Diffusion your own pictures. The fine-tune's settings, its two entries, and the
+// inpainting factory that holds the adapter one writes; a run reads a release, which the Swift tests cover.
+- (void)testStableDiffusionFineTuneReachesObjectiveC
+{
+	NFKMLXStableDiffusionFineTuneOptions *options = [[NFKMLXStableDiffusionFineTuneOptions alloc] init];
+	XCTAssertEqual(options.rank, 4);
+	XCTAssertEqual(options.batchSize, 1);
+	XCTAssertEqualWithAccuracy(options.learningRate, 1e-4f, 1e-10);
+	XCTAssertEqualWithAccuracy(options.weightDecay, 0.01f, 1e-8);
+	XCTAssertEqualWithAccuracy(options.clipGradientNorm, 1.0f, 1e-7);
+	XCTAssertEqual(options.snrGamma, 0.0f);
+	XCTAssertTrue(options.recomputesBlocksInBackward);
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/stable-diffusion"];
+	NSURL *directory = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXStableDiffusionFineTuning fineTuneWithModel:NFKMLXStableDiffusionModelStableDiffusion15
+	                                                   directoryURL:absent images:@[] captions:@[] options:options
+	                                             outputDirectoryURL:directory error:&error]);
+	XCTAssertNotNil(error);
+	error = nil;
+	XCTAssertNil([NFKMLXStableDiffusionFineTuning fineTuneInpaintingWithDirectoryURL:absent images:@[] masks:nil captions:nil
+	                                                                         options:options outputDirectoryURL:directory
+	                                                                           error:&error]);
+	XCTAssertNotNil(error);
+	NSArray<NSURL *> *adapters = @[ [directory URLByAppendingPathComponent:@"pytorch_lora_weights.safetensors"] ];
+	NSArray<NSNumber *> *strengths = @[ @1 ];
+	error = nil;
+	XCTAssertNil([NFKMLXStableDiffusionInpaint backendWithDirectoryURL:absent adapterURLs:adapters strengths:strengths
+	                                                             error:&error]);
+	XCTAssertNotNil(error);
+}
+
 // LTX-2.5's DFR recipe: the generator's switches, the detailing IC-LoRA's loaders, and the request keys.
 - (void)testLTX25DFRIsReachable
 {

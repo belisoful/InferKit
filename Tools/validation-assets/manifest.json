@@ -7125,6 +7125,7 @@
       "create": "python3 -m venv sdvenv && ./sdvenv/bin/pip install \"diffusers==0.31.0\" \"transformers==4.46.3\" \"torch==2.8.0\" \"peft==0.13.2\" safetensors accelerate protobuf sentencepiece",
       "modes": [
         "sd_unet",
+        "sd_lora_loss",
         "sd_vae",
         "sd_scheduler",
         "sd_text_encoder",
@@ -9052,6 +9053,12 @@
       "record": "reference/bisenet-training.safetensors",
       "environment": "llm",
       "command": "IK_BISENET_SRC=\"/Volumes/InferKit Models/inferkit-validation/reference-sources/bisenet\" bisenet_training --size 64 --checkpoint \"/Volumes/InferKit Models/inferkit-validation/converted/bisenet.safetensors\""
+    },
+    {
+      "key": "IK_PARITY_SD_LORA_LOSS",
+      "record": "reference/sd-lora-loss.safetensors",
+      "environment": "sd",
+      "command": "sd_lora_loss"
     },
     {
       "key": "IK_PARITY_QWEN3_LOSS",
