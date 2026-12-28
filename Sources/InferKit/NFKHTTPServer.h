@@ -89,11 +89,15 @@ NSArray<NFKHTTPFormPart *> * _Nullable NFKHTTPFormParts(NFKHTTPRequest *request)
 /*! A named server-sent event: "event: <name>", "data: <payload>", and the blank line that ends it. */
 - (void)sendEventNamed:(NSString *)name data:(NSString *)payload;
 - (void)endStream;
-/*! Answers the request's WebSocket upgrade with 101 Switching Protocols and returns the socket the
-	connection becomes; the request's handler calls it before it returns. Returns nil, having answered
-	400, for a request that is not a GET carrying Upgrade: websocket, Connection: Upgrade,
-	Sec-WebSocket-Version: 13, and a Sec-WebSocket-Key. */
-- (nullable NFKHTTPWebSocket *)acceptWebSocketForRequest:(NFKHTTPRequest *)request;
+/*! Answers the request's WebSocket upgrade with 101 Switching Protocols, and the connection becomes a
+	socket.
+	- configure sets the socket's handlers. It runs once, on the calling thread, before the 101 goes out,
+	  so the handlers receive the client's first message and its close.
+	- The client is gone by the time the socket opens → closeHandler runs.
+	- The request is not a GET carrying Upgrade: websocket, Connection: Upgrade, Sec-WebSocket-Version: 13,
+	  and a Sec-WebSocket-Key → 400 is answered, and configure does not run. */
+- (void)acceptWebSocketForRequest:(NFKHTTPRequest *)request
+						configure:(void (NS_NOESCAPE ^)(NFKHTTPWebSocket *socket))configure;
 @end
 
 typedef void (^NFKHTTPRequestHandler)(NFKHTTPRequest *request, NFKHTTPResponse *response);

@@ -44,6 +44,13 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - The full check and CI compile `generic/platform=iOS Simulator` beside the device destination, which
   is the leg that would have caught this.
 
+#### A live stream receives its client's first message
+
+- The live route (`/v1/inferkit/live`) takes messages from the moment it answers the upgrade. A `start` sent right
+  after the answer could be lost, and the client then waited for a reply that never came.
+- A client that leaves right after the upgrade ends its session, and a message that arrives together with the upgrade
+  request is answered.
+
 #### An input that cannot be read has its own error code
 
 - `kNFKError_InferenceUnreadableInput` (9) reports an input that is present and cannot be read: a file that is

@@ -9,6 +9,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <arpa/inet.h>
 #import <netinet/in.h>
+#import <objc/runtime.h>
 #import <sys/socket.h>
 #import <unistd.h>
 
@@ -581,6 +582,13 @@
 /*! A connected socket that has completed the route's upgrade, or -1. */
 - (int)upgradedSocketTo:(NFKInferenceServer *)server
 {
+	return [self upgradedSocketTo:server sendingWithTheRequest:[NSData data]];
+}
+
+/*! A connected socket that has completed the route's upgrade, or -1. frames leave in one write with the
+	upgrade request. */
+- (int)upgradedSocketTo:(NFKInferenceServer *)server sendingWithTheRequest:(NSData *)frames
+{
 	int descriptor = socket(AF_INET, SOCK_STREAM, 0);
 	uint16_t port = (uint16_t)server.localBaseURL.port.unsignedIntValue;
 	struct sockaddr_in address = { .sin_family = AF_INET, .sin_port = htons(port) };
@@ -594,7 +602,9 @@
 	NSString *head = [NSString stringWithFormat:@"GET /v1/inferkit/live HTTP/1.1\r\nHost: 127.0.0.1:%u\r\nUpgrade: websocket\r\n"
 					  "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
 					  port];
-	send(descriptor, head.UTF8String, strlen(head.UTF8String), 0);
+	NSMutableData *request = [[head dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+	[request appendData:frames];
+	send(descriptor, request.bytes, request.length, 0);
 	NSString *answer = [[NSString alloc] initWithData:[self readFrom:descriptor until:@"\r\n\r\n"] encoding:NSUTF8StringEncoding];
 	XCTAssertTrue([answer hasPrefix:@"HTTP/1.1 101"], @"%@", answer);
 	XCTAssertTrue([answer containsString:@"Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="], @"RFC 6455's worked example");
@@ -717,6 +727,63 @@
 	XCTAssertEqual(opcode, 0x8);
 	XCTAssertEqual(CFSwapInt16BigToHost(*(const uint16_t *)closing.bytes), 1009);
 	XCTAssertGreaterThanOrEqual([self upgradedSocketTo:server], 0, @"the server takes the next connection");
+}
+
+/*! Until the test ends, a handler set through setter on any of the server's sockets passes through
+	replacement, which returns the handler to store. */
+- (void)passSocketHandlersSetWith:(SEL)setter through:(id (^)(id handler))replacement
+{
+	Method method = class_getInstanceMethod(NSClassFromString(@"NFKHTTPWebSocket"), setter);
+	XCTAssertTrue(method != NULL);
+	IMP original = method_getImplementation(method);
+	method_setImplementation(method, imp_implementationWithBlock(^(id socket, id handler) {
+		((void (*)(id, SEL, id))original)(socket, setter, handler != nil ? replacement(handler) : nil);
+	}));
+	[self addTeardownBlock:^{
+		method_setImplementation(method, original);
+	}];
+}
+
+- (void)testAMessageSentAsSoonAsTheUpgradeIsAnsweredIsReceived
+{
+	[self passSocketHandlersSetWith:@selector(setMessageHandler:) through:^id(id handler) {
+		[NSThread sleepForTimeInterval:0.25];
+		return handler;
+	}];
+	NFKInferenceServer *server = [self serverHosting:@{ @"echo": [[NFKLiveRouteBackend alloc] init] }];
+	int descriptor = [self upgradedSocketTo:server];
+	NSData *start = [self frameWithOpcode:0x1 final:YES payload:[@"{\"type\": \"start\"}" dataUsingEncoding:NSUTF8StringEncoding] masked:YES];
+	send(descriptor, start.bytes, start.length, 0);
+	uint8_t opcode = 0;
+	NSData *started = [self readFrameFrom:descriptor opcode:&opcode] ?: [NSData data];
+	XCTAssertEqualObjects([NSJSONSerialization JSONObjectWithData:started options:0 error:NULL][@"type"], @"started");
+}
+
+- (void)testAClientThatLeavesAsSoonAsTheUpgradeIsAnsweredEndsItsSession
+{
+	XCTestExpectation *ended = [self expectationWithDescription:@"the session ended"];
+	[self passSocketHandlersSetWith:@selector(setCloseHandler:) through:^id(id handler) {
+		void (^end)(void) = [handler copy];
+		[NSThread sleepForTimeInterval:0.25];
+		return ^{
+			end();
+			[ended fulfill];
+		};
+	}];
+	NFKInferenceServer *server = [self serverHosting:@{ @"echo": [[NFKLiveRouteBackend alloc] init] }];
+	int descriptor = [self upgradedSocketTo:server];
+	shutdown(descriptor, SHUT_RDWR);
+	[self waitForExpectations:@[ ended ] timeout:10];
+}
+
+- (void)testAMessageThatArrivesWithTheUpgradeRequestIsAnsweredAfterTheUpgrade
+{
+	NFKInferenceServer *server = [self serverHosting:@{ @"echo": [[NFKLiveRouteBackend alloc] init] }];
+	NSData *start = [self frameWithOpcode:0x1 final:YES payload:[@"{\"type\": \"start\"}" dataUsingEncoding:NSUTF8StringEncoding] masked:YES];
+	int descriptor = [self upgradedSocketTo:server sendingWithTheRequest:start];
+	uint8_t opcode = 0;
+	NSData *started = [self readFrameFrom:descriptor opcode:&opcode] ?: [NSData data];
+	XCTAssertEqualObjects([NSJSONSerialization JSONObjectWithData:started options:0 error:NULL][@"type"], @"started");
 }
 
 - (void)testAnExceptionInAMessageHandlerClosesTheSocketAndTheServerKeepsServing

@@ -573,25 +573,23 @@ static NSDictionary * _Nullable NFKServedLiveOutputBuffer(id value, NSString *ke
 
 + (void)serveRequest:(NFKHTTPRequest *)request response:(NFKHTTPResponse *)response server:(NFKInferenceServer *)server
 {
-	NFKHTTPWebSocket *socket = [response acceptWebSocketForRequest:request];
-	if (socket == nil) {
-		return;
-	}
 	NFKServedLiveSession *session = [[NFKServedLiveSession alloc] init];
 	session.server = server;
-	session.socket = socket;
 	session.request = request;
 	session.response = response;
 	session.parameters = @{};
 	session.queue = [NSMutableArray array];
 	session.dropped = [NSMutableArray array];
-	// The handlers hold the session for the life of the socket, which releases them when it closes.
-	socket.messageHandler = ^(NSData *binary, NSString *text) {
-		[session receiveBinary:binary text:text];
-	};
-	socket.closeHandler = ^{
-		[session end];
-	};
+	[response acceptWebSocketForRequest:request configure:^(NFKHTTPWebSocket *socket) {
+		session.socket = socket;
+		// The handlers hold the session for the life of the socket, which releases them when it closes.
+		socket.messageHandler = ^(NSData *binary, NSString *text) {
+			[session receiveBinary:binary text:text];
+		};
+		socket.closeHandler = ^{
+			[session end];
+		};
+	}];
 }
 
 @end

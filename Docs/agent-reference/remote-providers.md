@@ -2599,10 +2599,13 @@ machine's remote clients reach a model this process hosts. Files:
 - `NFKValueCoding.h/.m`: the public face of the coder, with `encodesValueObjectsAsJSON` always on, and
   the port-value conversions. An untagged JSON object for a value-class type is read by injecting the
   type's tag and calling `NFKWireValueObjectFromJSON`.
-- `NFKHTTPServer.m` speaks WebSocket (RFC 6455) for the live route: `acceptWebSocketForRequest:`
-  answers 101 and turns the connection's buffer into frames (`processFrames`). The reply stays the
-  connection's current one, so the idle timer never closes a live socket. Client frames must be masked;
-  fragments join before delivery, a ping is answered with its payload, and the listener's
+- `NFKHTTPServer.m` speaks WebSocket (RFC 6455) for the live route: `acceptWebSocketForRequest:configure:`
+  answers 101 and turns the connection's buffer into frames (`processFrames`). Routes run off the
+  connection's queue, so `configure` sets the handlers before the 101 goes out; a handler set after it
+  misses a message or a close that arrives first (with 1 ms between the two, 9 of 10 live tests failed,
+  2026-12-28). The socket opens and the 101 is written in one block on the connection's queue. The
+  reply stays the connection's current one, so the idle timer never closes a live socket. Client frames
+  must be masked; fragments join before delivery, a ping is answered with its payload, and the listener's
   `maximumBodyBytes` bounds a message (1009). The connection's drop and graceful close both reach
   the socket's `closeHandler`.
 - `NFKServedLive.m`: the live route. One `NFKServedLiveSession` per socket holds the target, the queue,

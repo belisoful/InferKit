@@ -829,7 +829,7 @@ static NSString *NFKHTTPEndpointAddress(nw_endpoint_t _Nullable endpoint)
 	}];
 }
 
-- (nullable NFKHTTPWebSocket *)acceptWebSocketForRequest:(NFKHTTPRequest *)request
+- (void)acceptWebSocketForRequest:(NFKHTTPRequest *)request configure:(void (NS_NOESCAPE ^)(NFKHTTPWebSocket *socket))configure
 {
 	NSString *key = [request valueForHeader:@"sec-websocket-key"];
 	BOOL upgrade = [request.method isEqualToString:@"GET"]
@@ -841,18 +841,26 @@ static NSString *NFKHTTPEndpointAddress(nw_endpoint_t _Nullable endpoint)
 		[self sendStatus:400 JSONObject:@{ @"error": @{ @"message": @"the route takes a WebSocket upgrade (RFC 6455, version 13)",
 														 @"type": @"invalid_request_error" } }
 				 headers:@{ @"Sec-WebSocket-Version": @"13" }];
-		return nil;
-	}
-	if (![self claimHeaders]) {
-		return nil;
+		return;
 	}
 	NFKHTTPConnection *owner = self.owner;
+	if (owner == nil || ![self claimHeaders]) {
+		return;
+	}
 	NFKHTTPWebSocket *socket = [[NFKHTTPWebSocket alloc] initWithOwner:owner];
-	owner.webSocket = socket;
+	configure(socket);
 	NSString *head = [NSString stringWithFormat:@"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
 					  "Sec-WebSocket-Accept: %@\r\nServer: InferKit\r\n\r\n", NFKWebSocketAcceptValue(key)];
-	[owner write:[head dataUsingEncoding:NSUTF8StringEncoding] completion:nil];
-	return socket;
+	dispatch_async(owner.queue, ^{
+		if (owner.closed) {
+			[socket connectionDidDrop];
+			return;
+		}
+		owner.webSocket = socket;
+		[owner write:[head dataUsingEncoding:NSUTF8StringEncoding] completion:nil];
+		// Frames that arrived with the request wait in the buffer, and no receive announces them again.
+		[owner processBuffer];
+	});
 }
 
 - (void)connectionDidDrop
