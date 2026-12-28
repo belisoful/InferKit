@@ -1543,6 +1543,34 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertEqual(separator.backendIdentifier, NFKMLXHTDemucs.modelName)
     }
 
+    // Docs/examples.md: Fine-tuning an upscaler
+    func testExampleFineTuningAnUpscaler() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        let tuned = FileManager.default.temporaryDirectory
+            .appendingPathComponent("upscaler-\(UUID().uuidString).safetensors")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+
+        // A real run loads a release and trains on 64-pixel patches; a one-group network on 16-pixel patches stands in.
+        let originals = [Self.gray(64, level: 60), Self.gray(64, level: 200)]
+        let scans = [Self.gray(32, level: 50), Self.gray(32, level: 180)]
+        var configuration = NFKMLXSwinIRConfiguration(embedDimensions: 12, depths: [2], heads: 2, scale: 2)
+        configuration.upsampler = .direct
+        let net = try NFKMLXSwinIR.network(weightsURL: nil, configuration: configuration)
+        let sampler = NFKMLXBatchSampler(count: originals.count, batchSize: 2, seed: 7)
+        let history = try NFKMLXSwinIR.fineTune(net, examples: { step in
+            let pairs = try sampler.indices(forStep: step).enumerated().map { slot, index in
+                try NFKMLXSuperResolutionData.trainingExample(image: originals[index], small: scans[index], scale: 2,
+                                                              patchSize: 16, seed: UInt64(step * 2 + slot))
+            }
+            return (stacked(pairs.map(\.small)), stacked(pairs.map(\.large)))
+        }, steps: 2)
+        XCTAssertEqual(history.count, 2)
+
+        try NFKMLXWeights.save(net, to: tuned)
+        XCTAssertEqual(try NFKMLXSwinIR.network(weightsURL: tuned, configuration: configuration).configuration.scale, 2)
+    }
+
     // Docs/examples.md: Fine-tuning NAFNet
     func testExampleFineTuningNAFNet() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

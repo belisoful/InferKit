@@ -6675,6 +6675,51 @@ try NFKMLXWeights.save(net, to: tuned)
 let separator = try NFKMLXHTDemucs.backend(weightsURL: tuned)     // Objective-C: backendWithWeightsURL:error:
 ```
 
+### Fine-tuning an upscaler
+
+SwinIR and HAT learn to undo the way your pictures were made small. With the full-size pictures alone, the small ones come
+from the references' bicubic reduction. With small pictures of your own, a scan or a stream's low rendition, the network
+learns that:
+
+```swift
+let net = try NFKMLXSwinIR.network(weightsURL: releasedWeights, configuration: .lightweightSRx2)
+let sampler = NFKMLXBatchSampler(count: originals.count, batchSize: 4, seed: 7)
+try NFKMLXSwinIR.fineTune(net, examples: { step in
+    let pairs = try sampler.indices(forStep: step).enumerated().map { slot, index in
+        try NFKMLXSuperResolutionData.trainingExample(image: originals[index], small: scans[index], scale: 2, patchSize: 64,
+                                                      seed: UInt64(step * 4 + slot))
+    }
+    return (stacked(pairs.map(\.small)), stacked(pairs.map(\.large)))
+}, steps: 2000)
+try NFKMLXWeights.save(net, to: tuned)
+let upscaler = try NFKMLXSwinIR.backend(variant: .lightweightSRX2, weightsURL: tuned)
+```
+
+From Objective-C, one call reads the pictures, trains, and writes the file:
+
+<!-- objc-check: given NSURL *upscalerWeights; NSURL *tunedUpscaler; NSArray *originals; NSArray *scans; -->
+```objc
+NFKMLXSuperResolutionFineTuneOptions *options = [[NFKMLXSuperResolutionFineTuneOptions alloc] init];
+options.steps = 2000;
+options.batchSize = 4;
+NSArray<NSNumber *> *losses = [NFKMLXHAT fineTuneWithVariant:NFKMLXHATVariantBase
+                                                  weightsURL:upscalerWeights
+                                                      images:originals
+                                                 smallImages:scans
+                                                     options:options
+                                                   outputURL:tunedUpscaler
+                                                       error:&error];
+id<NFKInferenceBackend> upscaler = [NFKMLXHAT backendWithVariant:NFKMLXHATVariantBase
+                                                      weightsURL:tunedUpscaler
+                                                           error:&error];
+```
+
+- Weights for another scale start a new one: the body loads, and the convolutions that do not fit start over.
+- `averageDecay: 0.999` writes the weight average the references publish. It remembers about 1,000 updates, so leave it off in a
+  short run.
+- The real-world releases also trained against a discriminator, which this recipe does not run. Fine-tuning one trades some of
+  its invented texture for accuracy.
+
 ### Fine-tuning NAFNet
 
 NAFNet fine-tunes on pairs of degraded and clean images as its option files train it. Each step takes both

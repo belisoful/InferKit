@@ -7220,6 +7220,7 @@
         "bisenet_loss",
         "bisenet_training",
         "bisenetv2_loss",
+        "super_resolution_loss",
         "denoiser_training",
         "frcrn_training",
         "mossformer2_training",
@@ -9448,6 +9449,7 @@
     {"key": "IK_PARITY_SD_UPSCALER_LOSS", "record": "records/sd-upscaler-loss.safetensors", "environment": "diffusers", "command": "sd_upscaler_loss (IK_SD_UPSCALER_SRC at Stability-AI/stablediffusion cf1d67a; LatentUpscaleDiffusion's own get_input and p_losses over a tiny diffusers UNet: the noised small picture and its levels, the velocity loss, every gradient, and three AdamW updates)"},
     {"key": "IK_PARITY_POSE_LOSS", "record": "records/pose-loss.safetensors", "environment": "llm", "command": "pose_loss --checkpoint $IK_VAL_VITPOSE (IK_POSE_SRC a directory with ViTAE-Transformer/ViTPose at c050ed2 as vitpose and microsoft/human-pose-estimation.pytorch at 49f3f44 as simple: both ViTPose releases' training steps, a random PoseResNet's, the layers' rates, and the loaders' crops and heatmaps)"},
     {"key": "IK_PARITY_SGMSE_LOSS", "record": "records/sgmse-loss.safetensors", "environment": "llm", "command": "sgmse_loss (IK_SGMSE_SRC at sp-uhh/sgmse 1961cf4: ScoreModel._step over a tiny ncsnpp and a tiny ncsnpp_48k, the drawn times and noise, the loss, every gradient, three Adam updates, and SpecsDataModule's examples)"},
-    {"key": "IK_PARITY_STORM_LOSS", "record": "records/storm-loss.safetensors", "environment": "llm", "command": "storm_loss (IK_STORM_SRC at sp-uhh/storm 257e963 and IK_SGMSE_SRC for the native FIR op: StochasticRegenerationModel._step over two tiny networks, both terms, every gradient, three Adam updates, and its data set's examples)"}
+    {"key": "IK_PARITY_STORM_LOSS", "record": "records/storm-loss.safetensors", "environment": "llm", "command": "storm_loss (IK_STORM_SRC at sp-uhh/storm 257e963 and IK_SGMSE_SRC for the native FIR op: StochasticRegenerationModel._step over two tiny networks, both terms, every gradient, three Adam updates, and its data set's examples)"},
+    {"key": "IK_PARITY_SUPER_RESOLUTION_LOSS", "record": "records/super-resolution-loss.safetensors", "environment": "llm", "command": "super_resolution_loss --checkpoint $IK_VAL_SWINIR_X2 (IK_SR_SRC a directory with cszn/KAIR at fc1732f as swinir and XPixelGroup/HAT at 1638a9a as hat, IK_SR_HAT=$IK_VAL_HAT_L: both training steps with recorded stochastic-depth factors, every gradient norm, the drop rates, and the bicubic reduction)"}
   ]
 }

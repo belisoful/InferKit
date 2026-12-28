@@ -202,6 +202,11 @@ enum NFKSwinOps {
         shift == 0 ? x : roll(x, rows: x.shape[1] - shift, columns: x.shape[2] - shift)
     }
 
+    /// `x` times a block's stochastic-depth multiplier for its attention branch (0) or its MLP branch (1).
+    static func kept(_ x: MLXArray, _ keep: MLXArray?, _ branch: Int) -> MLXArray {
+        keep.map { x * $0[branch] } ?? x
+    }
+
     /// The reference's `3conv` residual connection as a five-slot Sequential: a 3×3 to a quarter of the
     /// width, a leaky ReLU, a 1×1, a leaky ReLU, and a 3×3 back. The activations occupy slots 1 and 3
     /// as parameter-free markers so the convolutions keep the reference's indices 0, 2, and 4.
@@ -352,8 +357,9 @@ final class NFKSwinLayer: Module {
         _fc2.wrappedValue = NFKTrainingLinear(dimensions * mlpRatio, dimensions)
     }
 
-    /// `x`: `[1, H·W, C]`. `mask`: the shifted-window mask for `h` × `w`, which a shifted layer applies.
-    func callAsFunction(_ x: MLXArray, height h: Int, width w: Int, mask: MLXArray?) -> MLXArray {
+    /// `x`: `[1, H·W, C]`. `mask`: the shifted-window mask for `h` × `w`, which a shifted layer applies. `keep`: the two
+    /// branches' stochastic-depth multipliers in training.
+    func callAsFunction(_ x: MLXArray, height h: Int, width w: Int, mask: MLXArray?, keep: MLXArray? = nil) -> MLXArray {
         let dimensions = x.shape[2]
         let shortcut = x
         var feature = norm1(x).reshaped([1, h, w, dimensions])
@@ -364,14 +370,14 @@ final class NFKSwinLayer: Module {
 
         var merged = NFKSwinOps.reverse(attended, windowSize: windowSize, height: h, width: w)
         merged = NFKSwinOps.unroll(merged, shift: shift)
-        let afterAttention = shortcut + merged.reshaped([1, h * w, dimensions])
+        let afterAttention = shortcut + NFKSwinOps.kept(merged.reshaped([1, h * w, dimensions]), keep, 0)
         // The MLP reads one token at a time, so it runs over ordered token pieces.
         let hidden = fc1.weight.dim(0)
         let pieces = NFKMLXOrderedBlocks.ranges(count: h * w, bytesPerItem: 2 * hidden * MemoryLayout<Float>.size,
                                                 outputsPerItem: hidden, dimensions)
         return NFKMLXOrderedBlocks.concatenating(pieces, axis: 1) { range, ordered in
             let tokens = ordered(pieces.count == 1 ? afterAttention : afterAttention[0..., range])
-            return tokens + fc2(NFKReferenceRounding.gelu(fc1(norm2(tokens))))
+            return tokens + NFKSwinOps.kept(fc2(NFKReferenceRounding.gelu(fc1(norm2(tokens)))), keep, 1)
         }
     }
 }
@@ -400,11 +406,13 @@ final class NFKSwinRSTB: Module {
         }
     }
 
-    func callAsFunction(_ x: MLXArray, height h: Int, width w: Int, mask: MLXArray?) -> MLXArray {
+    func callAsFunction(_ x: MLXArray, height h: Int, width w: Int, mask: MLXArray?,
+                        pass: NFKSwinTrainingPass? = nil) -> MLXArray {
         let dimensions = x.shape[2]
         var tokens = x
         for block in blocks {
-            tokens = block(tokens, height: h, width: w, mask: mask)
+            tokens = pass?.run(block, tokens) { block($0, height: h, width: w, mask: mask, keep: $1) }
+                ?? block(tokens, height: h, width: w, mask: mask)
         }
         let grid = tokens.reshaped([1, h, w, dimensions])
         let spatial = conv.map { $0(grid) } ?? NFKSwinOps.applyThreeConv(conv3 ?? [], grid)
@@ -413,7 +421,8 @@ final class NFKSwinRSTB: Module {
 }
 
 /// The SwinIR network: shallow feature convolution, RSTB body, and a pixel-shuffle upsampler.
-final class NFKMLXSwinIRNet: Module {
+/// ``NFKMLXSwinIR/network(weightsURL:configuration:)`` builds it for fine-tuning.
+public final class NFKMLXSwinIRNet: Module {
     @ModuleInfo(key: "conv_first") var convFirst: Conv2d
     @ModuleInfo(key: "layers") var layers: [NFKSwinRSTB]
     @ModuleInfo(key: "conv_after_body") var convAfterBody: Conv2d?
@@ -427,7 +436,8 @@ final class NFKMLXSwinIRNet: Module {
     @ModuleInfo(key: "norm") var norm: LayerNorm
     @ModuleInfo(key: "patch_embed_norm") var patchEmbedNorm: LayerNorm
 
-    let configuration: NFKMLXSwinIRConfiguration
+    /// The network's geometry.
+    public let configuration: NFKMLXSwinIRConfiguration
 
     init(_ c: NFKMLXSwinIRConfiguration) {
         configuration = c
@@ -484,11 +494,17 @@ final class NFKMLXSwinIRNet: Module {
     /// holds a Winograd convolution's transforms until its command buffer completes, and unevaluated strips
     /// are all encoded before the first completes. A training forward passes `false`.
     func upscale(_ image: MLXArray, evaluatingStrips: Bool = true) -> MLXArray {
-        let (height, width) = (image.shape[0], image.shape[1])
+        let output = clip(enlarged(image.expandedDimensions(axis: 0), evaluatingStrips: evaluatingStrips), min: 0, max: 1)
+        return output.reshaped([output.shape[1], output.shape[2], 3])
+    }
+
+    /// Enlarges `[1, H, W, 3]` without clamping the result. `pass` runs the blocks in training.
+    func enlarged(_ image: MLXArray, evaluatingStrips: Bool, pass: NFKSwinTrainingPass? = nil) -> MLXArray {
+        let (height, width) = (image.shape[1], image.shape[2])
         // SwinIR centers the plate on a fixed RGB mean and restores it at the end
         // (`x = (x - self.mean) * self.img_range`, then `x / self.img_range + self.mean`).
         let mean = MLXArray([Float(0.4488), 0.4371, 0.4040])
-        let centered = image.reshaped([1, height, width, 3]) - mean
+        let centered = image - mean
 
         let first = convFirst(centered)
         var tokens = patchEmbedNorm(first.reshaped([1, height * width, configuration.embedDimensions]))
@@ -496,7 +512,7 @@ final class NFKMLXSwinIRNet: Module {
         let mask = NFKSwinOps.shiftMask(height: height, width: width, windowSize: configuration.windowSize,
                                         shift: configuration.windowSize / 2)
         for layer in layers {
-            tokens = layer(tokens, height: height, width: width, mask: mask)
+            tokens = layer(tokens, height: height, width: width, mask: mask, pass: pass)
         }
         tokens = norm(tokens)
         let grid = tokens.reshaped([1, height, width, configuration.embedDimensions])
@@ -508,9 +524,8 @@ final class NFKMLXSwinIRNet: Module {
         let reconstructed = NFKMLXOrderedBlocks.rowStrips([body], halo: tailHalo, scale: configuration.scale,
                                                           bytesPerRow: rowBytes,
                                                           evaluatingEach: evaluatingStrips) { reconstruct($0[0]) }
-        // Restore the centering before clamping, so the result is back in the plate's own range.
-        let output = clip(reconstructed + mean, min: 0, max: 1)
-        return output.reshaped([output.shape[1], output.shape[2], 3])
+        // Restore the centering, so the result is back in the plate's own range.
+        return reconstructed + mean
     }
 
     /// Upscales a bridged image `[H, W, 3]` of any size, as the release's `main_test_swinir.py` does.
@@ -725,12 +740,18 @@ public final class NFKMLXSwinIR: NSObject {
     /// Loads a safetensors checkpoint into `net`, transposing 4-D convolution weights from PyTorch's
     /// `[out, in, kH, kW]` to MLX's channels-last `[out, kH, kW, in]`.
     static func loadWeights(into net: NFKMLXSwinIRNet, from url: URL) throws {
-        let checkpoint = try NFKMLXWeights.materializedCheckpoint(url: url)
-        let raw = checkpoint.arrays
-        let mapped = raw.map { key, value in
-            (remapReferenceKey(key), checkpoint.needsConvTranspose && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
+        try NFKMLXWeights.apply(mapped(try NFKMLXWeights.materializedCheckpoint(url: url)), to: net)
+    }
+
+    /// A checkpoint's tensors under the module's names and layout. A file `NFKMLXWeights.save` wrote has both already, and
+    /// its upsampler stages count 0, 1, 2 where the reference's count 0, 2, 4.
+    static func mapped(_ checkpoint: NFKMLXWeights.Checkpoint) -> [(String, MLXArray)] {
+        guard checkpoint.needsConvTranspose else {
+            return checkpoint.arrays.map { ($0.key, $0.value) }
         }
-        try NFKMLXWeights.apply(mapped, to: net)
+        return checkpoint.arrays.map { key, value in
+            (remapReferenceKey(key), value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
+        }
     }
 
     /// Maps a released SwinIR checkpoint's names onto this module's. The reference wraps each residual

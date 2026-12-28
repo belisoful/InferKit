@@ -30646,6 +30646,123 @@ def run_bisenetv2_loss(image, checkpoint):
     return loss.reshape(1)
 
 
+def run_super_resolution_loss(image, checkpoint):
+    """SwinIR's and HAT's training steps on released weights, from cszn/KAIR at fc1732f and XPixelGroup/HAT at 1638a9a.
+
+    IK_SR_SRC is a directory holding the two checkouts as `swinir` and `hat`. `--checkpoint` is the converted classical ×2
+    SwinIR, and IK_SR_HAT names HAT-L's `.pth`. Each network enlarges two patches of 32 pixels in training mode and is
+    scored by `nn.L1Loss`, which `ModelPlain.define_loss` and basicsr's `L1Loss` both are. Every `DropPath` multiplies its
+    branch by a recorded factor per picture in place of its draw, so the record fixes which branch takes which factor;
+    `<model>.keeps` holds them as `[blocks, 2, 2]`, and `<model>.rates` each block's drop rate. The step
+    runs in float64, whose loss, norm of every parameter's gradient, and gradients of at most 5,000 values the record holds,
+    and before it in float32, whose distance from it is printed. `<model>.rounded::` holds the float32 gradient of each entry
+    under 1e-5 of the largest whose direction float32 loses, at a cosine under 0.999. `reduced.` holds a picture through KAIR's `imresize_np` at
+    each scale. Runs under the `llm` environment. `image` unused.
+    """
+    import ast
+    import types
+
+    source = os.environ["IK_SR_SRC"]
+    extra, lines = {}, []
+
+    # utils_image.py imports OpenCV, which its resize does not use.
+    with open(os.path.join(source, "swinir", "utils", "utils_image.py")) as handle:
+        tree = ast.parse(handle.read())
+    wanted = {"cubic", "calculate_weights_indices", "imresize_np"}
+    tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in wanted]
+    scope = {"np": np, "torch": torch, "math": math}
+    exec(compile(tree, "utils_image.py", "exec"), scope)
+    picture = np.random.default_rng(23).random((48, 72, 3)).astype(np.float32)
+    extra["reduced.picture"] = torch.from_numpy(picture.copy())
+    for scale in (2, 3, 4, 8):
+        extra[f"reduced.{scale}"] = torch.from_numpy(scope["imresize_np"](picture.copy(), 1 / scale, True)).contiguous()
+
+    def record(name, module, model, scale):
+        generator = torch.Generator().manual_seed(109)
+        small = torch.rand(2, 3, 32, 32, generator=generator)
+        large = torch.rand(2, 3, 32 * scale, 32 * scale, generator=generator)
+        blocks = [block for block in model.modules() if hasattr(block, "drop_path") and hasattr(block, "norm1")]
+        rates = [float(getattr(block.drop_path, "drop_prob", None) or 0) for block in blocks]
+        # The first block's rate is 0, so it holds an Identity and draws nothing.
+        keeps = 0.5 + torch.rand(len(blocks), 2, 2, generator=generator)
+        keeps[0] = 1
+
+        def multiply(factors):
+            calls = iter(factors)
+            return lambda x: x * next(calls).view(-1, 1, 1)
+
+        def step(dtype):
+            for block, factors in list(zip(blocks, keeps))[1:]:
+                block.drop_path.forward = multiply(factors)
+            model.to(dtype).train()
+            model.zero_grad(set_to_none=True)
+            enlarged = model(small.to(dtype))
+            loss = torch.nn.L1Loss()(enlarged, large.to(dtype))
+            loss.backward()
+            return enlarged.detach().float(), loss.detach().float(), {key: parameter.grad.detach().clone()
+                                                                      for key, parameter in model.named_parameters()}
+
+        single = step(torch.float32)[2]
+        enlarged, loss, exact = step(torch.float64)
+        spread = []
+        for key, value in exact.items():
+            own, true = single[key].double().flatten(), value.flatten()
+            # A channel attention whose ReLU passes nothing on leaves a gradient of zero, which has no direction.
+            if true.any() and own.any():
+                spread.append((torch.dot(own / own.norm(), true / true.norm()).item(),
+                               abs(own.norm() / true.norm() - 1).item(), key, true.norm().item()))
+            elif true.any() or own.any():
+                print(f"  {name}: {key} is zero in one precision alone, float32 {own.norm()} float64 {true.norm()}")
+        for cosine, _, key, norm in sorted(spread)[:6]:
+            print(f"  {name} float32 against float64: cosine {cosine:.10f} {key} of norm {norm:.3e}")
+        for _, share, key, norm in sorted(spread, key=lambda item: -item[1])[:6]:
+            print(f"  {name} float32 against float64: norm within {share:.3e} {key} of norm {norm:.3e}")
+        extra.update({f"{name}.small": small.permute(0, 2, 3, 1).contiguous(),
+                      f"{name}.large": large.permute(0, 2, 3, 1).contiguous(),
+                      f"{name}.enlarged": enlarged.permute(0, 2, 3, 1).contiguous(),
+                      f"{name}.keeps": keeps, f"{name}.rates": torch.tensor(rates),
+                      f"{name}.loss": loss.reshape(1)})
+        largest = max(value.abs().max().item() for value in exact.values())
+        extra.update({f"{name}.rounded::{key}": single[key].contiguous() for cosine, _, key, norm in spread
+                      if cosine < 0.999 and norm < 1e-5 * largest and single[key].numel() <= 5_000})
+        for key, value in exact.items():
+            extra[f"{name}.n::{key}"] = value.norm().float().reshape(1)
+            if value.numel() <= 5_000:
+                extra[f"{name}.g::{key}"] = value.float().contiguous()
+        lines.append(f"{name} {loss.item():.6f} over {len(blocks)} blocks")
+
+    from safetensors.torch import load_file
+    swinir = _import_reference(os.path.join(source, "swinir", "models"), "swinir_training", "network_swinir")
+    model = swinir.SwinIR(upscale=2, in_chans=3, img_size=48, window_size=8, img_range=1.0, depths=[6] * 6, embed_dim=180,
+                          num_heads=[6] * 6, mlp_ratio=2, upsampler="pixelshuffle", resi_connection="1conv")
+    # The converted file leaves out the index tables, which the constructor computes.
+    missing, unexpected = model.load_state_dict(load_file(checkpoint), strict=False)
+    assert not unexpected and all(key.endswith("relative_position_index") for key in missing), (missing, unexpected)
+    record("swinir", swinir, model, 2)
+
+    # hat_arch.py imports basicsr for a registry decorator and two initializer helpers, none of which a loaded model reads.
+    registry = types.ModuleType("basicsr.utils.registry")
+    registry.ARCH_REGISTRY = types.SimpleNamespace(register=lambda *args, **kwargs: (lambda cls: cls))
+    arch_util = types.ModuleType("basicsr.archs.arch_util")
+    arch_util.to_2tuple = lambda value: value if isinstance(value, tuple) else (value, value)
+    arch_util.trunc_normal_ = lambda tensor, **kwargs: tensor
+    for name, module in [("basicsr", types.ModuleType("basicsr")), ("basicsr.utils", types.ModuleType("basicsr.utils")),
+                         ("basicsr.utils.registry", registry), ("basicsr.archs", types.ModuleType("basicsr.archs")),
+                         ("basicsr.archs.arch_util", arch_util)]:
+        sys.modules.setdefault(name, module)
+    hat = _import_reference(os.path.join(source, "hat", "hat", "archs"), "hat_training", "hat_arch")
+    model = hat.HAT(img_size=64, patch_size=1, in_chans=3, embed_dim=180, depths=(6,) * 12, num_heads=(6,) * 12,
+                    window_size=16, compress_ratio=3, squeeze_factor=30, conv_scale=0.01, overlap_ratio=0.5, mlp_ratio=2.,
+                    upsampler="pixelshuffle", resi_connection="1conv", upscale=4, img_range=1.)
+    state = torch.load(os.environ["IK_SR_HAT"], map_location="cpu", weights_only=True)
+    model.load_state_dict(state.get("params_ema", state), strict=True)
+    record("hat", hat, model, 4)
+
+    globals()["_extra"] = extra
+    print("super-resolution loss: " + ", ".join(lines))
+    return extra["swinir.loss"].clone()
+
+
 def run_marigold_loss(image):
     """The step of Marigold's own depth trainer (prs-eth/Marigold at 2bfbdea, `marigold_depth_trainer.py`) on a tiny random
     UNet: its multi-resolution noise, its masked latent loss on the velocity, its depth normalization, and Adam under its
@@ -30911,7 +31028,7 @@ MODELS = {"birefnet_loss": run_birefnet_loss, "qwen25vl_vision_tiny": run_qwen25
           "marigold_loss": run_marigold_loss, "sd_upscaler_loss": run_sd_upscaler_loss, "ip_adapter_loss": run_ip_adapter_loss, "sd_lora_loss": run_sd_lora_loss, "snac": run_snac, "siglip2_probe": run_siglip2_probe, "clip_probe": run_clip_probe, "siglip2": run_siglip2, "taesd": run_taesd, "ltx_vae": run_ltx_vae, "ltx_transformer": run_ltx_transformer, "sana_adapters": run_sana_adapters, "ltx_t5": run_ltx_t5, "z_image": run_z_image, "glue_rounding": run_glue_rounding, "gelu_rounding": run_gelu_rounding, "sana": run_sana, "sd3": run_sd3, "flux": run_flux, "sd3_controlnet": run_sd3_controlnet, "sd3_controlnet_single": run_sd3_controlnet_single, "flux_controlnet": run_flux_controlnet, "flux_controlnet_hint": run_flux_controlnet_hint, "wan": run_wan, "wan_animate": run_wan_animate, "sam2_video": run_sam2_video, "sam3_vision": run_sam3_vision, "sam3_text": run_sam3_text, "sam3_detector": run_sam3_detector, "sam2_loss": run_sam2_loss, "sam3_loss": run_sam3_loss, "flux_vae": run_flux_vae, "dc_ae": run_dc_ae, "wan_vae": run_wan_vae, "dpm_solver": run_dpm_solver, "unipc": run_unipc, "gemma2": run_gemma2, "gemma3_tiny": run_gemma3_tiny, "gemma3n_tiny": run_gemma3n_tiny, "gemma3n_audio": run_gemma3n_audio, "gemma3_bidirectional_tiny": run_gemma3_bidirectional_tiny, "umt5": run_umt5, "wan_vae_21": run_wan_vae_21, "dc_ae_real": run_dc_ae_real, "ip_adapter": run_ip_adapter, "rtdetr": run_rtdetr, "rtdetr_v2": run_rtdetr_v2, "rf_detr": run_rf_detr,
           "gemma4_shared_kv": run_gemma4_shared_kv}
 CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run_t5_layer_probe, "sa2va_probe": run_sa2va_probe, "sa2va_grounding_probe": run_sa2va_grounding_probe, "sa2va_qwen_probe": run_sa2va_qwen_probe, "clip_text_probe": run_clip_text_probe, "sd_vae_probe": run_sd_vae_probe, "gemma3n_audio_probe": run_gemma3n_audio_probe, "sd_unet_probe": run_sd_unet_probe, "z_image_release_probe": run_z_image_release_probe, "wan_release_probe": run_wan_release_probe, "sa2va_llava_probe": run_sa2va_llava_probe, "whisper_f16_probe": run_whisper_f16_probe, "t5_seq2seq_probe": run_t5_seq2seq_probe, "sa2va_sam3_probe": run_sa2va_sam3_probe, "gemma3_vision_probe": run_gemma3_vision_probe, "gemma4_vision_probe": run_gemma4_vision_probe, "gemma3n_vision_probe": run_gemma3n_vision_probe, "hf_bf16_spread": run_hf_bf16_spread, "flux2_prompt": run_flux2_prompt, "flux2_real": run_flux2_real, "flux3_real": run_flux3_real, "flux3_real_truncated": run_flux3_real_truncated, "flux3_real_packed": run_flux3_real_packed, "flux3_text_real": run_flux3_text_real, "flux3_pup_i2i": run_flux3_pup_i2i, "flux3_pup_tower": run_flux3_pup_tower, "flux2_real_f32": run_flux2_real_f32, "flux2_real_truncated": run_flux2_real_truncated, "flux2_kv_real": run_flux2_kv_real, "flux2_kv_real_truncated": run_flux2_kv_real_truncated, "flux2_vae_real": run_flux2_vae_real, "flux2_text_real": run_flux2_text_real, "flux2_text_real_bf16": run_flux2_text_real_bf16, "flux2_text_real_truncated": run_flux2_text_real_truncated, "laya": run_laya, "laya_loss": run_laya_loss, "laya_episode": run_laya_episode, "open_jev_deberta": run_open_jev_deberta, "open_jev_deberta_budget": run_open_jev_deberta_budget, "open_jev": run_open_jev, "open_jev_layerwise": run_open_jev_layerwise, "pplx_decider": run_pplx_decider, "pplx_decider_tiny": run_pplx_decider_tiny, "translategemma": run_translategemma, "translategemma_layerwise": run_translategemma_layerwise, "dense_layerwise": run_dense_layerwise, "pixtral_fused_layerwise": run_pixtral_fused_layerwise, "florence2": run_florence2, "florence2_generate": run_florence2_generate, "florence2_loss": run_florence2_loss, "trocr": run_trocr, "trocr_loss": run_trocr_loss, "marian": run_marian, "m2m100": run_m2m100, "small100": run_small100, "nllb": run_nllb, "madlad": run_madlad, "seedx": run_seedx, "hymt": run_hymt, "hymt_moe_tiny": run_hymt_moe_tiny, "hymt_beam": run_hymt_beam, "hymt_tokenizer": run_hymt_tokenizer, "madlad_layerwise": run_madlad_layerwise, "hft": run_hft, "qwenimage21_text": run_qwenimage21_text, "qwenimage21_pipeline": run_qwenimage21_pipeline, "qwenimage21_vae": run_qwenimage21_vae, "qwenimage21_scheduler": run_qwenimage21_scheduler, "qwenimage21_real": run_qwenimage21_real, "muscriptor_real": run_muscriptor_real, "basic_pitch": run_basic_pitch, "basic_pitch_training": run_basic_pitch_training, "chatterbox_mtl_tokens": run_chatterbox_mtl_tokens, "rf_detr_seg": run_rf_detr_seg, "chatterbox_mtl_t3": run_chatterbox_mtl_t3, "allin1": run_allin1, "sam_encoder": run_sam_encoder, "sam2_encoder": run_sam2_encoder, "sa2va_teacher": run_sa2va_teacher, "sa2va_loss": run_sa2va_loss, "sa2va_qwen": run_sa2va_qwen, "sa2va_qwen_generate": run_sa2va_qwen_generate, "sa2va_processor": run_sa2va_processor, "internvit_qknorm_tiny": run_internvit_qknorm_tiny, "internlm2_tiny": run_internlm2_tiny, "internlm2_tokenizer": run_internlm2_tokenizer, "sa2va_llava_teacher": run_sa2va_llava_teacher, "sam2_decoder": run_sam2_decoder, "sam2_memory": run_sam2_memory, "sam": run_sam, "sam_decoder": run_sam_decoder,
-                     "swinir": run_swinir,
+                     "swinir": run_swinir, "super_resolution_loss": run_super_resolution_loss,
                      "sd_unet": run_sd_unet, "sd_vae": run_sd_vae, "sd_text_encoder": run_sd_text_encoder, "sd_text_to_image": run_sd_text_to_image, "convtasnet": run_convtasnet, "demucs": run_demucs, "htdemucs": run_htdemucs, "htdemucs_bag": run_htdemucs_bag, "denoiser": run_denoiser,
                      "side_map_loss": run_side_map_loss, "vad": run_vad, "vad_training": run_vad_training, "deeplab": run_deeplab, "u2net": run_u2net, "isnet": run_isnet, "adain": run_adain, "hat": run_hat, "pose": run_pose,
                      "raft_loss": run_raft_loss, "fastspeech2_loss": run_fastspeech2_loss, "audio_tagger": run_audio_tagger, "raft": run_raft, "rvm": run_rvm, "chronos_loss": run_chronos_loss,

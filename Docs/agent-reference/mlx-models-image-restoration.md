@@ -312,6 +312,31 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   hold every strip's Winograd transforms until the command buffer completes. A 1024² input peaks above
   the weights at 8.66 GB for classical ×2, ×3, ×4 and real-world M, 9.51 GB for classical ×8, 10.55 GB
   for real-world L, 4.10 GB for the lightweight releases, and 4.30 GB for `swinir-x4`.
+  Training, for SwinIR and HAT both: `NFKMLXSuperResolutionTraining.swift` follows cszn/KAIR at fc1732f
+  (`models/model_plain.py`, `options/swinir`) and XPixelGroup/HAT at 1638a9a (`options/train`). The loss is the mean
+  absolute error of the unclamped output. Adam runs at KAIR's halved rate (1e-4, betas 0.9/0.999) and at HAT's fine-tune
+  rate (1e-5, betas 0.9/0.99), and halves at the options' own fractions of the run. Each block draws one factor for its
+  attention branch and one for its MLP branch at a rate rising to 0.1; HAT's convolution branch and its overlap block drop
+  nothing. A block recomputes its activations in the backward pass, and its factors enter as inputs, so the rerun reads
+  the same draws. A batch runs one picture at a time, because the window helpers hold one. The real-world releases'
+  adversarial stage is not ported, so the recipe gives them their first stage's objective alone. A file
+  `NFKMLXWeights.save` wrote skips the key remap: the reference's stage 2 and the module's stage 2 are different
+  convolutions at ×8.
+  One training step on each release, against the reference in float64 (`run_reference.py super_resolution_loss`):
+
+  | Release | Loss, ours and the reference's | Enlarged picture | Lowest gradient cosine |
+  | --- | --- | --- | --- |
+  | SwinIR classical ×2 | 0.4236579, 0.4236579 | 0.9999999999995002 | 0.9999999999882172 |
+  | HAT-L ×4 | 0.45251292, 0.45251292 | 0.9999999999972042 | 0.9999126223989342 |
+
+  Two sets of HAT-L's gradients are held another way, and the test names every one of them.
+  - Nine are exactly zero in the reference, and ours must be exactly zero. In three blocks the channel attention squeezes
+    these pictures to negative values alone, so its ReLU passes nothing on.
+  - Sixteen, all in the channel attention of four more blocks, have norms under 1e-10 of the largest gradient. The
+    reference's own float32 step misses its float64 step there by the same amount as ours, to within 6.4e-8 of the
+    cosine. They are held to the reference's float32 gradient, at a cosine of 0.9999999999997 or better. The test's norm
+    check says nothing about them, because its floor of 1e-8 is far above their size.
+
 - `NFKMLXHAT` (`@objc`) — HAT, the Hybrid Attention Transformer (XPixelGroup), SwinIR's successor for
   super-resolution. The window self-attention, the window partitioning and the shifted-window mask are
   SwinIR's, so `NFKSwinOps` and `NFKSwinWindowAttention` carry over unchanged. HAT adds two things. Every

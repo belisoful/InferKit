@@ -598,11 +598,13 @@ models.
   and pixel-shuffle upsampling, run through the module backend (low-res → high-res image). Every
   released SR checkpoint has a variant: classical ×2/×3/×4/×8, lightweight ×2/×3/×4, and the two
   real-world ×4 models (nearest-neighbor tail; the large one with the three-convolution residual).
+  `fineTune` trains it on your own pictures at its authors' objective, measured at parity.
 - **`NFKMLXHAT`** — HAT, the Hybrid Attention Transformer, SwinIR's successor for super-resolution:
   the same shifted-window attention with a channel-attention convolution branch inside every block and
   an overlapping cross-attention block closing every group, whose keys and values reach a wider window
   than the queries. Run through the module backend (low-res → ×4 image). HAT-L and Real-HAT-GAN are
-  presets (`NFKMLXHATVariant`), both at reference parity against XPixelGroup's own `hat_arch.py`.
+  presets (`NFKMLXHATVariant`), both at reference parity against XPixelGroup's own `hat_arch.py`. It
+  trains on your own pictures the same way SwinIR does.
 - **`NFKMLXColorizer`** / **`NFKMLXSiggraphColorizer`** — real colorization (ECCV-16 and
   SIGGRAPH-17): predict ab chroma from the L channel in CIELAB space and recombine with the original
   luminance, run through the module backend (grayscale photo → color photo). The SIGGRAPH model also
@@ -1284,7 +1286,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred seven models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred nine models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

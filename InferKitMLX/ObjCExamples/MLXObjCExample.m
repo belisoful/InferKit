@@ -2395,6 +2395,27 @@
 	XCTAssertNotNil(error);
 }
 
+// Docs/examples.md: Fine-tuning an upscaler. The settings and both entries; a run reads a release, which the Swift tests
+// cover.
+- (void)testUpscalerFineTuneReachesObjectiveC
+{
+	NFKMLXSuperResolutionFineTuneOptions *options = [[NFKMLXSuperResolutionFineTuneOptions alloc] init];
+	XCTAssertEqual(options.trainable, NFKMLXSuperResolutionTrainableEverything);
+	XCTAssertEqual(options.batchSize, 4);
+	XCTAssertEqual(options.averageDecay, 0);
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/upscaler.safetensors"];
+	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXSwinIR fineTuneWithVariant:NFKMLXSwinIRVariantLightweightSRX2 weightsURL:absent images:@[]
+	                                   smallImages:nil options:options outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+	error = nil;
+	XCTAssertNil([NFKMLXHAT fineTuneWithVariant:NFKMLXHATVariantBase weightsURL:absent images:@[]
+	                                smallImages:nil options:options outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+}
+
 // Docs/examples.md: Teaching SGMSE+ and StoRM your own room. The settings and both entries; a run reads the release, which
 // the Swift tests cover.
 - (void)testSGMSEAndStoRMFineTunesReachObjectiveC

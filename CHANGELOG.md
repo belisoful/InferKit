@@ -639,6 +639,17 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### SwinIR and HAT learn your own pictures
+
+- `NFKMLXSwinIR.fineTune` and `NFKMLXHAT.fineTune` train the upscalers at their authors' objective: mean absolute error, Adam,
+  stochastic depth, and a rate that halves as the run ends. `averageDecay` keeps the weight average the releases publish.
+- `NFKMLXSuperResolutionData.trainingExample(image:small:scale:patchSize:seed:)` cuts a pair from a picture with the
+  references' bicubic reduction, or pairs it with a small picture of your own.
+- `network(weightsURL:configuration:)` builds either network and starts another scale from a release's body.
+- A SwinIR ×8 file `NFKMLXWeights.save` wrote loads. Its second and third upsampler stages collided before.
+- Objective-C runs both through `fineTuneWithVariant:weightsURL:images:smallImages:options:outputURL:error:` and
+  `NFKMLXSuperResolutionFineTuneOptions`.
+
 #### SGMSE+ and StoRM learn your own recordings
 
 - `NFKMLXSGMSE.fineTune` and `NFKMLXStoRM.fineTune` train on takes recorded in pairs, noisy and clean, at their authors'

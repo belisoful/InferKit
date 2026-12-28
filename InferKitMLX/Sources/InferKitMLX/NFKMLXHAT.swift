@@ -176,8 +176,8 @@ final class NFKHATBlock: Module {
                                       hidden: Int(Float(dimensions) * configuration.mlpRatio))
     }
 
-    /// `x`: `[1, H·W, C]`.
-    func callAsFunction(_ x: MLXArray, height: Int, width: Int, mask: MLXArray?) -> MLXArray {
+    /// `x`: `[1, H·W, C]`. `keep`: the attention and MLP branches' stochastic-depth multipliers in training.
+    func callAsFunction(_ x: MLXArray, height: Int, width: Int, mask: MLXArray?, keep: MLXArray? = nil) -> MLXArray {
         let dimensions = x.shape[2]
         let normed = norm1(x).reshaped([1, height, width, dimensions])
         let convolved = convBlock(normed).reshaped([1, height * width, dimensions])
@@ -188,8 +188,8 @@ final class NFKHATBlock: Module {
         let merged = NFKSwinOps.reverse(attended, windowSize: windowSize, height: height, width: width)
         let restored = NFKSwinOps.unroll(merged, shift: shift).reshaped([1, height * width, dimensions])
 
-        let residual = x + restored + convolved * convScale
-        return residual + mlp(norm2(residual))
+        let residual = x + NFKSwinOps.kept(restored, keep, 0) + convolved * convScale
+        return residual + NFKSwinOps.kept(mlp(norm2(residual)), keep, 1)
     }
 }
 
@@ -320,12 +320,15 @@ final class NFKHATAttentionBlocks: Module {
         _overlapAttention.wrappedValue = NFKHATOverlapBlock(configuration)
     }
 
-    func callAsFunction(_ x: MLXArray, height: Int, width: Int, mask: MLXArray?) -> MLXArray {
+    func callAsFunction(_ x: MLXArray, height: Int, width: Int, mask: MLXArray?, pass: NFKSwinTrainingPass? = nil) -> MLXArray {
         var out = x
         for block in blocks {
-            out = block(out, height: height, width: width, mask: mask)
+            out = pass?.run(block, out) { block($0, height: height, width: width, mask: mask, keep: $1) }
+                ?? block(out, height: height, width: width, mask: mask)
         }
-        return overlapAttention(out, height: height, width: width)
+        let overlap = overlapAttention
+        return pass?.runWhole(overlap, out) { overlap($0, height: height, width: width) }
+            ?? overlap(out, height: height, width: width)
     }
 }
 
@@ -340,16 +343,17 @@ final class NFKHATResidualGroup: Module {
                                     outputChannels: configuration.dimensions, kernelSize: 3, padding: 1)
     }
 
-    func callAsFunction(_ x: MLXArray, height: Int, width: Int, mask: MLXArray?) -> MLXArray {
+    func callAsFunction(_ x: MLXArray, height: Int, width: Int, mask: MLXArray?, pass: NFKSwinTrainingPass? = nil) -> MLXArray {
         let dimensions = x.shape[2]
-        let attended = residualGroup(x, height: height, width: width, mask: mask)
+        let attended = residualGroup(x, height: height, width: width, mask: mask, pass: pass)
         let convolved = conv(attended.reshaped([1, height, width, dimensions]))
         return convolved.reshaped([1, height * width, dimensions]) + x
     }
 }
 
 /// The HAT super-resolution network. Input `[1, H, W, 3]` in `0...1` → `[1, H·s, W·s, 3]`.
-final class NFKMLXHATNet: Module {
+/// ``NFKMLXHAT/network(weightsURL:configuration:)`` builds it for fine-tuning.
+public final class NFKMLXHATNet: Module {
     @ModuleInfo(key: "conv_first") var convFirst: Conv2d
     @ModuleInfo(key: "patch_embed") var patchEmbed: NFKHATPatchNorm
     @ModuleInfo(key: "layers") var layers: [NFKHATResidualGroup]
@@ -359,7 +363,8 @@ final class NFKMLXHATNet: Module {
     @ModuleInfo(key: "upsample") var upsample: [Module]
     @ModuleInfo(key: "conv_last") var convLast: Conv2d
 
-    let configuration: NFKMLXHATConfiguration
+    /// The network's geometry.
+    public let configuration: NFKMLXHATConfiguration
 
     init(_ configuration: NFKMLXHATConfiguration) {
         self.configuration = configuration
@@ -391,7 +396,7 @@ final class NFKMLXHATNet: Module {
 
     /// The deep-feature trunk, `[1, H, W, C]` in and out. Separated so a parity test can compare it on
     /// its own.
-    func features(_ x: MLXArray) -> MLXArray {
+    func features(_ x: MLXArray, pass: NFKSwinTrainingPass? = nil) -> MLXArray {
         let (height, width) = (x.shape[1], x.shape[2])
         let dimensions = x.shape[3]
         let mask = NFKSwinOps.shiftMask(height: height, width: width,
@@ -399,7 +404,7 @@ final class NFKMLXHATNet: Module {
                                         shift: configuration.windowSize / 2)
         var tokens = patchEmbed(x.reshaped([1, height * width, dimensions]))
         for layer in layers {
-            tokens = layer(tokens, height: height, width: width, mask: mask)
+            tokens = layer(tokens, height: height, width: width, mask: mask, pass: pass)
         }
         return norm(tokens).reshaped([1, height, width, dimensions])
     }
@@ -408,12 +413,17 @@ final class NFKMLXHATNet: Module {
     /// strip of the tail evaluates before the next, as ``NFKMLXSwinIRNet/upscale(_:evaluatingStrips:)``'s
     /// does. A training forward passes `false`.
     func upscale(_ input: MLXArray, evaluatingStrips: Bool = true) -> MLXArray {
+        enlarged(input, evaluatingStrips: evaluatingStrips)
+    }
+
+    /// ``upscale(_:evaluatingStrips:)``, whose blocks `pass` runs in training.
+    func enlarged(_ input: MLXArray, evaluatingStrips: Bool, pass: NFKSwinTrainingPass? = nil) -> MLXArray {
         // The per-channel mean the reference subtracts before the network and adds back after. Built
         // per call: an `MLXArray` property would register as a parameter the checkpoint cannot cover.
         let mean = MLXArray([Float(0.4488), 0.4371, 0.4040])
         let normalized = input - mean
         let shallow = convFirst(normalized)
-        let body = convAfterBody(features(shallow)) + shallow
+        let body = convAfterBody(features(shallow, pass: pass)) + shallow
         // The tail's largest map is about `upscale²` times the feature width per input pixel.
         let scale = configuration.upscale
         let rowBytes = body.dim(2) * scale * scale * configuration.features * MemoryLayout<Float>.size
@@ -569,13 +579,16 @@ public final class NFKMLXHAT: NSObject {
     /// Loads a released checkpoint, whose tensors live under `params_ema` or `params`. The two
     /// relative-position index buffers are recomputed from the window geometry, so they are dropped.
     static func loadWeights(into net: NFKMLXHATNet, from url: URL) throws {
-        let checkpoint = try NFKMLXWeights.materializedCheckpoint(url: url)
-        let mapped = checkpoint.arrays.compactMap { key, value -> (String, MLXArray)? in
+        try NFKMLXWeights.apply(mapped(try NFKMLXWeights.materializedCheckpoint(url: url)), to: net)
+    }
+
+    /// A checkpoint's tensors under the module's names and layout.
+    static func mapped(_ checkpoint: NFKMLXWeights.Checkpoint) -> [(String, MLXArray)] {
+        checkpoint.arrays.compactMap { key, value -> (String, MLXArray)? in
             guard !key.hasSuffix("relative_position_index_SA"),
                   !key.hasSuffix("relative_position_index_OCA") else { return nil }
             return (key, checkpoint.needsConvTranspose && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
         }
-        try NFKMLXWeights.apply(mapped, to: net)
     }
 }
 

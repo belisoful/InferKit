@@ -350,6 +350,8 @@ transfer, AdaIN) lists nothing for it.
 | --- | --- | --- |
 | Zero-DCE | `lowlight_train.py`: `torch.optim.Adam`, 1e-4, weight decay 1e-4 (added to the gradient), clip 0.1 | — |
 | NAFNet | megvii-research/NAFNet 2b4af71 basicsr `ImageRestorationModel` and each release's `options/train` file: `torch.optim.AdamW` 1e-3, betas 0.9 / 0.9, decay 0 (SIDD) or 1e-3 (GoPro, REDS) on every parameter, `clip_grad_norm_` at 0.01 (`use_grad_clip`, on by default), `CosineAnnealingLR` to 1e-7 over 200,000 or 400,000 updates (`NFKMLXNAFNetTrainingRecipe`); `PSNRLoss`; a 256-pixel paired crop, with flips and a transpose for GoPro and REDS | the batch of 32 or 64 (8 GPUs, `batchSize`); the recipe steps on the batch `examples` returns. The GoPro and REDS releases run `NAFNetLocal`, whose channel attention pools over a window 1.5 times the training crop; at the 256-pixel crop that window covers the input, so training pools globally as `NAFNet` does |
+| SwinIR | cszn/KAIR fc1732f `models/model_plain.py` with `options/swinir`: `torch.optim.Adam`, betas 0.9 / 0.999, decay 0, no clip, at 1e-4, half the options' 2e-4; `nn.L1Loss`; the rate halved at 50, 80, 90, and 95 percent of the run; stochastic depth rising to 0.1; `averageDecay` for the published weight average | the batch of 32 pictures, where the recipe steps on the batch `examples` returns; the real-world releases' adversarial stage |
+| HAT | XPixelGroup/HAT 1638a9a `options/train`, the ImageNet fine-tune: `torch.optim.Adam` 1e-5, betas 0.9 / 0.99, decay 0, no clip; `L1Loss`; the rate halved at 50, 80, 90, and 96 percent of the run; stochastic depth rising to 0.1 | the batch of 4 on each GPU; Real-HAT-GAN's adversarial stage |
 | Fast style transfer | pytorch/examples acc295dc `fast_neural_style/neural_style/neural_style.py train`: `torch.optim.Adam` 1e-3, no decay, no clip, a constant rate, every parameter from `TransformerNet()`; content weight 1e5 over relu2_2 and style weight 1e10 over the Gram matrices of relu1_2, relu2_2, relu3_3, and relu4_3 (`NFKMLXStyleTransferObjective`) | `Resize(256)` and `CenterCrop(256)` over COCO 2014, the caller's data choice; the batch of 4 and two epochs |
 | AdaIN | naoto0804/pytorch-AdaIN 47950d0 `train.py`: `torch.optim.Adam` 1e-4 over the decoder, divided by `1 + 5e-5 · i` before update `i` (`adjust_learning_rate`, `NFKMLXAdaIN.referenceSchedule`), no clip; content weight 1, style weight 10 (`NFKMLXAdaINObjective`); `RandomCrop(256)` (`NFKMLXAdaINAugmentation`) | `Resize((512, 512))` before the crop, the caller's data choice; the batch of 8 over 160,000 updates; `InfiniteSamplerWrapper` reseeding NumPy from the clock after each pass |
 | Zero-DCE++ | Li-Chongyi/Zero-DCE_extension 09f202b `Zero-DCE++/lowlight_train.py`: `torch.optim.Adam`, 1e-4, weight decay 1e-4 (added to the gradient), clip 0.1, a constant rate; the estimator at scale factor 1 (`NFKMLXZeroDCEPlusObjective.scaleFactor`) | `dataloader.py`'s 512-pixel resize, the caller's data choice; the batch of 8 |
@@ -419,8 +421,8 @@ counts below are the ledger's, over its 190 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 107 |
-| `trainable`, no recipe yet | 19 |
+| `ships` | 109 |
+| `trainable`, no recipe yet | 17 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 21 |

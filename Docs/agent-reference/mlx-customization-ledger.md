@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 107 |
-| `trainable`, no recipe yet | 19 |
+| `ships` | 109 |
+| `trainable`, no recipe yet | 17 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 21 |
@@ -88,7 +88,7 @@ The model entries become 190 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-One hundred seven rows ship a recipe and 19 models are trainable with none written. That is the size of
+One hundred nine rows ship a recipe and 17 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -152,8 +152,8 @@ Demucs, and HT Demucs.
 | `NFKMLXStyleTransfer` | ships | full | public | `neural_style.py train`'s VGG-16 content and Gram style terms and its Adam, from scratch, measured by `run_reference.py style_transfer_training` in float64 at a fresh and a trained state and in float32 at the trained one. |
 | `NFKMLXAdaIN` | ships | full (decoder) | public | `train.py`'s content and per-channel statistics terms over the frozen VGG-19 encoder, its Adam and inverse decay, and its random crop, measured by `run_reference.py adain_training` on the released VGG and decoder. |
 | `NFKMLXZeroDCEPlus` | ships | zero-reference | public | `lowlight_train.py`'s four `Myloss.py` losses with smoothness at 1600 over the shared curve map, its Adam, and the clip at 0.1, at the script's scale factor 1 and the released 12, measured by `run_reference.py zero_dce_plus_training`. |
-| `NFKMLXSwinIR` | trainable / offline | full | internal | Classical and lightweight train on L1. The two real-world releases are GANs whose discriminator is not ported. |
-| `NFKMLXHAT` | trainable / offline | full | internal | `.base` and `.large` are reconstruction networks. `.realWorld` carries an adversarial recipe. |
+| `NFKMLXSwinIR` | ships / offline (adversarial stage) | full | public | cszn/KAIR at fc1732f, `options/swinir`: L1, Adam at 1e-4, stochastic depth rising to 0.1, and a rate that halves. One step on the classical ×2 release measured by `run_reference.py super_resolution_loss` in float64. The two real-world releases are GANs whose discriminator is not ported, so the recipe gives them their first stage's L1 alone. |
+| `NFKMLXHAT` | ships / offline (adversarial stage) | full | public | XPixelGroup/HAT at 1638a9a, `options/train`: L1, Adam at the fine-tune rate of 1e-5, the same stochastic depth and halving. One step on HAT-L measured by the same record; 16 gradients under 1e-10 of the largest are held to the reference's float32 step (the model's entry). `.realWorld` carries an adversarial recipe, whose discriminator is not ported. |
 | `NFKMLXRealESRGAN` | offline | — | internal | The generator alone is ported. The published recipe adds a discriminator no file here holds. |
 | `NFKMLXLaMa` | offline | — | internal | big-lama pairs the FFC-ResNet generator with an adversarial discriminator and a perceptual network. |
 | `NFKMLXCodeFormer` | offline | — | internal | The staged reference recipe needs a discriminator and a codebook-learning stage. |

@@ -107,7 +107,12 @@ The figures have three limits:
 
 - ``NFKMLXRealESRGAN``
 - ``NFKMLXSwinIR``
+- ``NFKMLXSwinIRNet``
 - ``NFKMLXHAT``
+- ``NFKMLXHATNet``
+- ``NFKMLXSuperResolutionData``
+- ``NFKMLXSuperResolutionTrainable``
+- ``NFKMLXSuperResolutionFineTuneOptions``
 - ``NFKMLXNAFNet``
 - ``NFKMLXZeroDCE``
 - ``NFKMLXZeroDCEPlus``
