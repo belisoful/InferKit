@@ -1127,6 +1127,32 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertTrue(denoiser.isReady)
     }
 
+    // Docs/examples.md: Teaching DeepFilterNet3 your own speech and noise
+    func testExampleTeachingDeepFilterNetOwnSpeechAndNoise() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        let tuned = FileManager.default.temporaryDirectory
+            .appendingPathComponent("deepfilternet-tuned-\(UUID().uuidString).safetensors")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+
+        // A real run loads the release and reads three seconds a clip; an untrained network and a fifth of a second stand in.
+        let mySpeech = [(0 ..< 24_000).map { sinf(2 * .pi * 200 * Float($0) / 48_000) * 0.3 }]
+        let myNoises = [(0 ..< 24_000).map { 0.05 * sinf(Float($0) * 1.7) }]
+        let net = try NFKMLXDeepFilterNetFactory.network(weightsURL: nil)
+        let history = try NFKMLXDeepFilterNetFactory.fineTune(net, examples: { step in
+            try (0 ..< 2).map { clip in
+                let seed = UInt64(step * 2 + clip)
+                return try NFKMLXDeepFilterNetFactory.trainingExample(speech: mySpeech[Int(seed) % mySpeech.count],
+                                                                      noises: myNoises, seconds: 0.2, seed: seed)
+            }
+        }, learningRate: 1e-4, steps: 2)
+        XCTAssertEqual(history.count, 2)
+
+        try NFKMLXWeights.save(net, to: tuned)
+        let denoiser = try NFKMLXDeepFilterNetFactory.backend(weightsURL: tuned)
+        XCTAssertTrue(denoiser.isReady)
+    }
+
     // Docs/examples.md: Training the Demucs denoiser on your own recordings
     func testExampleTrainingTheDemucsDenoiserOnOwnRecordings() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

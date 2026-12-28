@@ -120,7 +120,7 @@ final class NFKDFConvNormAct: Module {
                                     padding: IntOrPair((0, fpad)), groups: groups, bias: false)
         _pointwise.wrappedValue = hasPointwise
             ? Conv2d(inputChannels: outCh, outputChannels: outCh, kernelSize: 1, bias: false) : nil
-        _norm.wrappedValue = BatchNorm(featureCount: outCh)
+        _norm.wrappedValue = NFKTorchBatchNorm(featureCount: outCh)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -147,7 +147,7 @@ final class NFKDFConvTranspose: Module {
                                               padding: IntOrPair((0, 1)), outputPadding: IntOrPair((0, 1)),
                                               groups: nfkGCD(inCh, outCh), bias: false)
         _pointwise.wrappedValue = Conv2d(inputChannels: outCh, outputChannels: outCh, kernelSize: 1, bias: false)
-        _norm.wrappedValue = BatchNorm(featureCount: outCh)
+        _norm.wrappedValue = NFKTorchBatchNorm(featureCount: outCh)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {

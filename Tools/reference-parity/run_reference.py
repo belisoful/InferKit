@@ -22910,6 +22910,88 @@ def run_deepfilternet(image, checkpoint):
     return (audio_out[0] if audio_out.dim() > 1 else audio_out).contiguous()
 
 
+def run_deepfilternet_loss(image, checkpoint):
+    """DeepFilterNet3's training step on the released weights, from the `deepfilternet` 0.5.6 package.
+
+    `--checkpoint` is the `DeepFilterNet3` model directory; its `config.ini` sets the losses. Two half-second mixtures of a
+    harmonic voice and noise go through the package's features, the network in training mode, and `df.loss.Loss`. The record
+    holds the waveforms, the network's inputs, the clean spectra, the enhanced spectra, the two loss terms, the local SNR
+    target, the norm of every parameter's gradient, the gradients of at most 5,000 values, and the running statistics after
+    the step. It also holds the schedules of a 120-epoch run at one step an epoch, and four steps of
+    `AdamW(amsgrad=True)` under them. Runs under the `deepfilternet` environment. `image` unused.
+    """
+    import torch
+    from df.enhance import init_df, df_features
+    from df.loss import Istft, Loss
+    from df.lr import cosine_scheduler
+    from df.model import ModelParams
+    from df.utils import as_complex, as_real
+
+    model, state, _ = init_df(checkpoint, log_file=None)
+    p = ModelParams()
+    model = model.cpu().train()
+    count = p.sr // 2
+    time = np.arange(count) / p.sr
+    draws = np.random.default_rng(17)
+    noisy, clean = [], []
+    for item, pitch in enumerate((140.0, 210.0)):
+        voice = sum(0.25 / (k + 1) * np.sin(2 * np.pi * pitch * (k + 1) * time + k) for k in range(8))
+        voice = voice * (0.55 + 0.45 * np.sin(2 * np.pi * (3 + item) * time)) + 0.003 * draws.standard_normal(count)
+        noise = np.convolve(draws.standard_normal(count), np.ones(3) / 3, mode="same") * (0.05 + 0.1 * item)
+        clean.append(voice)
+        noisy.append(voice + noise)
+    clean = torch.from_numpy(np.stack(clean).astype(np.float32))
+    noisy = torch.from_numpy(np.stack(noisy).astype(np.float32))
+    parts = [df_features(noisy[i:i + 1], state, p.nb_df) for i in range(2)]
+    spec, feat_erb, feat_spec = (torch.cat([part[k] for part in parts]) for k in range(3))
+    clean_spec = torch.cat([df_features(clean[i:i + 1], state, p.nb_df)[0] for i in range(2)])
+
+    istft = Istft(p.fft_size, p.hop_size, torch.as_tensor(state.fft_window().copy()))
+    losses = Loss(state, istft).cpu()
+    before = {name for name, _ in model.named_parameters()}
+    enhanced, mask, lsnr, _ = model(spec=spec.clone(), feat_erb=feat_erb, feat_spec=feat_spec)
+    loss = losses(clean_spec, spec, enhanced, mask, lsnr, snrs=torch.zeros(2))
+    spectral = losses.mrsl(istft(enhanced), istft(clean_spec))
+    target = losses.lsnr(clean_spec, noise=spec - clean_spec)
+    loss.backward()
+
+    extra = {"noisy": noisy, "clean": clean, "spec": spec[:, 0], "feat_erb": feat_erb[:, 0], "feat_spec": feat_spec[:, 0],
+             "clean_spec": clean_spec[:, 0], "enhanced": enhanced[:, 0], "waveform": istft(enhanced)[:, 0], "loss": loss,
+             "spectral": spectral, "snr_target": target, "lsnr": lsnr[..., 0]}
+    trained = 0
+    for name, parameter in model.named_parameters():
+        assert name in before
+        if parameter.grad is None:
+            continue
+        trained += 1
+        extra[f"n::{name}"] = parameter.grad.norm()
+        if parameter.numel() <= 5000:
+            extra[f"g::{name}"] = parameter.grad
+    for name, value in model.named_buffers():
+        if name.endswith(("running_mean", "running_var")):
+            extra[f"s::{name}"] = value
+
+    epochs = 120
+    rates = cosine_scheduler(1e-3, 1e-6, epochs=epochs, niter_per_ep=1, warmup_epochs=3, start_warmup_value=1e-4,
+                             initial_ep_per_cycle=-1, cycle_decay=0.5, cycle_mul=1.0)
+    decays = cosine_scheduler(1e-12, 0.01, epochs=epochs, niter_per_ep=1)
+    extra["rates"], extra["decays"] = torch.from_numpy(rates).float(), torch.from_numpy(decays).float()
+    value = torch.nn.Parameter(torch.linspace(-1, 1, 12).reshape(3, 4).clone())
+    optimizer = torch.optim.AdamW([value], lr=1e-3, weight_decay=1e-12, betas=(0.9, 0.999), amsgrad=True)
+    gradients = torch.from_numpy(draws.standard_normal((4, 3, 4)).astype(np.float32)) * torch.tensor([3, 0.2, 1, 0.1]).view(4, 1, 1)
+    extra["step_start"], extra["step_gradients"], places = value.detach().clone(), gradients, []
+    for step, gradient in enumerate(gradients):
+        # Late in the run, where the decay is large enough to read.
+        optimizer.param_groups[0]["lr"], optimizer.param_groups[0]["weight_decay"] = 0.1, 50 * decays[60 + step]
+        value.grad = gradient.clone()
+        optimizer.step()
+        places.append(value.detach().clone())
+    extra["steps"] = torch.stack(places)
+    globals()["_extra"] = {key: item.detach().float().contiguous().clone() for key, item in extra.items()}
+    print(f"deepfilternet loss: {loss.item():.6f}, spectral {spectral.item():.6f}, over {trained} tensors")
+    return loss.detach().reshape(1)
+
+
 def run_voicerestore(image, checkpoint):
     """VoiceRestore (skirdey/voicerestore, MIT) — the E2-TTS flow-matching TRANSFORMER, seam by seam.
 
@@ -29362,6 +29444,7 @@ CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run
                      "sgmse": run_sgmse,
                      "mossformer2_se": run_mossformer2_se,
                      "deepfilternet": run_deepfilternet,
+                     "deepfilternet_loss": run_deepfilternet_loss,
                      "voicerestore": run_voicerestore,
                      "bigvgan": run_bigvgan,
                      "voicerestore_e2e": run_voicerestore_e2e,

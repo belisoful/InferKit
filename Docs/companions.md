@@ -1105,7 +1105,8 @@ models.
   ERB mask over the full spectrum plus a 5-tap causal complex deep filter on the lowest 96 bins, from a
   `SqueezedGRU_S` encoder / ERB decoder / DF decoder. Its STFT / ERB / normalization DSP (Rust `libdf` in
   the reference) is reproduced in MLX + Swift. At reference parity on the released weights: every net seam
-  and the DSP features exact (1.0000000) and the enhanced waveform 0.9999999.
+  and the DSP features exact (1.0000000) and the enhanced waveform 0.9999999. `fineTune` trains it on your own speech and
+  noise, recorded apart.
 - **`NFKMLXVoiceRestore`** — VoiceRestore (`voicerestore`, skirdey/voicerestore, MIT), a ~301M-parameter
   flow-matching universal speech restorer (noise + reverb + clipping + band-limiting in one model, text-
   free). An E2-TTS transformer (a `SimpleGateLoopLayer` gated-linear recurrence + adaLN attention/FFN over
@@ -1273,7 +1274,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. Ninety-five models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. Ninety-six models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

@@ -7281,6 +7281,7 @@
       "rebuild": "python3 -m venv ~/.inferkit-validation/dfnvenv && ~/.inferkit-validation/dfnvenv/bin/pip install 'numpy<2' 'torch==2.2.2' 'torchaudio==2.2.2' soundfile safetensors 'deepfilternet==0.5.6'",
       "modes": [
         "deepfilternet",
+        "deepfilternet_loss",
         "depth_anything_metric_training"
       ]
     },
@@ -9414,6 +9415,7 @@
     {"key": "IK_PARITY_MODERNBERT_RERANKER_LOSS", "record": "records/modernbert-reranker-loss.safetensors", "environment": "llm", "command": "modernbert_reranker_loss --checkpoint $IK_VAL_MODERNBERT_RERANKER (sentence-transformers' BinaryCrossEntropyLoss over a tiny random ModernBertForSequenceClassification: a padded batch, the loss with and without pos_weight 5, and every gradient; the release directory gives its tokenizer alone)"},
     {"key": "IK_PARITY_CHRONOS_LOSS", "record": "records/chronos-loss.safetensors", "environment": "llm", "command": "chronos_loss --checkpoint \"$(dirname $IK_VAL_CHRONOS)\""},
     {"key": "IK_PARITY_BISENETV2_LOSS", "record": "records/bisenetv2-loss.safetensors", "environment": "llm", "command": "bisenetv2_loss --checkpoint $IK_VAL_BISENETV2 (IK_BISENETV2_SRC a checkout of CoinCheung/BiSeNet at c6d7405, the last commit whose pixel-shuffle heads the release fits: the five OHEM losses, every gradient norm, the running statistics, the optimizer groups, and the color steps)"},
-    {"key": "IK_PARITY_SIDE_MAP_LOSS", "record": "records/side-map-loss.safetensors", "environment": "llm", "command": "side_map_loss --checkpoint $IK_VAL_ISNET (IK_SIDE_MAP_SRC a directory with xuebinqin/DIS at b6764e2 as dis and xuebinqin/U-2-Net at ac7e1c8 as u2net: IK_VAL_U2NETP from the config, IK_SIDE_MAP_PORTRAIT inputs/face960.jpg: IS-Net's released training step, a random and the released U2NETP's, and the arrays both loaders read from one picture)"}
+    {"key": "IK_PARITY_SIDE_MAP_LOSS", "record": "records/side-map-loss.safetensors", "environment": "llm", "command": "side_map_loss --checkpoint $IK_VAL_ISNET (IK_SIDE_MAP_SRC a directory with xuebinqin/DIS at b6764e2 as dis and xuebinqin/U-2-Net at ac7e1c8 as u2net: IK_VAL_U2NETP from the config, IK_SIDE_MAP_PORTRAIT inputs/face960.jpg: IS-Net's released training step, a random and the released U2NETP's, and the arrays both loaders read from one picture)"},
+    {"key": "IK_PARITY_DEEPFILTERNET_LOSS", "record": "records/deepfilternet-loss.safetensors", "environment": "deepfilternet", "command": "deepfilternet_loss --checkpoint <the DeepFilterNet3 model directory> (two half-second mixtures through the package's features, the network in training mode, and df.loss.Loss: both terms, every gradient norm, the gradients of at most 5,000 values, the running statistics, the schedules, and four AdamW steps)"}
   ]
 }

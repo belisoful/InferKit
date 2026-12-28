@@ -365,19 +365,28 @@ extension NFKMLXFairseqAdam: NFKMLXMomentOptimizer {}
 /// is the running maximum of every estimate so far, which keeps a parameter's step from growing when its
 /// gradients shrink. Bias-corrected, with the moments updated as torch's `lerp_` and `addcmul_` write
 /// them and the per-step scalars in double precision, as the reference computes them in Python.
+///
+/// A weight decay makes it `torch.optim.AdamW(amsgrad=True)`: the decay shrinks the parameter before the step.
 final class NFKMLXAMSGrad: Optimizer, NFKMLXRateScheduled {
     var learningRate: Float
     let betas: (Double, Double)
     let eps: Float
+    /// The weight decay at each update, counted from zero. Nil decays nothing.
+    let weightDecay: ((Int) -> Double)?
+    /// What of the step a parameter takes, element by element, for the ones that take another than the whole of it.
+    let rateScales: [String: MLXArray]
 
     /// Each parameter's moments, the running maximum of its second moment, and its step, keyed by its
     /// flattened path.
     var moments = [String: (m: MLXArray, v: MLXArray, maximumV: MLXArray, step: Int)]()
 
-    init(learningRate: Float, betas: (Double, Double) = (0.9, 0.999), eps: Float = 1e-8) {
+    init(learningRate: Float, betas: (Double, Double) = (0.9, 0.999), eps: Float = 1e-8,
+         weightDecay: ((Int) -> Double)? = nil, rateScales: [String: MLXArray] = [:]) {
         self.learningRate = learningRate
         self.betas = betas
         self.eps = eps
+        self.weightDecay = weightDecay
+        self.rateScales = rateScales
     }
 
     func update(model: Module, gradients: ModuleParameters) {
@@ -385,9 +394,12 @@ final class NFKMLXAMSGrad: Optimizer, NFKMLXRateScheduled {
         let (b1, b2) = betas
         var updated = [(String, MLXArray)]()
         for (key, gradient) in gradients.flattened() {
-            guard let parameter = parameters[key] else { continue }
+            guard var parameter = parameters[key] else { continue }
             let zeros = MLXArray.zeros(like: parameter)
             let previous = moments[key] ?? (zeros, zeros, zeros, 0)
+            if let weightDecay {
+                parameter = parameter * Float(1 - Double(learningRate) * weightDecay(previous.step))
+            }
             let step = previous.step + 1
             let m = previous.m + Float(1 - b1) * (gradient - previous.m)
             let v = Float(b2) * previous.v + Float(1 - b2) * square(gradient)
@@ -397,7 +409,8 @@ final class NFKMLXAMSGrad: Optimizer, NFKMLXRateScheduled {
             let stepSize = Double(learningRate) / (1 - Foundation.pow(b1, Double(step)))
             let correction = (1 - Foundation.pow(b2, Double(step))).squareRoot()
             let denominator = sqrt(maximumV) / Float(correction) + eps
-            updated.append((key, parameter - Float(stepSize) * (m / denominator)))
+            let change = Float(stepSize) * (m / denominator)
+            updated.append((key, parameter - (rateScales[key].map { $0 * change } ?? change)))
         }
         model.update(parameters: ModuleParameters.unflattened(updated))
     }

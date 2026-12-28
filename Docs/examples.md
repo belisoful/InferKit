@@ -6192,6 +6192,45 @@ try NFKMLXWeights.save(net, to: tuned)
 let denoiser = try NFKMLXGTCRNFactory.backend(weightsURL: tuned)   // Objective-C: backendWithWeightsURL:error:
 ```
 
+### Teaching DeepFilterNet3 your own speech and noise
+
+DeepFilterNet3 trains on speech and noise recorded apart: each step mixes them at a level it draws, and the clean speech is the
+answer. Give it the sounds it should keep as speech, and the ones it should remove as noise, all at 48 kHz:
+
+```swift
+let net = try NFKMLXDeepFilterNetFactory.network(weightsURL: releasedWeights)
+try NFKMLXDeepFilterNetFactory.fineTune(net, examples: { step in
+    try (0 ..< 8).map { clip in
+        let seed = UInt64(step * 8 + clip)
+        return try NFKMLXDeepFilterNetFactory.trainingExample(speech: mySpeech[Int(seed) % mySpeech.count], noises: myNoises,
+                                                              seed: seed)
+    }
+}, learningRate: 1e-4, steps: 1000)
+
+try NFKMLXWeights.save(net, to: tuned)
+let denoiser = try NFKMLXDeepFilterNetFactory.backend(weightsURL: tuned)
+```
+
+From Objective-C, one call reads WAV files at any rate, trains, and writes the file:
+
+<!-- objc-check: given NSURL *denoiserWeights; NSURL *tunedDenoiser; NSArray<NFKAudioAsset *> *voices; NSArray<NFKAudioAsset *> *roomNoises; -->
+```objc
+NFKMLXDeepFilterNetFineTuneOptions *options = [[NFKMLXDeepFilterNetFineTuneOptions alloc] init];
+options.steps = 1000;
+options.batchSize = 8;
+NSArray<NSNumber *> *losses = [NFKMLXDeepFilterNet_Factory fineTuneWithWeightsURL:denoiserWeights
+                                                                      speechClips:voices
+                                                                       noiseClips:roomNoises
+                                                                          options:options
+                                                                        outputURL:tunedDenoiser
+                                                                            error:&error];
+id<NFKInferenceBackend> denoiser = [NFKMLXDeepFilterNet_Factory backendWithWeightsURL:tunedDenoiser error:&error];
+```
+
+- `fineTuneWithWeightsURL:noisyClips:cleanClips:options:outputURL:error:` trains on takes recorded in pairs, with no mixing.
+- `mixture(speech:noise:reverberant:ratio:gain:)` takes the speech as a room recorded it, which teaches the network to remove
+  the room as well.
+
 ### Training the Demucs denoiser on your own recordings
 
 The released DNS denoiser trains every weight the way facebookresearch/denoiser trains it: an L1

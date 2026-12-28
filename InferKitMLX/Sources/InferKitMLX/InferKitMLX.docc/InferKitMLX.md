@@ -508,6 +508,8 @@ The figures have three limits:
 - ``NFKMLXMossFormer2SENet``
 - ``NFKMLXMossFormer2SRNet``
 - ``NFKMLXDeepFilterNet``
+- ``NFKMLXDeepFilterNetFactory``
+- ``NFKMLXDeepFilterNetFineTuneOptions``
 - ``NFKMLXVoiceRestore``
 - ``NFKMLXResembleEnhance``
 - ``NFKMLXMetricGANPlus``

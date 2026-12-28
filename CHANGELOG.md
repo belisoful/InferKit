@@ -634,6 +634,15 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### DeepFilterNet3 learns your own speech and noise
+
+- `NFKMLXDeepFilterNetFactory.fineTune` trains the 48 kHz denoiser at its authors' objective: the multi-resolution spectral loss,
+  the local signal-to-noise error, AdamW with AMSGrad, and their schedules for the rate and the weight decay.
+- `mixture(speech:noise:reverberant:ratio:gain:)` and `trainingExample(speech:noises:…)` mix clips as the reference does.
+- Objective-C trains from WAV files, either speech and noise recorded apart or takes recorded in pairs.
+- Training examples vary as the authors' do: filtered and resampled recordings, clipped and synthesized noises, and rooms, from
+  impulse responses you bring (`rooms:`, or `roomResponses` in Objective-C).
+
 #### mlx core 0.32.5
 
 - `InferKitMLX` pins mlx-swift at `5062160`, two commits after 0.33.1. It vendors mlx core 0.32.5 and leaves mlx's

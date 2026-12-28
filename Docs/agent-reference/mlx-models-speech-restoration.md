@@ -262,6 +262,32 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `deepfilterlib` + torch, Python 3.9; `init_df` downloads the model, and `IK_DEEPFILTERNET_WEIGHTS_OUT`
   dumps the state dict as the weights). No offline converter: the pip package ships the weights and the
   DSP oracle.
+  Training: `NFKMLXDeepFilterNetTraining.swift` follows the repository at 7b14b89 under the release's `config.ini`.
+  - Loss: `MultiResSpecLoss` (factors 500 and 500, gamma 0.3, FFTs 256 to 2048) over `torch.istft` waveforms, plus 1e-3 of
+    the squared local-SNR error. The mask, spectral, SDR, and ASR terms are off in the release's configuration.
+  - The waveforms are √960 below the spectrum's scale, because `Istft` is `normalized=True` over libdf's `1/N` analysis. The
+    last hop holds its frame's falling half alone.
+  - `df/utils.py`'s `angle` divides its gradient by the power held at 1e-10, and `NFKDFObjective.compressed` does the same.
+  - `LocalSnrTarget(ws=20)` reads one frame of speech and three of noise under a periodic Hann window, whose first weight is
+    zero.
+  - Optimizer: `AdamW(amsgrad=True)` at 1e-3, clipped at 1, a fortieth of the run warming up from 1e-4, a cosine to 1e-6, and
+    a weight decay on a cosine from 1e-12 up to 0.01. `NFKMLXAMSGrad` takes the decay and a rate per element: the cell's `b`
+    holds the sum of the reference's two gate biases, which moves at twice the rate, and one candidate bias, which does not.
+  - The filter banks are buffers in the reference and stay frozen. `df_fc_a` gets no gradient there, so it is frozen here.
+  - The normalizations are `NFKTorchBatchNorm`, for PyTorch's unbiased running variance.
+  - `trainingExample` draws the changes the release's `config.ini` leaves on: the offset removal, second-order filters,
+    resampling, clipped noises, synthesized noises, and, with impulse responses from the caller, the rooms. They are ported by
+    reading `libDF/src/augmentations.rs`, which the Python package does not expose, so nothing records them. The resampler is
+    the package's windowed sinc where the reference runs rubato's FFT one. Silence follows short speech, where the reference
+    appends another recording.
+  - Measured on the release over two half-second mixtures (`run_reference.py deepfilternet_loss`): loss 5.9478908 vs
+    5.947889, the enhanced spectrum and its waveform at cosine 0.999999999999, and the lowest gradient cosine 0.999994 among
+    the 66 tensors of at most 5,000 values, of the 84 the reference trains. The norms of 79 are held to 1%; the other five, a GRU's second bias each, are
+    among the 66. The running statistics, the rates, the decays, and the optimizer's steps match too.
+  - 80 steps on tones the release removes as noise take the error of a held-out mixture, as a share of the clean energy, from
+    0.992 to 0.0063.
+  - `freezeHeldState` holds the running statistics itself, so a gradient taken without the trainer covers what the recipe trains.
+
   **It streams** (`openLiveStream(parameters:)`, 2026-11-10), as libdf's real-time loop runs it: the
   analysis, both normalization scans, the causal convolutions (`erb_conv0` and `df_conv0` keep 2
   frames, `df_convp` 4), the three `SqueezedGRU_S` stacks, the `convLookahead` shift, and the deep

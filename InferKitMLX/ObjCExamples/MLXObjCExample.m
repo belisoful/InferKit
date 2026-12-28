@@ -2371,6 +2371,27 @@
 	XCTAssertNotNil(error);
 }
 
+// Docs/examples.md: Teaching DeepFilterNet3 your own speech and noise. The settings and both entries; a run reads the
+// release, which the Swift tests cover.
+- (void)testDeepFilterNetFineTuneReachesObjectiveC
+{
+	NFKMLXDeepFilterNetFineTuneOptions *options = [[NFKMLXDeepFilterNetFineTuneOptions alloc] init];
+	XCTAssertEqual(options.batchSize, 4);
+	XCTAssertEqualWithAccuracy(options.learningRate, 1e-4, 1e-9);
+	XCTAssertEqualWithAccuracy(options.secondsPerExample, 3.0, 0);
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/deepfilternet.safetensors"];
+	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXDeepFilterNet_Factory fineTuneWithWeightsURL:absent speechClips:@[] noiseClips:@[] options:options
+	                                                       outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+	error = nil;
+	XCTAssertNil([NFKMLXDeepFilterNet_Factory fineTuneWithWeightsURL:absent noisyClips:@[] cleanClips:@[] options:options
+	                                                       outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+}
+
 // Docs/examples.md: Fine-tuning TripoSG on your own objects. The fine-tune's settings, its entry, and the factory
 // that holds the adapter file it writes; a run reads the release, which the Swift parity tests cover.
 - (void)testTripoSGFineTuneReachesObjectiveC
