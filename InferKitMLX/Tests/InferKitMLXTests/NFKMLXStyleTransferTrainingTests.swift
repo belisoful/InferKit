@@ -123,6 +123,28 @@ final class NFKMLXStyleTransferTrainingTests: XCTestCase {
         }
     }
 
+    func testAFloat64ConvolutionsGradientsMatchTheLayers() throws {
+        try requireMLXRuntime()
+        Device.withDefaultDevice(.cpu) {
+            for (kernel, stride, dilation, groups) in [(3, 1, 1, 1), (3, 2, 2, 1), (7, 1, 1, 1), (3, 1, 1, 4)] {
+                let x = MLXRandom.normal([2, 13, 15, 4]), weight = MLXRandom.normal([4, kernel, kernel, 4 / groups])
+                func slopes(_ type: DType) -> [MLXArray] {
+                    vjp({ arrays in
+                        let output = NFKFloat64Convolution.convolve(arrays[0], arrays[1], stride: stride, dilation: dilation,
+                                                                    groups: groups)
+                        return [output.square().sum()]
+                    }, primals: [x.asType(type) * 1, weight.asType(type) * 1], cotangents: [MLXArray(1.0, dtype: type)]).1
+                }
+                for (own, expected) in zip(slopes(.float64), slopes(.float32)) {
+                    XCTAssertEqual(own.dtype, .float64)
+                    XCTAssertEqual(own.shape, expected.shape)
+                    let difference = abs(own.asType(.float32) - expected).max() / abs(expected).max()
+                    XCTAssertLessThan(difference.item(Float.self), 1e-5, "kernel \(kernel), stride \(stride), \(groups) groups")
+                }
+            }
+        }
+    }
+
     func testAFreshNetworkDrawsItsBiasesAsTorchDoes() throws {
         try requireMLXRuntime()
         let net = try NFKMLXStyleTransfer.network(weightsURL: nil)

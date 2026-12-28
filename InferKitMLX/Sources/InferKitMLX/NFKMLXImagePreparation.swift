@@ -314,6 +314,63 @@ enum NFKMLXImagePreparation {
         }
     }
 
+    /// A bridged `[H, W, C]` image resized to the levels of `cv2.resize`'s default, `INTER_LINEAR` over 8-bit pixels.
+    ///
+    /// @discussion OpenCV's own path computes in integers: each weight in eleven bits, a row's sums cut to their upper
+    /// bits, and the two rows' shares cut again before the last rounding, which leaves a value under the exact one a
+    /// tenth of the time. A build may hand a resize to a vendor's library instead. The published arm64 wheels are built with
+    /// KleidiCV. Their one-channel resize differs from this by up to two levels, and their enlarging, which blends the
+    /// rows, rounds, blends the columns, and rounds again, by one.
+    static func openCVLinearResized(_ image: MLXArray, height: Int, width: Int) -> MLXArray {
+        let (sourceHeight, sourceWidth, channels) = (image.dim(0), image.dim(1), image.dim(2))
+        let columns = openCVLinearTaps(from: sourceWidth, to: width, holdsBorder: true)
+        let rows = openCVLinearTaps(from: sourceHeight, to: height, holdsBorder: false)
+        let source = bytes(image)
+        var levels = [UInt8](repeating: 0, count: height * width * channels)
+        source.withUnsafeBufferPointer { source in
+            func line(_ row: Int) -> [Int32] {
+                let start = min(max(row, 0), sourceHeight - 1) * sourceWidth * channels
+                var sums = [Int32](repeating: 0, count: width * channels)
+                for (column, tap) in columns.enumerated() {
+                    let (near, far) = (start + tap.low * channels, start + min(tap.low + 1, sourceWidth - 1) * channels)
+                    for channel in 0 ..< channels {
+                        let sum = Int32(source[near + channel]) * tap.near + Int32(source[far + channel]) * tap.far
+                        sums[column * channels + channel] = sum >> 4
+                    }
+                }
+                return sums
+            }
+            var held: (row: Int, near: [Int32], far: [Int32])?
+            for (row, tap) in rows.enumerated() {
+                if held?.row != tap.low {
+                    let near = held.map { $0.row + 1 == tap.low ? $0.far : line(tap.low) } ?? line(tap.low)
+                    held = (tap.low, near, line(tap.low + 1))
+                }
+                guard let held else { continue }
+                for index in held.near.indices {
+                    let sum = (tap.near * held.near[index]) >> 16 + (tap.far * held.far[index]) >> 16
+                    levels[row * width * channels + index] = UInt8(clamping: (sum + 2) >> 2)
+                }
+            }
+        }
+        return self.image(bytes: levels, width: width, height: height, channels: channels)
+    }
+
+    /// The first source pixel of every output pixel and the 11-bit weights of it and the next. `holdsBorder` gives a
+    /// position past either end the border pixel alone, as OpenCV does along a row; down a column it blends the border
+    /// with itself.
+    private static func openCVLinearTaps(from inSize: Int, to outSize: Int, holdsBorder: Bool) -> [(low: Int, near: Int32, far: Int32)] {
+        let scale = 1 / (Double(outSize) / Double(inSize))
+        return (0 ..< outSize).map { output in
+            let position = Float((Double(output) + 0.5) * scale - 0.5)
+            var low = Int(position.rounded(.down)), fraction = position - Float(low)
+            if holdsBorder, low < 0 || low >= inSize - 1 {
+                (low, fraction) = (min(max(low, 0), inSize - 1), 0)
+            }
+            return (low, Int32(((1 - fraction) * 2048).rounded(.toNearestOrEven)), Int32((fraction * 2048).rounded(.toNearestOrEven)))
+        }
+    }
+
     /// A bridged `[H, W, 3]` image resized as OpenCV's `cv2.resize` resizes its bytes, rounded back to
     /// 8-bit levels.
     ///

@@ -1695,8 +1695,8 @@ Each of these unlocks a category rather than a model.
   Gemma 3 12B / 27B, Gemma 2 27B, Codestral-Mamba 7B, and Nemotron-Nano 9B are also measured
   numerically on their first layers (four; fifteen for Nemotron, to reach an attention layer), cut from the release by `Tools/validation-assets/truncate.py`, at float32 and at bf16. The numbers are in
   [model-parity.md](model-parity.md).
-- **Left out, deliberately.** BiRefNet's lite and other variants need its hardcoded channel widths
-  moved into a configuration first. Whisper's `.en` releases share the multilingual geometry and differ
+- **Left out, deliberately.** BiRefNet's lite release loads, its size read from the file, and is not measured
+  against its reference. Whisper's `.en` releases share the multilingual geometry and differ
   only in their tokenizer files, so they load through the same presets. RT-DETRv2 and Parakeet 1.1B are
   architecture changes rather than sizes. RT-DETRv2 has since shipped through the same `NFKMLXRTDetr`
   port; Parakeet 1.1B stays on the list below.

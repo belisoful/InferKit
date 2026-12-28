@@ -634,6 +634,18 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### BiRefNet learns your own mattes
+
+- `NFKMLXBiRefNet.fineTune` trains the high-resolution background remover on pictures and mattes at its authors' objective:
+  four maps scored for entropy, overlap, and structure, and three heads that learn the object's edges. `NFKMLXBiRefNetTask`
+  carries the authors' weights and rates for general use, crisp masks, and soft mattes.
+- The decoder trains over a frozen backbone unless asked for everything. A training pass recomputes the attention blocks and
+  the deformable samples, which keeps a step's memory down.
+- `network(weightsURL:)` and the backend read the backbone's size from the file, so a BiRefNet over a smaller Swin loads. The
+  released large one is the size measured against the reference.
+- Objective-C trains through `fineTuneWithWeightsURL:images:mattes:options:outputURL:error:` and `NFKMLXBiRefNetFineTuneOptions`.
+- A seeded example is mirrored, recolored, turned, and specked as the authors' are, and `seed` fixes a run's drop path.
+
 #### RAFT learns the motion in your own footage
 
 - `NFKMLXRAFT.fineTune` trains the optical-flow estimator on frame pairs whose motion is known, at its authors' objective:

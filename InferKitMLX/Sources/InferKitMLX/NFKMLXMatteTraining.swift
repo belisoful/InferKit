@@ -66,10 +66,14 @@ public struct NFKMLXSideMapObjective: Sendable {
 enum NFKProbabilityEntropy {
 
     /// The mean over every pixel of `map`, which is taken before its sigmoid.
-    static func mean(_ map: MLXArray, _ target: MLXArray) -> MLXArray {
-        let map = map.asType(.float32)
+    ///
+    /// @discussion Only a float64 map tells the two settings apart. Its probability is still rounded to float32 by default, so
+    /// a float64 step saturates where training does. `roundsProbability: false` keeps it in float64, for a reference whose
+    /// float64 step takes the sigmoid there.
+    static func mean(_ map: MLXArray, _ target: MLXArray, roundsProbability: Bool = true) -> MLXArray {
+        let map = NFKFloat64Layers.full(map), read = roundsProbability ? map.asType(.float32) : map
         // torch's own order of operations, whose rounding decides which pixels read exactly 1.
-        let probability = stopGradient(1 / (1 + exp(-map)))
+        let probability = stopGradient(1 / (1 + NFKFloat64Layers.exponential(-read))).asType(map.dtype)
         let rest = 1 - probability
         let hit: MLXArray = maximum(log(probability), Float(-100))
         let miss: MLXArray = maximum(log(rest), Float(-100))
@@ -412,7 +416,7 @@ extension NFKMLXU2Net {
 ///
 /// Introduced in InferKit 0.4.0.
 @objc(NFKMLXMatteFineTuneOptions)
-public final class NFKMLXMatteFineTuneOptions: NSObject {
+public class NFKMLXMatteFineTuneOptions: NSObject {
     /// How many updates.
     @objc public var steps = 100
     /// How many pictures each step reads. The references read eight and twelve.

@@ -7395,7 +7395,8 @@
         "wan_vace_fun_pipeline",
         "wan_fun_lora_videoxfun",
         "krea_rt_pipeline",
-        "skyreels_v3_r2v_pipeline"
+        "skyreels_v3_r2v_pipeline",
+        "birefnet_loss"
       ]
     },
     "wans2v": {
@@ -9422,6 +9423,7 @@
     {"key": "IK_PARITY_FASTSPEECH2_LOSS", "record": "records/fastspeech2-loss.safetensors", "environment": "llm", "command": "fastspeech2_loss --checkpoint \"$(dirname $IK_VOCAB_FASTSPEECH2)\" (IK_ESPNET_SRC = espnet/espnet f47519e)"},
     {"key": "IK_PARITY_RAFT_LOSS", "record": "records/raft-loss.safetensors", "environment": "llm", "command": "raft_loss (IK_RAFT_SRC at princeton-vl/RAFT 2888e15, --checkpoint raft-things.pth: the training step on the released weights in float64 with the running statistics held and moving, every gradient's norm, each stage's settings, and the one-cycle schedule)"},
     {"key": "IK_PARITY_PILLOW_CHANGES", "record": "records/pillow-changes.safetensors", "environment": "llm", "command": "pillow_changes (weight-free: ImageEnhance, torchvision's adjust_hue and affine, and Image.rotate over an 8-bit crop of the plate, with the doubles each took)"},
-    {"key": "IK_PARITY_RAFT_SPARSE", "record": "records/raft-sparse.safetensors", "environment": "llm", "command": "raft_sparse (IK_RAFT_SRC at princeton-vl/RAFT 2888e15; weight-free: SparseFlowAugmentor.resize_sparse_flow_map over a field of 40 by 50 vectors under five scales)"}
+    {"key": "IK_PARITY_RAFT_SPARSE", "record": "records/raft-sparse.safetensors", "environment": "llm", "command": "raft_sparse (IK_RAFT_SRC at princeton-vl/RAFT 2888e15; weight-free: SparseFlowAugmentor.resize_sparse_flow_map over a field of 40 by 50 vectors under five scales)"},
+    {"key": "IK_PARITY_BIREFNET_LOSS", "record": "records/birefnet-loss.safetensors", "environment": "videoxfun", "command": "birefnet_loss (IK_BIREFNET_SRC at ZhengPeng7/BiRefNet 0dcc783: Trainer._train_batch on a tiny random network in float64 at the general and the dichotomous weights, every gradient's norm, the running statistics, each task's settings, and the data set's arrays)"}
   ]
 }

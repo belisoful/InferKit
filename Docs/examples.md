@@ -6462,6 +6462,42 @@ id<NFKInferenceBackend> cutout = [NFKMLXISNet backendWithWeightsURL:tunedMatte e
 - IS-Net's memory grows with the square of `side`. The release trained at 1024.
 - `NFKMLXU2Net` takes the same calls with a `variant:`. Its examples are cut to 288 pixels, as its authors cut them.
 
+### Teaching the high-resolution background remover your own subjects
+
+BiRefNet trains on the same pictures and mattes. The task picks its authors' loss weights and learning rate:
+
+```swift
+let net = try NFKMLXBiRefNet.network(weightsURL: releasedWeights)
+try NFKMLXBiRefNet.fineTune(net, examples: { step in
+    let pair = mySet[step % mySet.count]
+    return [try NFKMLXBiRefNet.trainingExample(image: pair.image, matte: pair.matte, seed: UInt64(step), side: 512)]
+}, task: .general, steps: 1000)
+try NFKMLXWeights.save(net, to: tuned)
+let cutout = try NFKMLXBiRefNet.backend(weightsURL: tuned)
+```
+
+From Objective-C:
+
+<!-- objc-check: given NSURL *birefnetWeights; NSURL *tunedBiRefNet; NSArray *objectPictures; NSArray *objectMattes; -->
+```objc
+NFKMLXBiRefNetFineTuneOptions *cutoutOptions = [[NFKMLXBiRefNetFineTuneOptions alloc] init];
+cutoutOptions.steps = 1000;
+cutoutOptions.side = 512;
+cutoutOptions.task = NFKMLXBiRefNetTaskGeneral;
+[NFKMLXBiRefNet fineTuneWithWeightsURL:birefnetWeights
+                                images:objectPictures
+                                mattes:objectMattes
+                               options:cutoutOptions
+                             outputURL:tunedBiRefNet
+                                 error:&error];
+id<NFKInferenceBackend> highResolutionCutout = [NFKMLXBiRefNet backendWithWeightsURL:tunedBiRefNet error:&error];
+```
+
+- `.dichotomous` suits crisp masks of one object, and `.matting` suits hair, fur, and glass.
+- The decoder trains and the backbone stays as released. `trainable: .everything` trains both, as the authors do, and takes
+  several times the memory.
+- `side` is a multiple of 32. The release trained at 1024.
+
 ### Training fast style transfer on your own style
 
 Fast style transfer bakes one style into a network, and the reference trains each style from scratch:

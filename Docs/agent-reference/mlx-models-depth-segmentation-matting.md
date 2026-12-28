@@ -202,8 +202,33 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   seam: neck x1 0.9999999999975541, x2 0.999999999997728, x3 0.9999999999869097, x4 context
   0.9999999999948102, x4 squeezed 0.9999999999989743; decoder p4 0.9999999999997091, p3
   0.9999999999994882, p2 0.9999999999996263, p1 0.9999999999995682, logit 0.9999999999998718; and the
-  assembled encoder-to-decoder chain 0.9999999999996281. The lite and other released variants need the
-  hardcoded channel widths generalized and are left out.
+  assembled encoder-to-decoder chain 0.9999999999996281. `NFKMLXBiRefNetConfiguration` holds the Swin backbone's geometry,
+  every other width follows from it, and the loader reads it from the file's shapes. Only the released Swin-v1-L is measured;
+  the lite release (Swin-v1-T) and the others over Swin are not. The PVT and DINOv3 backbones are not ported.
+  `NFKMLXBiRefNetTraining.swift` ports `Trainer._train_batch` at 0dcc783 (`run_reference.py birefnet_loss`, `videoxfun` env,
+  `IK_BIREFNET_SRC`, `IK_PARITY_BIREFNET_LOSS`, a tiny random network in float64). Each of the four maps scores binary
+  cross-entropy, intersection over union, SSIM, and, for general use and mattes, the mean difference, at the weights
+  `config.py` gives the task. The overlap term is the batch's sum, so it grows with the batch. The gradient heads read
+  the gate's features, and their label is the sigmoid of the picture's Laplacian times the side map, which is not detached:
+  the side map learns from it. The entropy is `NFKProbabilityEntropy`, `BCELoss` over a float32 sigmoid: past a logit of
+  16.6 a wrong pixel costs 100 and has no gradient. AdamW at a decay of 0.01, 1e-4 or 1e-5 times the square root of a quarter of the
+  batch, no clipping, a constant rate. The closing passes drop the entropy and shrink the overlap and the difference by the pass
+  (`closingPasses`, off by default). A training pass drops half the values after each `ASPPDeformable`, and residuals of the
+  backbone at up to 0.2 where the backbone trains; the record holds both at zero. The recipe's default freezes the backbone,
+  which the reference does only for DINOv3. A seeded example takes the reference's
+  mirror, color changes, rotation, and pepper under Pillow's 8-bit arithmetic (`NFKPillowPicture`, `run_reference.py
+  pillow_changes`, `IK_PARITY_PILLOW_CHANGES`); the crop and the synthesized backgrounds, which `config.py` switches off,
+  are not ported. The loader resizes with OpenCV's bilinear filter where inference
+  resizes with Pillow's, as the reference's do. `openCVLinearResized` is OpenCV's own 8-bit arithmetic, eleven-bit weights with
+  two cuts before the rounding. The reference's trainer reads a matte with one channel, and on arm64 that read lies up to two
+  levels from this arithmetic at a hard edge. The arm64 wheel (OpenCV 5.1.0) is built with KleidiCV, which is the likely
+  cause; a three-channel picture made smaller takes OpenCV's own path. One made larger does not: a 30 × 40 picture read at 96
+  equals, at every value, rows blended and rounded, then columns blended and rounded, which lies a level from OpenCV's own
+  arithmetic at 2516 of 27648 values. The recipe follows OpenCV's own arithmetic on every machine, so a run of the
+  reference on an arm64 Mac reads an enlarged picture up to a level away from it.
+  Measured in float64: the general loss 297.39435 vs 297.39435, the dichotomous one 111.067116 vs 111.067116, and every
+  gradient within 1.2e-7 of the reference's. In float32: 297.3945 and 111.067245, the lowest gradient cosine 0.999997 and
+  0.999993, every norm within 0.55% and 0.36%. The released network's decoder trains at 512 pixels a side in 4.9 GB.
 - `NFKMLXSAM` (`@objc`) — real promptable segmentation (Segment Anything): a ViT image encoder, a prompt
   encoder (point → sparse tokens via a random-Fourier positional encoding), and a two-way-transformer
   mask decoder with a hypernetwork mask head, in `MLXNN`. Run through `NFKMLXMattingBackend` (plate +

@@ -48,6 +48,10 @@ enum NFKFloat64Convolution {
     /// `weight` `[O, kH, kW, C / groups]` over an NHWC `x` that holds its own border. A float64 `x` is convolved as
     /// one matrix product per kernel tap, which MLX's CPU computes in float64, and one product per channel when
     /// every channel has its own filter. Any other type takes MLX's convolution.
+    ///
+    /// @discussion The pixels lie in one list, so a tap reads the list from its own offset: a view, which a gradient holds
+    /// at no cost. The products cover every pixel, and one slice of their sum keeps the outputs, so the backward pass holds
+    /// one padded gradient per layer. A slice per tap would hold one array per tap, on the way there or back.
     static func convolve(_ x: MLXArray, _ weight: MLXArray, stride: Int = 1, dilation: Int = 1, groups: Int = 1) -> MLXArray {
         guard x.dtype == .float64 else {
             return conv2d(x, weight, stride: IntOrPair(stride), dilation: IntOrPair(dilation), groups: groups)
@@ -55,20 +59,24 @@ enum NFKFloat64Convolution {
         let depthwise = groups > 1
         precondition(!depthwise || (groups == x.dim(3) && weight.dim(0) == groups),
                      "a grouped float64 convolution gives each channel one filter")
-        let height = (x.dim(1) - dilation * (weight.dim(1) - 1) - 1) / stride + 1
-        let width = (x.dim(2) - dilation * (weight.dim(2) - 1) - 1) / stride + 1
-        var output: MLXArray?
-        for ky in 0 ..< weight.dim(1) {
-            for kx in 0 ..< weight.dim(2) {
-                let (top, left) = (ky * dilation, kx * dilation)
-                let tap = x[0..., .stride(from: top, to: top + stride * (height - 1) + 1, by: stride),
-                            .stride(from: left, to: left + stride * (width - 1) + 1, by: stride), 0...]
-                let taps = weight[0..., ky, kx, 0...]
-                let term = depthwise ? tap * taps.reshaped([-1]) : matmul(tap, taps.transposed())
-                output = output.map { $0 + term } ?? term
-            }
+        let (rows, columns, taps) = (weight.dim(1), weight.dim(2), weight.dim(1) * weight.dim(2))
+        let height = (x.dim(1) - dilation * (rows - 1) - 1) / stride + 1
+        let width = (x.dim(2) - dilation * (columns - 1) - 1) / stride + 1
+        let count = x.dim(0) * x.dim(1) * x.dim(2), farthest = dilation * ((rows - 1) * x.dim(2) + columns - 1)
+        var pixels = x.reshaped([count, x.dim(3)])
+        if farthest > 0 {
+            pixels = concatenated([pixels, MLXArray.zeros([farthest, x.dim(3)], dtype: .float64)], axis: 0)
         }
-        return output!
+        let filters = split(weight.transposed(1, 2, 3, 0).reshaped([taps, weight.dim(3), weight.dim(0)]), parts: taps, axis: 0)
+        var output: MLXArray?
+        for (tap, filter) in filters.enumerated() {
+            let offset = dilation * (tap / columns * x.dim(2) + tap % columns)
+            let read = pixels[offset ..< offset + count]
+            let term = depthwise ? read * filter.reshaped([-1]) : matmul(read, filter.reshaped([weight.dim(3), weight.dim(0)]))
+            output = output.map { $0 + term } ?? term
+        }
+        return output!.reshaped([x.dim(0), x.dim(1), x.dim(2), weight.dim(0)])[
+            0..., .stride(to: stride * (height - 1) + 1, by: stride), .stride(to: stride * (width - 1) + 1, by: stride), 0...]
     }
 }
 

@@ -2437,6 +2437,25 @@
 	XCTAssertNotNil(error);
 }
 
+// Docs/examples.md: Teaching the high-resolution background remover your own subjects. The settings and the entry; a run
+// reads a release, which the Swift tests cover.
+- (void)testBiRefNetFineTuneReachesObjectiveC
+{
+	NFKMLXBiRefNetFineTuneOptions *options = [[NFKMLXBiRefNetFineTuneOptions alloc] init];
+	XCTAssertEqual(options.task, NFKMLXBiRefNetTaskGeneral);
+	XCTAssertEqual(options.trainable, NFKMLXMatteTrainableDecoder);
+	XCTAssertEqual(options.learningRate, 0.0f);
+	XCTAssertEqual(options.closingPasses, 0);
+	options.task = NFKMLXBiRefNetTaskMatting;
+	XCTAssertEqual(options.task, NFKMLXBiRefNetTaskMatting);
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/birefnet.safetensors"];
+	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXBiRefNet fineTuneWithWeightsURL:absent images:@[] mattes:@[] options:options outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+}
+
 // Docs/examples.md: Fine-tuning TripoSG on your own objects. The fine-tune's settings, its entry, and the factory
 // that holds the adapter file it writes; a run reads the release, which the Swift parity tests cover.
 - (void)testTripoSGFineTuneReachesObjectiveC

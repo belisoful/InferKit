@@ -1476,6 +1476,28 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertEqual(cutout.backendIdentifier, NFKMLXU2Net.lightModelName)
     }
 
+    // Docs/examples.md: Teaching the high-resolution background remover your own subjects
+    func testExampleTeachingTheHighResolutionBackgroundRemoverYourOwnSubjects() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        let tuned = FileManager.default.temporaryDirectory
+            .appendingPathComponent("birefnet-\(UUID().uuidString).safetensors")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+
+        // A real run loads the release and trains at 512 pixels or more; an untrained small network stands in.
+        let picture = Self.gray(96, level: 200), matte = Self.gray(96, level: 255)
+        let small = NFKMLXBiRefNetConfiguration(embedDimensions: 24, depths: [1, 1, 2, 1], heads: [1, 2, 4, 8], windowSize: 4)
+        let net = try NFKMLXBiRefNet.network(weightsURL: nil, configuration: small)
+        let history = try NFKMLXBiRefNet.fineTune(net, examples: { step in
+            [try NFKMLXBiRefNet.trainingExample(image: picture, matte: matte, seed: UInt64(step), side: 64)]
+        }, task: .general, steps: 2)
+        XCTAssertEqual(history.count, 2)
+
+        try NFKMLXWeights.save(net, to: tuned)
+        let cutout = try NFKMLXBiRefNet.backend(weightsURL: tuned)
+        XCTAssertEqual(cutout.backendIdentifier, NFKMLXBiRefNet.modelName)
+    }
+
     // Docs/examples.md: Training fast style transfer on your own style
     func testExampleTrainingFastStyleTransfer() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

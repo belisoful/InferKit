@@ -3121,17 +3121,24 @@ def _portrait_crops(path, side):
     return torch.from_numpy(np.stack([np.asarray(crop) for crop in crops])).permute(0, 3, 1, 2).float() / 255
 
 
-def _steady_input(label, attempts):
-    """The first of `attempts` whose float32 step lies within half the distance a 0.9999 cosine allows of its float64 one.
+def _steady_input(label, attempts, steadiest=False):
+    """The first of `attempts` whose float32 step lies within half the distance a 0.9999 cosine allows of its float64 one, or
+    with `steadiest` the closest of them all, held to the same distance.
 
     An attempt returns its result and the shares `_float32_distance` measures, all of them the reference's own. On an input
     where the reference's float32 misses the bar, a float32 port's miss says nothing about the port."""
+    limit, kept = 0.5 * math.sqrt(2 * (1 - 0.9999)), None
     for name, attempt in attempts:
         result, shares = attempt()
         farthest = max(shares, key=shares.get)
         print(f"  {label} {name}: the reference's float32 lies {shares[farthest]:.2e} from its float64 at most, at {farthest}")
-        if shares[farthest] <= 0.5 * math.sqrt(2 * (1 - 0.9999)):
-            return result
+        if shares[farthest] <= limit and (kept is None or shares[farthest] < kept[0]):
+            kept = shares[farthest], name, result
+            if not steadiest:
+                break
+    if kept:
+        print(f"  {label} keeps {kept[1]}, at {kept[0]:.2e}")
+        return kept[2]
     raise SystemExit(f"{label}: the reference's own float32 is too far from its float64 on every input")
 
 
@@ -22212,6 +22219,224 @@ def run_birefnet_decode(image, checkpoint):
     return logit[0].permute(1, 2, 0).contiguous()                 # [H, W, 1] full-resolution logit
 
 
+def run_birefnet_loss(image):
+    """One training step of ZhengPeng7/BiRefNet (0dcc783) from its own `train.py`, `loss.py`, and `models/`, on a tiny
+    random network in float64, whose weights and pictures are float32 values.
+
+    `Trainer._train_batch` runs the step with an optimizer that moves nothing: each term of the loss, the gradient's norm
+    for every parameter, the gradients of at most 100,000 values, how far the reference's float32 gradients lie from them
+    (`d::`), and the running statistics after the pass, over 128-pixel pictures on which that float32 is steady. The network is the reference's Swin decoder over a backbone of width 24, depths 1-1-2-1, and
+    window 4. The attention's stochastic depth and the decoder's dropout are off, so the step draws nothing. `tasks.`
+    holds each task's loss weights, learning rate, and closing passes as `config.py` sets them. `read.` holds an 8-bit
+    picture and its matte beside what `utils.path_to_image` and the data set's transforms make of them. `read.matte` reads
+    the matte's one channel, as the reference's trainer does, `read.matte.rgb` its three equal ones. `read.grown`
+    enlarges a corner of the picture, and `read.grown.own` does so in OpenCV's own arithmetic. IK_BIREFNET_SRC is the
+    repository's root. Runs under the `videoxfun` environment, which has kornia and OpenCV; timm's three helpers
+    are stood in for. `image` unused.
+    """
+    import ast
+    import tempfile
+    import types
+    from PIL import Image
+
+    source = os.environ["IK_BIREFNET_SRC"]
+    sys.path.insert(0, source)
+
+    class Kept(torch.nn.Module):
+        """timm's DropPath at a rate of zero."""
+        def __init__(self, rate=0.0):
+            super().__init__()
+
+        def forward(self, x):
+            return x
+
+    timm, layers = types.ModuleType("timm"), types.ModuleType("timm.layers")
+    layers.DropPath, layers.trunc_normal_ = Kept, torch.nn.init.trunc_normal_
+    layers.to_2tuple = lambda value: value if isinstance(value, tuple) else (value, value)
+    timm.layers = layers
+    sys.modules["timm"], sys.modules["timm.layers"] = timm, layers
+
+    import config
+    width, extra = 24, {}
+    released = config.Config.__init__
+
+    def tiny(self):
+        released(self)
+        self.lateral_channels_in_collection = [16 * width, 8 * width, 4 * width, 2 * width]
+        self.cxt = self.lateral_channels_in_collection[1:][::-1][-self.cxt_num:]
+        self.device = "cpu"
+
+    config.Config.__init__ = tiny
+
+    with open(os.path.join(source, "config.py")) as handle:
+        text = handle.read()
+    chosen = "'Matting'][0]\n        self.testsets"
+    assert text.count(chosen) == 1
+    tasks = {}
+    for index, name in ((0, "dichotomous"), (3, "general"), (5, "matting")):
+        scope = {"__name__": "task_config"}
+        exec(compile(text.replace(chosen, chosen.replace("[0]", f"[{index}]")), "config.py", "exec"), scope)
+        tasks[name] = scope["Config"]()
+        weights = tasks[name].lambdas_pix_last
+        named = {key: weights[key] for key in ("bce", "iou", "mae", "ssim")}
+        assert all(value == 0 for key, value in weights.items() if key not in named)
+        extra[f"tasks.{name}"] = torch.tensor([*named.values(), tasks[name].lr, -tasks[name].finetune_last_epochs],
+                                              dtype=torch.float64)
+
+    import loss as losses
+    import models.birefnet as reference
+    from models.backbones.swin_v1 import SwinTransformer
+    reference.build_backbone = lambda name, pretrained=True: SwinTransformer(
+        embed_dim=width, depths=[1, 1, 2, 1], num_heads=[1, 2, 4, 8], window_size=4)
+
+    torch.manual_seed(131)
+    model = reference.BiRefNet(bb_pretrained=False)
+    torch.manual_seed(5)
+    with torch.no_grad():
+        for name, parameter in model.named_parameters():
+            # The release starts the offsets at zero, where every sample falls on a pixel and the slope is one-sided. These stay
+            # a quarter to three quarters of a pixel away, varying little, so rounding moves no sample across one.
+            if "offset_conv" in name:
+                if parameter.dim() > 1:
+                    parameter.normal_(0, 0.1 / math.sqrt(parameter[0].numel()))
+                else:
+                    parameter.uniform_(0.25, 0.75).mul_(torch.randint(0, 2, parameter.shape) * 2.0 - 1)
+            # A normalization follows the modulation and the gate and takes an even scale away, so weights that barely vary
+            # over the map leave their biases a gradient that cancels. These vary by about one.
+            elif "modulator_conv" in name or "gdt_convs_attn" in name:
+                if parameter.dim() > 1:
+                    parameter.normal_(0, 2 / math.sqrt(parameter[0].numel()))
+                else:
+                    parameter.uniform_(-0.7, 0.7)
+    for module in model.modules():
+        if isinstance(module, torch.nn.Dropout):
+            module.p = 0.0
+    for name, value in model.state_dict().items():
+        if "num_batches" not in name and "relative_position_index" not in name:
+            extra[f"w::{name}"] = value.detach().clone().contiguous()
+
+    upsample = torch.nn.functional.interpolate
+
+    def pictures(count, seed):
+        generator = torch.Generator().manual_seed(seed)
+        noise = torch.randn(count, 1, 6, 6, generator=generator), torch.randn(count, 3, 32, 32, generator=generator)
+        mattes = (upsample(noise[0], size=(128, 128), mode="bicubic") * 3 + 0.5).clamp(0, 1)
+        return 0.8 * mattes + 0.6 * upsample(noise[1], size=(128, 128), mode="bilinear"), mattes
+
+    # The trainer is a script that opens its data set, so its class is lifted out of it.
+    with open(os.path.join(source, "train.py")) as handle:
+        tree = ast.parse(handle.read())
+    tree.body = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Trainer"]
+    from utils import AverageMeter
+
+    class Still:
+        """An optimizer that leaves the gradients in place."""
+        def zero_grad(self):
+            pass
+
+        def step(self):
+            pass
+
+    held = {key: value.detach().clone() for key, value in model.named_buffers()}
+
+    def step(name, plates, mattes, dtype):
+        """The trainer's step for one task: its terms, every gradient, and the running statistics after it."""
+        model.to(dtype).train()
+        losses.Config = lambda chosen=tasks[name]: chosen
+        scope = {"nn": torch.nn, "torch": torch, "config": config.Config(), "device": "cpu", "AverageMeter": AverageMeter,
+                 "args": types.SimpleNamespace(use_accelerate=False), "PixLoss": losses.PixLoss, "ClsLoss": losses.ClsLoss}
+        exec(compile(tree, "train.py", "exec"), scope)
+        trainer = scope["Trainer"](None, (model, Still(), None))
+        trainer.loss_dict = {}
+        for parameter in model.parameters():
+            parameter.grad = None
+        trainer._train_batch((plates.to(dtype), mattes.to(dtype), torch.zeros(len(plates), dtype=torch.long)))
+        terms = {"loss": trainer.loss_log.avg, **trainer.loss_dict}
+        gradients = {key: parameter.grad.double() for key, parameter in model.named_parameters()}
+        statistics = {key: value.detach().clone() for key, value in model.named_buffers() if "running" in key}
+        with torch.no_grad():
+            for key, value in model.named_buffers():
+                value.copy_(held[key])
+        return terms, gradients, statistics
+
+    def attempt(count, seed):
+        plates, mattes = pictures(count, seed)
+        results, shares = {}, {}
+        for name in ("general", "dichotomous"):
+            single = step(name, plates, mattes, torch.float32)[1]
+            terms, exact, statistics = step(name, plates, mattes, torch.float64)
+            # A normalization subtracts the bias of the convolution before it, whose gradient is rounding.
+            largest = max(value.norm() for value in exact.values())
+            moving = {key: value for key, value in exact.items() if value.norm() > 1e-9 * largest}
+            own = _float32_distance(f"birefnet {name}", single, moving)
+            results[name] = terms, exact, statistics, own
+            shares.update({f"{name} {key}": share for key, share in own.items()})
+        return (plates, mattes, results), shares
+
+    # A normalization over one value from each of two pictures leaves almost no gradient, so four pictures are the fewest.
+    plates, mattes, results = _steady_input("birefnet", [
+        (f"{count} pictures, seed {seed}", lambda count=count, seed=seed: attempt(count, seed))
+        for count, seed in ((4, 131), (4, 132), (4, 133), (4, 134), (4, 135),
+                            (6, 131), (6, 132), (6, 133), (6, 134), (6, 135))], steadiest=True)
+    extra["plates"] = plates.permute(0, 2, 3, 1).contiguous()
+    extra["mattes"] = mattes.permute(0, 2, 3, 1).contiguous()
+    summary = []
+    for name, (terms, exact, statistics, shares) in results.items():
+        for key, value in terms.items():
+            extra[f"{name}.{key}"] = torch.tensor([value], dtype=torch.float64)
+        summary.append(f"{name} {terms['loss']:.6f}")
+        for key, value in exact.items():
+            extra[f"{name}.n::{key}"] = value.norm().reshape(1)
+            if key in shares:
+                extra[f"{name}.d::{key}"] = torch.tensor([shares[key]], dtype=torch.float64)
+            if value.numel() <= 100_000:
+                extra[f"{name}.g::{key}"] = value.contiguous()
+        if name == "general":
+            extra.update({f"s::{key}": value.contiguous() for key, value in statistics.items()})
+    count = len(exact)
+
+    from kornia.filters import laplacian
+    extra["edges"] = laplacian(plates.double().mean(dim=1, keepdim=True), kernel_size=5).permute(0, 2, 3, 1).contiguous()
+
+    import cv2
+    import utils
+    from torchvision import transforms
+    generator = np.random.default_rng(7)
+    coarse = torch.from_numpy(generator.random((1, 3, 9, 7), dtype=np.float32))
+    picture = upsample(coarse, size=(250, 390), mode="bilinear")[0].permute(1, 2, 0).numpy()
+    picture = (picture * 230 + 5).astype(np.uint8)
+    rows, columns = np.mgrid[0:250, 0:390]
+    mask = (((rows - 120) ** 2 + (columns - 200) ** 2) < 90 ** 2).astype(np.uint8) * 255
+    extra["read.picture"], extra["read.mask"] = torch.from_numpy(picture).contiguous(), torch.from_numpy(mask).contiguous()
+    with tempfile.TemporaryDirectory() as folder:
+        Image.fromarray(picture).save(os.path.join(folder, "picture.png"))
+        Image.fromarray(mask).save(os.path.join(folder, "mask.png"))
+        plate = utils.path_to_image(os.path.join(folder, "picture.png"), size=(96, 96), color_type="rgb")
+        matte = utils.path_to_image(os.path.join(folder, "mask.png"), size=(96, 96), color_type="gray")
+        merged = utils.path_to_image(os.path.join(folder, "mask.png"), size=(96, 96), color_type="rgb")
+        Image.fromarray(picture[:30, :40]).save(os.path.join(folder, "corner.png"))
+        grown = utils.path_to_image(os.path.join(folder, "corner.png"), size=(96, 96), color_type="rgb")
+    normalized = transforms.Compose([transforms.ToTensor(),
+                                     transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])])
+    extra["read.plate"] = normalized(plate).permute(1, 2, 0).contiguous()
+    extra["read.matte"] = transforms.ToTensor()(matte).permute(1, 2, 0).contiguous()
+    extra["read.matte.rgb"] = transforms.ToTensor()(merged)[:1].permute(1, 2, 0).contiguous()
+    extra["read.corner"] = torch.from_numpy(picture[:30, :40].copy()).contiguous()
+    extra["read.grown"] = normalized(grown).permute(1, 2, 0).contiguous()
+    # An arm64 OpenCV hands a picture of up to four channels to a vendor's library. Two empty ones more keep it from that.
+    corner = np.concatenate([picture[:30, :40], np.zeros((30, 40, 2), np.uint8)], axis=2)
+    kept = cv2.resize(corner, (96, 96), interpolation=cv2.INTER_LINEAR)[..., :3].copy()
+    extra["read.grown.own"] = normalized(Image.fromarray(kept)).permute(1, 2, 0).contiguous()
+    levels = np.abs(np.asarray(grown).astype(int) - kept.astype(int))
+    print(f"  OpenCV's enlarged picture differs from its own arithmetic at {(levels > 0).sum()} of {levels.size} values, by at most {levels.max()}")
+    apart = np.abs(np.asarray(matte).astype(int) - np.asarray(merged)[..., 0].astype(int))
+    print(f"  OpenCV's one-channel matte differs from its three-channel one at {(apart > 0).sum()} pixels, by at most {apart.max()}")
+    print("  OpenCV: " + "; ".join(line.strip() for line in cv2.getBuildInformation().splitlines() if "HAL" in line))
+    print("birefnet loss: " + ", ".join(summary) + f", over {count} tensors")
+    globals()["_extra"] = extra
+    return extra["general.loss"].clone()
+
+
 def run_mpsenet(image, checkpoint):
     """MP-SENet (yxlu-0102/MP-SENet) speech enhancement of a deterministic noisy clip, seam by seam.
 
@@ -29747,7 +29972,7 @@ def run_bisenetv2_loss(image, checkpoint):
     return loss.reshape(1)
 
 
-MODELS = {"qwen25vl_vision_tiny": run_qwen25vl_vision_tiny, "llava_tiny": run_llava_tiny, "flux2_scheduler": run_flux2_scheduler, "flux2_text": run_flux2_text,
+MODELS = {"birefnet_loss": run_birefnet_loss, "qwen25vl_vision_tiny": run_qwen25vl_vision_tiny, "llava_tiny": run_llava_tiny, "flux2_scheduler": run_flux2_scheduler, "flux2_text": run_flux2_text,
           "flux2_inpaint": run_flux2_inpaint, "flux2_kv": run_flux2_kv,
           "flux2_text_mistral": run_flux2_text_mistral, "flux2_vae": run_flux2_vae, "ltx2": run_ltx2, "ltx2_video_vae": run_ltx2_video_vae, "ltx2_audio_vae": run_ltx2_audio_vae, "ltx2_vocoder": run_ltx2_vocoder, "ltx2_connectors": run_ltx2_connectors, "ltx2_guidance": run_ltx2_guidance, "ltx2_pipeline": run_ltx2_pipeline, "flux2": run_flux2, "flux3": run_flux3, "flux3_text": run_flux3_text, "flux3_scheduler": run_flux3_scheduler, "flux3_lora": run_flux3_lora, "muscriptor": run_muscriptor, "qwenimage21": run_qwenimage21, "qwen3vl_retrieval_loss": run_qwen3vl_retrieval_loss, "storm": run_storm, "qwen4_exp": run_qwen4_exp, "deepseek_v4_release_decode": run_deepseek_v4_release_decode, "deepseek_v4_release_decode_bf16": run_deepseek_v4_release_decode_bf16, "deepseek_v4_pro_release_decode": run_deepseek_v4_pro_release_decode, "deepseek_v4_pro_release_decode_bf16": run_deepseek_v4_pro_release_decode_bf16, "deepseek_v4_pro_dspark": run_deepseek_v4_pro_dspark, "deepseek_v4_pro_dspark_bf16": run_deepseek_v4_pro_dspark_bf16, "deepseek_v4_release": run_deepseek_v4_release, "deepseek_v4_release_bf16": run_deepseek_v4_release_bf16, "deepseek_v4_pro_release": run_deepseek_v4_pro_release, "deepseek_v4_pro_release_bf16": run_deepseek_v4_pro_release_bf16, "deepseek_v41": run_deepseek_v41, "deepseek_v41_quantized": run_deepseek_v41_quantized, "deepseek_v41_bf16": run_deepseek_v41_bf16, "deepseek_v41_bf16_plain": run_deepseek_v41_bf16_plain, "deepseek_v41_decode": run_deepseek_v41_decode, "deepseek_v41_decode_bf16": run_deepseek_v41_decode_bf16, "deepseek_v41_dspark_bf16": run_deepseek_v41_dspark_bf16, "deepseek_v41_vision_bf16": run_deepseek_v41_vision_bf16, "deepseek_v41_vl_router": run_deepseek_v41_vl_router, "deepseek_v41_vl_router_bf16": run_deepseek_v41_vl_router_bf16, "deepseek_v41_vision": run_deepseek_v41_vision, "deepseek_v41_image": run_deepseek_v41_image, "deepseek_v41_dspark": run_deepseek_v41_dspark, "deepseek_v41_dspark_quantized": run_deepseek_v41_dspark_quantized, "sd_scheduler": run_sd_scheduler, "clip": run_clip, "segformer": run_segformer, "zero_dce_losses": run_zero_dce_losses,
           "mimi": run_mimi, "chronos": run_chronos,

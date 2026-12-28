@@ -509,7 +509,8 @@ models.
 - **`NFKMLXBiRefNet`** — high-resolution background removal (MIT): a Swin-v1-L backbone, a neck that
   concatenates a downscaled second view with a context stack, and a decoder whose `ASPPDeformable`
   blocks run a modulated deformable convolution. Run through the matting backend at 1024, at reference
-  parity against the released weights on every seam.
+  parity against the released weights on every seam. `fineTune` trains it on your own pictures and mattes at its
+  author's objective.
 - **`NFKMLXISNet`** — IS-Net, the dichotomous segmentation network the U²-Net authors published next:
   the same Residual U-blocks behind a stride-2 stem, wider stages, and six separate side maps with no
   fusion convolution, run through the matting backend (plate → foreground + alpha cutout) at
@@ -1276,7 +1277,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. Ninety-eight models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. Ninety-nine models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

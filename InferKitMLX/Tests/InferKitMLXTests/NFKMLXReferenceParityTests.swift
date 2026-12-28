@@ -3741,8 +3741,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let weights = released.compactMap { key, value -> (String, MLXArray)? in
             guard key.hasPrefix("decoder.") else { return nil }
             let name = String(key.dropFirst("decoder.".count))
-            // The port omits the training-only gdt-prediction and ms-supervision heads.
-            guard !name.hasPrefix("gdt_convs_pred"), !name.hasPrefix("conv_ms_spvn"), !name.hasSuffix("num_batches_tracked") else { return nil }
+            guard !name.hasSuffix("num_batches_tracked") else { return nil }
             let array = value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value
             return (name, array.asType(.float32))
         }

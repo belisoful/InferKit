@@ -319,12 +319,13 @@ final class NFKSwinWindowAttention: Module {
             let whole = pieces.count == 1
             let triple = qkv(ordered(whole ? x : x[range])).reshaped([range.count, n, 3, heads, headDim])
                 .transposed(2, 0, 3, 1, 4)                      // [3, windows, heads, N, headDim]
-            var attn = triple[0].matmul(triple[1].transposed(0, 1, 3, 2)) * scale
+            let products = triple[0].matmul(triple[1].transposed(0, 1, 3, 2))
+            var attn = x.dtype == .float64 ? products / MLXArray(float64: Double(headDim).squareRoot()) : products * scale
             attn = attn + bias
             if let mask {
                 attn = attn + (whole ? mask : mask[range]).reshaped([range.count, 1, n, n])
             }
-            attn = softmax(attn, axis: -1)
+            attn = NFKFloat64Layers.softmax(attn)
             return proj(attn.matmul(triple[2]).transposed(0, 2, 1, 3).reshaped([range.count, n, dimensions]))
         }
     }

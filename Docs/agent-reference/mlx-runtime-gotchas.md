@@ -1249,6 +1249,12 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
   - **Probing it from Python.** `mx.array` of a float64 NumPy array rounds to float32 unless `dtype=mx.float64`
     is passed, and an operation without `stream=` (a slice, `mx.ones`) runs on the default GPU. Either makes a
     CPU probe read wrong.
+- **MLX's CPU `exp` and what is made of it are not float64 (2026-12-25, mlx-swift's mlx 0.32).** `simd::exp` rounds its
+  input to float32, so on a float64 array `exp`, `sigmoid`, and `softmax` return float32 digits in a float64 array, as
+  `erf` does. `layerNorm` casts to float32 outside the GPU. `pow`, `tanh`, `log`, `expm1`, `sqrt`, and `rsqrt` compute in
+  float64. `NFKFloat64Layers` holds the exponential, the sigmoid, the softmax, the exact GELU, and the layer
+  normalization made of those. A float64 step that takes MLX's own forms carries float32 rounding, so its miss does not
+  tell rounding from a difference in the arithmetic. A constant needs the same care: `1 / sqrtf(n)` is a float32 value.
 - **A custom function with a gradient crosses streams on every call (2026-11-04, mlx-swift's mlx 0.32).**
   mlx-swift runs every operation on GPU and CPU streams it takes from its own pool, never on the C++ core's
   per-thread default stream. MLX's `custom_function` places the `stop_gradient` of each output and the

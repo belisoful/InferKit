@@ -219,6 +219,11 @@ The figures have three limits:
 - ``NFKMLXMatteTrainable``
 - ``NFKMLXSideMapObjective``
 - ``NFKMLXMatteFineTuneOptions``
+- ``NFKMLXBiRefNetModel``
+- ``NFKMLXBiRefNetConfiguration``
+- ``NFKMLXBiRefNetTask``
+- ``NFKMLXBiRefNetObjective``
+- ``NFKMLXBiRefNetFineTuneOptions``
 - ``NFKMLXRVM``
 - ``NFKMLXMODNet``
 - ``NFKMLXBiRefNet``

@@ -180,6 +180,19 @@ final class NFKMLXMatteTrainingTests: XCTestCase {
         }
     }
 
+    // A float64 step saturates where float32 training does, unless the objective asks for a float64 sigmoid.
+    func testAFloat64EntropyRoundsItsProbabilityUnlessToldNotTo() throws {
+        try requireMLXRuntime()
+        Device.withDefaultDevice(.cpu) {
+            let map = stacked([MLXArray(float64: 20)]), target = stacked([MLXArray(float64: 0)])
+            let rounded = NFKProbabilityEntropy.mean(map, target)
+            let kept = NFKProbabilityEntropy.mean(map, target, roundsProbability: false)
+            XCTAssertEqual(rounded.dtype, .float64)
+            XCTAssertEqual(rounded.asType(.float32).item(Float.self), 100)
+            XCTAssertEqual(kept.asType(.float32).item(Float.self), 20, accuracy: 1e-4)
+        }
+    }
+
     func testISNetsObjectiveAndGradientsMatchTheReference() throws {
         try requireMLXRuntime()
         guard let weights = NFKMLXValidationConfig.environment["IK_VAL_ISNET"] else { throw XCTSkip("set IK_VAL_ISNET") }

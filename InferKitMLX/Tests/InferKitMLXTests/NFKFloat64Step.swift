@@ -22,6 +22,11 @@ enum NFKFloat64Step {
     /// The terms `loss` returns and the gradient of the first by every trainable parameter.
     static func gradients(of net: Module, terms count: Int, loss: @escaping () -> [MLXArray]) -> ([MLXArray], [String: MLXArray]) {
         let parameters = net.trainableParameters().flattened()
+        // MLX's CPU takes memory for up to a hundred operations ahead of the one that runs, unless a limit makes it wait.
+        let limits = (cache: Memory.cacheLimit, memory: Memory.memoryLimit)
+        (Memory.cacheLimit, Memory.memoryLimit) = (256 << 20, 2 << 30)
+        Memory.peakMemory = 0
+        defer { (Memory.cacheLimit, Memory.memoryLimit) = limits }
         // mlx's `vjp` copies an already evaluated primal on the GPU, which has no float64. A primal produced here is copied here.
         let (terms, slopes) = vjp({ arrays in
             net.update(parameters: ModuleParameters.unflattened(Array(zip(parameters.map(\.0), arrays))))
@@ -29,6 +34,7 @@ enum NFKFloat64Step {
         }, primals: parameters.map { $0.1 * 1 }, cotangents: (0 ..< count).map { MLXArray($0 == 0 ? 1.0 : 0.0, dtype: .float64) })
         net.update(parameters: ModuleParameters.unflattened(parameters))
         eval(terms + slopes)
+        print("float64 step: peak \(Memory.peakMemory >> 20) MB, active \(Memory.activeMemory >> 20) MB, cache \(Memory.cacheMemory >> 20) MB")
         return (terms, Dictionary(uniqueKeysWithValues: zip(parameters.map(\.0), slopes)))
     }
 

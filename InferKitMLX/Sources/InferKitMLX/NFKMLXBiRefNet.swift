@@ -23,7 +23,8 @@ import MLXNN
 // The eval forward is: backbone -> multi-scale-input concat (`mul_scl_ipt`) -> context concat (`cxt`) ->
 // squeeze -> four decoder stages (BasicDecBlk with ASPPDeformable) + lateral skips + dec_ipt injection +
 // the eval-active gdt attention gating -> bilinear upsample -> a 1-channel logit, sigmoided at the
-// consumer. Only the gdt prediction/label and the multi-scale-supervision heads are training-only.
+// consumer. Only the gdt prediction/label and the multi-scale-supervision heads are training-only;
+// `NFKMLXBiRefNetTraining.swift` reads them.
 // `NFKMLXDeformableConv2d` is the one novel op: a bilinear gather at the learned per-tap offsets, the
 // RAFT/RT-DETR `take` idiom, since MLX has no deformable-convolution primitive.
 
@@ -43,6 +44,8 @@ final class NFKMLXDeformableConv2d: Module {
     let stride: (Int, Int)
     let padding: (Int, Int)
     let dilation: (Int, Int)
+    /// Whether a training pass recomputes each kernel tap in the backward instead of holding its samples.
+    var recomputesTapsInBackward = false
 
     init(inChannels: Int, outChannels: Int, kernelSize: Int, stride: Int = 1, padding: Int, dilation: Int = 1, bias: Bool = false) {
         kernel = (kernelSize, kernelSize)
@@ -63,42 +66,57 @@ final class NFKMLXDeformableConv2d: Module {
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        let offset = offsetConv(x)
-        let mask = 2 * sigmoid(modulatorConv(x))                        // the reference's 2 * sigmoid modulator, in [0, 4]
+        let offset = NFKFloat64Convolution.apply(offsetConv, x)
+        let mask = 2 * NFKFloat64Layers.sigmoid(NFKFloat64Convolution.apply(modulatorConv, x))                        // the reference's 2 * sigmoid modulator, in [0, 4]
         return Self.deform(x, offset: offset, mask: mask, weight: regularConv.weight, bias: regularConv.bias,
-                           kernel: kernel, stride: stride, padding: padding, dilation: dilation)
+                           kernel: kernel, stride: stride, padding: padding, dilation: dilation,
+                           recomputing: training && recomputesTapsInBackward)
     }
 
-    /// The deformable-convolution core. `x` is NHWC `[1, H, W, C]`, `offset` is `[1, OH, OW, 2*kH*kW]`
-    /// with `(Δy, Δx)` interleaved per tap (torchvision's layout), `mask` is `[1, OH, OW, kH*kW]`, and
-    /// `weight` is MLX-layout `[OC, kH, kW, C]`.
+    /// The deformable-convolution core. `x` is NHWC `[N, H, W, C]`, `offset` is `[N, OH, OW, 2*kH*kW]`
+    /// with `(Δy, Δx)` interleaved per tap (torchvision's layout), `mask` is `[N, OH, OW, kH*kW]`, and
+    /// `weight` is MLX-layout `[OC, kH, kW, C]`. With `recomputing`, the backward pass samples each tap again
+    /// instead of holding its four corners: a 7×7 kernel at 256 × 256 holds gigabytes otherwise.
     static func deform(_ x: MLXArray, offset: MLXArray, mask: MLXArray, weight: MLXArray, bias: MLXArray?,
-                       kernel: (Int, Int), stride: (Int, Int), padding: (Int, Int), dilation: (Int, Int)) -> MLXArray {
-        let (height, width, channels) = (x.shape[1], x.shape[2], x.shape[3])
+                       kernel: (Int, Int), stride: (Int, Int), padding: (Int, Int), dilation: (Int, Int),
+                       recomputing: Bool = false) -> MLXArray {
+        let (batch, height, width, channels) = (x.shape[0], x.shape[1], x.shape[2], x.shape[3])
         let (kh, kw) = kernel
         let outChannels = weight.shape[0]
         let outHeight = offset.shape[1]
         let outWidth = offset.shape[2]
-        let outPixels = outHeight * outWidth
+        let outPixels = batch * outHeight * outWidth
 
-        let xFlat = x.reshaped([height * width, channels])
+        let xFlat = x.reshaped([batch * height * width, channels])
         let offsetFlat = offset.reshaped([outPixels, 2 * kh * kw])
         let maskFlat = mask.reshaped([outPixels, kh * kw])
 
         // Base sampling grid in input space: output pixel (oy, ox) maps to (oy*stride - pad), flattened
-        // in row-major order to match the [outPixels, ...] offset/mask layout.
+        // in row-major order to match the [outPixels, ...] offset/mask layout, once per picture.
         var baseYValues = [Float]()
         var baseXValues = [Float]()
         baseYValues.reserveCapacity(outPixels)
         baseXValues.reserveCapacity(outPixels)
-        for oy in 0 ..< outHeight {
-            for ox in 0 ..< outWidth {
-                baseYValues.append(Float(oy * stride.0 - padding.0))
-                baseXValues.append(Float(ox * stride.1 - padding.1))
+        var originValues = [Int32]()
+        originValues.reserveCapacity(outPixels)
+        for picture in 0 ..< batch {
+            for oy in 0 ..< outHeight {
+                for ox in 0 ..< outWidth {
+                    baseYValues.append(Float(oy * stride.0 - padding.0))
+                    baseXValues.append(Float(ox * stride.1 - padding.1))
+                    originValues.append(Int32(picture * height * width))
+                }
             }
         }
         let baseY = MLXArray(baseYValues)
         let baseX = MLXArray(baseXValues)
+        let origin = MLXArray(originValues)
+        func sampledTap(_ inputs: [MLXArray]) -> [MLXArray] {
+            let sampled = bilinearSample(inputs[0], sampleY: inputs[1], sampleX: inputs[2], origin: origin,
+                                         height: height, width: width)
+            return [matmul(sampled * inputs[3], inputs[4].transposed(1, 0))]                    // [outPixels, OC]
+        }
+        let contribution = recomputing ? NFKMLXCustomFunction.recomputed(Module(), sampledTap) : sampledTap
 
         var contributions = [MLXArray]()
         for ki in 0 ..< kh {
@@ -108,24 +126,24 @@ final class NFKMLXDeformableConv2d: Module {
                 let deltaX = offsetFlat[0..., 2 * tap + 1]
                 let sampleY = baseY + Float(ki * dilation.0) + deltaY
                 let sampleX = baseX + Float(kj * dilation.1) + deltaX
-                let sampled = bilinearSample(xFlat, sampleY: sampleY, sampleX: sampleX, height: height, width: width)
                 let modulator = maskFlat[0..., tap].reshaped([outPixels, 1])
                 let tapWeight = weight[0..., ki, kj, 0...]             // [OC, C]
-                contributions.append(matmul(sampled * modulator, tapWeight.transposed(1, 0)))   // [outPixels, OC]
+                contributions.append(contribution([xFlat, sampleY, sampleX, modulator, tapWeight])[0])
             }
         }
         var accumulated = contributions.dropFirst().reduce(contributions[0], +)
         if let bias {
             accumulated = accumulated + bias
         }
-        return accumulated.reshaped([1, outHeight, outWidth, outChannels])
+        return accumulated.reshaped([batch, outHeight, outWidth, outChannels])
     }
 
-    /// Bilinear sample of the NHWC-flattened `[H*W, C]` feature map at per-pixel `(sampleY, sampleX)`.
+    /// Bilinear sample of the NHWC-flattened `[N*H*W, C]` feature maps at per-pixel `(sampleY, sampleX)`,
+    /// where `origin` is the first row of the picture each pixel reads.
     /// A corner whose integer index lies outside the map contributes nothing, matching torchvision's
     /// `deform_conv2d` (and RAFT's `grid_sample(padding_mode: "zeros")`) — the two are numerically
     /// identical because both zero each out-of-range corner and weight it by the unclamped fraction.
-    private static func bilinearSample(_ xFlat: MLXArray, sampleY: MLXArray, sampleX: MLXArray,
+    private static func bilinearSample(_ xFlat: MLXArray, sampleY: MLXArray, sampleX: MLXArray, origin: MLXArray,
                                        height: Int, width: Int) -> MLXArray {
         let y0 = floor(sampleY), x0 = floor(sampleX)
         let y1 = y0 + 1, x1 = x0 + 1
@@ -141,7 +159,8 @@ final class NFKMLXDeformableConv2d: Module {
         func gather(_ yy: MLXArray, _ xx: MLXArray) -> MLXArray {
             let clampedRows: MLXArray = clip(yy, min: 0, max: Float(height - 1)).asType(.int32)
             let clampedCols: MLXArray = clip(xx, min: 0, max: Float(width - 1)).asType(.int32)
-            let index: MLXArray = clampedRows * rowStride + clampedCols
+            // An index carries no gradient, and MLX refuses to differentiate a gather through one.
+            let index: MLXArray = stopGradient(origin + clampedRows * rowStride + clampedCols)
             let valid: MLXArray = (inside(yy, height) * inside(xx, width)).reshaped([-1, 1])
             return xFlat.take(index, axis: 0) * valid
         }
@@ -171,7 +190,7 @@ final class NFKSwinMlp: Module {
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        fc2(NFKReferenceRounding.gelu(fc1(x)))
+        fc2(NFKFloat64Layers.gelu(fc1(x)))
     }
 }
 
@@ -191,9 +210,9 @@ final class NFKSwinPatchEmbed: Module {
 
     /// `x`: `[1, H, W, 3]` NHWC. Returns the token sequence `[1, Wh*Ww, C]` and its grid `(Wh, Ww)`.
     func callAsFunction(_ x: MLXArray) -> (MLXArray, Int, Int) {
-        let projected = proj(x)                                          // [1, Wh, Ww, C]
+        let projected = NFKFloat64Convolution.apply(proj, x)                                          // [1, Wh, Ww, C]
         let (wh, ww) = (projected.shape[1], projected.shape[2])
-        let tokens = norm(projected.reshaped([1, wh * ww, embedDimensions]))
+        let tokens = NFKFloat64Layers.layerNorm(norm, projected.reshaped([1, wh * ww, embedDimensions]))
         return (tokens, wh, ww)
     }
 }
@@ -230,7 +249,7 @@ final class NFKSwinPatchMerging: Module {
         let x2 = grid[0..., 0..., 0, 0..., 1, 0...]
         let x3 = grid[0..., 0..., 1, 0..., 1, 0...]
         let merged = concatenated([x0, x1, x2, x3], axis: 3).reshaped([1, (hs / 2) * (ws / 2), 4 * channels])
-        return reduction(norm(merged))
+        return reduction(NFKFloat64Layers.layerNorm(norm, merged))
     }
 }
 
@@ -244,6 +263,11 @@ final class NFKSwinBackboneBlock: Module {
 
     private let windowSize: Int
     private let shift: Int
+    /// How often a training pass leaves out each of the block's two residuals. The recipe that trains the
+    /// backbone sets it.
+    var dropPath: Float = 0
+    /// Whether a training pass recomputes the block in the backward instead of holding its activations.
+    var recomputesInBackward = false
 
     init(dimensions: Int, heads: Int, windowSize: Int, shift: Int, mlpRatio: Int) {
         self.windowSize = windowSize
@@ -256,10 +280,25 @@ final class NFKSwinBackboneBlock: Module {
 
     /// `x`: `[1, H*W, C]`. `mask` is the stage's shifted-window mask at the padded resolution, used only
     /// by the shifted (odd) blocks.
-    func callAsFunction(_ x: MLXArray, height h: Int, width w: Int, mask: MLXArray) -> MLXArray {
+    func callAsFunction(_ x: MLXArray, height: Int, width: Int, mask: MLXArray) -> MLXArray {
+        // Drawn outside the block, so a recomputed block sees the draw its forward pass saw.
+        var kept: MLXArray?
+        if training, dropPath > 0 {
+            kept = MLXRandom.bernoulli(MLXArray(1 - dropPath), [2]).asType(x.dtype) / (1 - dropPath)
+        }
+        guard training, recomputesInBackward else {
+            return residuals(x, height: height, width: width, mask: mask, kept: kept)
+        }
+        return NFKMLXCustomFunction.recomputed(self) { [self] inputs in
+            [residuals(inputs[0], height: height, width: width, mask: inputs[1], kept: inputs.count > 2 ? inputs[2] : nil)]
+        }([x, mask] + (kept.map { [$0] } ?? []))[0]
+    }
+
+    /// The block itself. `kept` scales the two residuals, `nil` for a pass that keeps both whole.
+    private func residuals(_ x: MLXArray, height h: Int, width w: Int, mask: MLXArray, kept: MLXArray?) -> MLXArray {
         let channels = x.shape[2]
         let shortcut = x
-        var feature = norm1(x).reshaped([1, h, w, channels])
+        var feature = NFKFloat64Layers.layerNorm(norm1, x).reshaped([1, h, w, channels])
 
         // Pad to a multiple of the window size, as the reference does before partitioning.
         let padB = (windowSize - h % windowSize) % windowSize
@@ -278,8 +317,10 @@ final class NFKSwinBackboneBlock: Module {
             merged = merged[0..., 0 ..< h, 0 ..< w, 0...]
         }
 
-        let afterAttention = shortcut + merged.reshaped([1, h * w, channels])
-        return afterAttention + mlp(norm2(afterAttention))
+        let attention = merged.reshaped([1, h * w, channels])
+        let afterAttention = shortcut + (kept.map { attention * $0[0] } ?? attention)
+        let expanded = mlp(NFKFloat64Layers.layerNorm(norm2, afterAttention))
+        return afterAttention + (kept.map { expanded * $0[1] } ?? expanded)
     }
 }
 
@@ -318,8 +359,8 @@ final class NFKSwinBackboneLayer: Module {
     }
 }
 
-/// BiRefNet's `swin_v1_l` backbone. Returns the four stage feature maps as NHWC `[1, H_i, W_i, C_i]`
-/// with `C = [192, 384, 768, 1536]` at strides 4/8/16/32.
+/// BiRefNet's backbone, `swin_v1_l` unless told otherwise. Returns the four stage feature maps as NHWC
+/// `[N, H_i, W_i, C_i]`, `C = [192, 384, 768, 1536]` for `swin_v1_l`, at strides 4/8/16/32.
 final class NFKMLXSwinBackbone: Module {
     @ModuleInfo(key: "patch_embed") var patchEmbed: NFKSwinPatchEmbed
     @ModuleInfo(key: "layers") var layers: [NFKSwinBackboneLayer]
@@ -345,14 +386,29 @@ final class NFKMLXSwinBackbone: Module {
         _norm3.wrappedValue = LayerNorm(dimensions: numFeatures[3])
     }
 
-    /// `x`: `[1, H, W, 3]` NHWC in the backbone's normalized input space.
+    /// Sets how often the last block drops a residual; the blocks before it climb to that rate from zero.
+    func setStochasticDepth(_ rate: Float) {
+        let blocks = layers.flatMap(\.blocks)
+        for (index, block) in blocks.enumerated() {
+            block.dropPath = rate * Float(index) / Float(max(blocks.count - 1, 1))
+        }
+    }
+
+    /// `x`: `[N, H, W, 3]` NHWC in the backbone's normalized input space. The windows take the batch axis, so
+    /// a batch runs picture by picture; no layer of the backbone reads across pictures.
     func callAsFunction(_ x: MLXArray) -> [MLXArray] {
+        guard x.dim(0) > 1 else { return features(x) }
+        let pictures = (0 ..< x.dim(0)).map { features(x[$0 ..< $0 + 1]) }
+        return pictures[0].indices.map { level in concatenated(pictures.map { $0[level] }, axis: 0) }
+    }
+
+    private func features(_ x: MLXArray) -> [MLXArray] {
         var (tokens, h, w) = patchEmbed(x)
         let norms = [norm0, norm1, norm2, norm3]
         var outputs = [MLXArray]()
         for (stage, layer) in layers.enumerated() {
             let (stageOutput, nextTokens, nextHeight, nextWidth) = layer(tokens, height: h, width: w)
-            let normed = norms[stage](stageOutput)
+            let normed = NFKFloat64Layers.layerNorm(norms[stage], stageOutput)
             outputs.append(normed.reshaped([1, h, w, numFeatures[stage]]))
             tokens = nextTokens
             h = nextHeight
@@ -377,7 +433,7 @@ final class NFKASPPModuleDeformable: Module {
     init(inChannels: Int, planes: Int, kernel: Int, padding: Int) {
         _atrousConv.wrappedValue = NFKMLXDeformableConv2d(inChannels: inChannels, outChannels: planes,
                                                           kernelSize: kernel, stride: 1, padding: padding, bias: false)
-        _bn.wrappedValue = BatchNorm(featureCount: planes)
+        _bn.wrappedValue = NFKTorchBatchNorm(featureCount: planes)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -393,6 +449,8 @@ final class NFKASPPDeformable: Module {
     @ModuleInfo(key: "global_avg_pool") var globalAvgPool: [Module]
     @ModuleInfo(key: "conv1") var conv1: Conv2d
     @ModuleInfo(key: "bn1") var bn1: BatchNorm
+    /// The part of the projected values a training pass drops.
+    var dropout: Float = 0.5
 
     init(inChannels: Int) {
         let inter = 256
@@ -402,10 +460,10 @@ final class NFKASPPDeformable: Module {
         }
         _globalAvgPool.wrappedValue = [NFKBiRefNetMarker(),
                                        Conv2d(inputChannels: inChannels, outputChannels: inter, kernelSize: 1, bias: false),
-                                       BatchNorm(featureCount: inter),
+                                       NFKTorchBatchNorm(featureCount: inter),
                                        NFKBiRefNetMarker()]
         _conv1.wrappedValue = Conv2d(inputChannels: inter * (2 + 3), outputChannels: inChannels, kernelSize: 1, bias: false)
-        _bn1.wrappedValue = BatchNorm(featureCount: inChannels)
+        _bn1.wrappedValue = NFKTorchBatchNorm(featureCount: inChannels)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -414,10 +472,13 @@ final class NFKASPPDeformable: Module {
         guard let poolConv = globalAvgPool[1] as? Conv2d, let poolBN = globalAvgPool[2] as? BatchNorm else {
             return branch1
         }
-        var pooled = relu(poolBN(poolConv(x.mean(axes: [1, 2], keepDims: true))))   // AdaptiveAvgPool2d(1) -> conv -> bn -> relu
+        var pooled = relu(poolBN(NFKFloat64Convolution.apply(poolConv, x.mean(axes: [1, 2], keepDims: true))))   // AdaptiveAvgPool2d(1) -> conv -> bn -> relu
         pooled = NFKMLXResample.resizeBilinearAlignCorners(pooled, height: branch1.shape[1], width: branch1.shape[2])
         let concat = concatenated([branch1] + deforms + [pooled], axis: 3)
-        return relu(bn1(conv1(concat)))                                            // Dropout(0.5) is an eval no-op
+        let projected = relu(bn1(NFKFloat64Convolution.apply(conv1, concat)))
+        guard training, dropout > 0 else { return projected }
+        let kept = MLXRandom.bernoulli(MLXArray(1 - dropout), projected.shape)
+        return MLX.where(kept, projected / (1 - dropout), MLXArray.zeros(like: projected))
     }
 }
 
@@ -435,14 +496,14 @@ final class NFKBasicDecBlk: Module {
         _convIn.wrappedValue = Conv2d(inputChannels: inChannels, outputChannels: inter, kernelSize: 3, padding: 1)
         _decAtt.wrappedValue = NFKASPPDeformable(inChannels: inter)
         _convOut.wrappedValue = Conv2d(inputChannels: inter, outputChannels: outChannels, kernelSize: 3, padding: 1)
-        _bnIn.wrappedValue = BatchNorm(featureCount: inter)
-        _bnOut.wrappedValue = BatchNorm(featureCount: outChannels)
+        _bnIn.wrappedValue = NFKTorchBatchNorm(featureCount: inter)
+        _bnOut.wrappedValue = NFKTorchBatchNorm(featureCount: outChannels)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        var feature = relu(bnIn(convIn(x)))
+        var feature = relu(bnIn(NFKFloat64Convolution.apply(convIn, x)))
         feature = decAtt(feature)
-        return bnOut(convOut(feature))
+        return bnOut(NFKFloat64Convolution.apply(convOut, feature))
     }
 }
 
@@ -452,10 +513,12 @@ final class NFKMLXBiRefNetEncoder: Module {
     @ModuleInfo(key: "bb") var backbone: NFKMLXSwinBackbone
     @ModuleInfo(key: "squeeze_module") var squeezeModule: [NFKBasicDecBlk]
 
-    override init() {
-        _backbone.wrappedValue = NFKMLXSwinBackbone()
-        // channels[0] + sum(cxt) = 3072 + (384+768+1536) = 5760 -> channels[0] = 3072.
-        _squeezeModule.wrappedValue = [NFKBasicDecBlk(inChannels: 5760, outChannels: 3072)]
+    init(configuration: NFKMLXBiRefNetConfiguration = .swinLarge) {
+        _backbone.wrappedValue = NFKMLXSwinBackbone(embedDimensions: configuration.embedDimensions, depths: configuration.depths,
+                                                    heads: configuration.heads, windowSize: configuration.windowSize)
+        // swin_v1_l: channels[0] + sum(cxt) = 3072 + (384+768+1536) = 5760 -> channels[0] = 3072.
+        let channels = configuration.channels
+        _squeezeModule.wrappedValue = [NFKBasicDecBlk(inChannels: channels.reduce(0, +), outChannels: channels[0])]
         super.init()
         // A module starts in training mode, which would normalize with each batch's statistics at
         // inference; the trainer switches training on for a run and restores this.
@@ -496,7 +559,7 @@ final class NFKBasicLatBlk: Module {
     init(inChannels: Int, outChannels: Int) {
         _conv.wrappedValue = Conv2d(inputChannels: inChannels, outputChannels: outChannels, kernelSize: 1)
     }
-    func callAsFunction(_ x: MLXArray) -> MLXArray { conv(x) }
+    func callAsFunction(_ x: MLXArray) -> MLXArray { NFKFloat64Convolution.apply(conv, x) }
 }
 
 /// SimpleConvs: two 3x3 convolutions with no activation between (`dec_ipt` injection block).
@@ -507,12 +570,15 @@ final class NFKSimpleConvs: Module {
         _conv1.wrappedValue = Conv2d(inputChannels: inChannels, outputChannels: interChannels, kernelSize: 3, padding: 1)
         _convOut.wrappedValue = Conv2d(inputChannels: interChannels, outputChannels: outChannels, kernelSize: 3, padding: 1)
     }
-    func callAsFunction(_ x: MLXArray) -> MLXArray { convOut(conv1(x)) }
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        NFKFloat64Convolution.apply(convOut, NFKFloat64Convolution.apply(conv1, x))
+    }
 }
 
 /// BiRefNet's Decoder: four coarse-to-fine BasicDecBlk stages with lateral skips, dec_ipt image-patch
 /// injection, the gdt attention gating (eval-active), bilinear upsampling, and a 1-channel output head.
-/// The training-only paths (gdt pred/label, ms-supervision) are omitted.
+/// The heads only a training pass reads (`conv_ms_spvn_*`, `gdt_convs_pred_*`) load with the rest and are
+/// never evaluated at inference.
 final class NFKMLXBiRefNetDecoder: Module {
     @ModuleInfo(key: "decoder_block4") var decoderBlock4: NFKBasicDecBlk
     @ModuleInfo(key: "decoder_block3") var decoderBlock3: NFKBasicDecBlk
@@ -533,10 +599,16 @@ final class NFKMLXBiRefNetDecoder: Module {
     @ModuleInfo(key: "gdt_convs_attn_3") var gdtConvsAttn3: [Module]
     @ModuleInfo(key: "gdt_convs_attn_2") var gdtConvsAttn2: [Module]
     @ModuleInfo(key: "conv_out1") var convOut1: [Module]
+    @ModuleInfo(key: "conv_ms_spvn_4") var sideMap4: Conv2d
+    @ModuleInfo(key: "conv_ms_spvn_3") var sideMap3: Conv2d
+    @ModuleInfo(key: "conv_ms_spvn_2") var sideMap2: Conv2d
+    @ModuleInfo(key: "gdt_convs_pred_4") var edgeMap4: [Conv2d]
+    @ModuleInfo(key: "gdt_convs_pred_3") var edgeMap3: [Conv2d]
+    @ModuleInfo(key: "gdt_convs_pred_2") var edgeMap2: [Conv2d]
 
-    override init() {
-        // channels = lateral_channels_in_collection doubled by mul_scl_ipt = [3072, 1536, 768, 384].
-        let channels = [3072, 1536, 768, 384]
+    init(configuration: NFKMLXBiRefNetConfiguration = .swinLarge) {
+        // channels = lateral_channels_in_collection doubled by mul_scl_ipt = [3072, 1536, 768, 384] for swin_v1_l.
+        let channels = configuration.channels
         _decoderBlock4.wrappedValue = NFKBasicDecBlk(inChannels: channels[0] + channels[0] / 8, outChannels: channels[1])
         _decoderBlock3.wrappedValue = NFKBasicDecBlk(inChannels: channels[1] + channels[0] / 8, outChannels: channels[2])
         _decoderBlock2.wrappedValue = NFKBasicDecBlk(inChannels: channels[2] + channels[1] / 8, outChannels: channels[3])
@@ -551,7 +623,7 @@ final class NFKMLXBiRefNetDecoder: Module {
         _iptBlk2.wrappedValue = NFKSimpleConvs(inChannels: 3 * 4 * 4, outChannels: channels[2] / 8)
         _iptBlk1.wrappedValue = NFKSimpleConvs(inChannels: 3, outChannels: channels[3] / 8)
         func gdtConvs(_ inChannels: Int) -> [Module] {
-            [Conv2d(inputChannels: inChannels, outputChannels: 16, kernelSize: 3, padding: 1), BatchNorm(featureCount: 16), NFKBiRefNetMarker()]
+            [Conv2d(inputChannels: inChannels, outputChannels: 16, kernelSize: 3, padding: 1), NFKTorchBatchNorm(featureCount: 16), NFKBiRefNetMarker()]
         }
         _gdtConvs4.wrappedValue = gdtConvs(channels[1])
         _gdtConvs3.wrappedValue = gdtConvs(channels[2])
@@ -560,6 +632,12 @@ final class NFKMLXBiRefNetDecoder: Module {
         _gdtConvsAttn3.wrappedValue = [Conv2d(inputChannels: 16, outputChannels: 1, kernelSize: 1)]
         _gdtConvsAttn2.wrappedValue = [Conv2d(inputChannels: 16, outputChannels: 1, kernelSize: 1)]
         _convOut1.wrappedValue = [Conv2d(inputChannels: channels[3] / 2 + channels[3] / 8, outputChannels: 1, kernelSize: 1)]
+        _sideMap4.wrappedValue = Conv2d(inputChannels: channels[1], outputChannels: 1, kernelSize: 1)
+        _sideMap3.wrappedValue = Conv2d(inputChannels: channels[2], outputChannels: 1, kernelSize: 1)
+        _sideMap2.wrappedValue = Conv2d(inputChannels: channels[3], outputChannels: 1, kernelSize: 1)
+        _edgeMap4.wrappedValue = [Conv2d(inputChannels: 16, outputChannels: 1, kernelSize: 1)]
+        _edgeMap3.wrappedValue = [Conv2d(inputChannels: 16, outputChannels: 1, kernelSize: 1)]
+        _edgeMap2.wrappedValue = [Conv2d(inputChannels: 16, outputChannels: 1, kernelSize: 1)]
         super.init()
         // A module starts in training mode, which would normalize with each batch's statistics at
         // inference; the trainer switches training on for a run and restores this.
@@ -570,11 +648,11 @@ final class NFKMLXBiRefNetDecoder: Module {
     /// grid and fold the grid into the channel axis, then resample to the reference resolution (an
     /// identity when the sizes divide evenly). `image` and `reference` are NHWC.
     private func imagePatches(_ image: MLXArray, reference: MLXArray) -> MLXArray {
-        let (h, w, c) = (image.shape[1], image.shape[2], image.shape[3])
+        let (n, h, w, c) = (image.shape[0], image.shape[1], image.shape[2], image.shape[3])
         let (rh, rw) = (reference.shape[1], reference.shape[2])
         let (hg, wg) = (h / rh, w / rw)
         let (ph, pw) = (h / hg, w / wg)
-        let patches = image.reshaped([1, hg, ph, wg, pw, c]).transposed(0, 2, 4, 5, 1, 3).reshaped([1, ph, pw, c * hg * wg])
+        let patches = image.reshaped([n, hg, ph, wg, pw, c]).transposed(0, 2, 4, 5, 1, 3).reshaped([n, ph, pw, c * hg * wg])
         return NFKMLXResample.resizeBilinearAlignCorners(patches, height: rh, width: rw)
     }
 
@@ -582,66 +660,151 @@ final class NFKMLXBiRefNetDecoder: Module {
         concatenated([feature, block(imagePatches(image, reference: feature))], axis: 3)
     }
 
-    /// The gdt attention gate: gdt_convs (conv -> BN -> ReLU) then gdt_convs_attn (conv) -> sigmoid.
-    private func gate(_ convs: [Module], _ attn: [Module], _ p: MLXArray) -> MLXArray {
+    /// The gdt attention gate: gdt_convs (conv -> BN -> ReLU) then gdt_convs_attn (conv) -> sigmoid. Returns
+    /// the gated map and the features the gate read, which the gradient-map head reads in training.
+    private func gate(_ convs: [Module], _ attn: [Module], _ p: MLXArray) -> (gated: MLXArray, features: MLXArray) {
         guard let conv = convs[0] as? Conv2d, let bn = convs[1] as? BatchNorm, let attnConv = attn[0] as? Conv2d else {
-            return p
+            return (p, p)
         }
-        let features = relu(bn(conv(p)))
-        return p * sigmoid(attnConv(features))
+        let features = relu(bn(NFKFloat64Convolution.apply(conv, p)))
+        return (p * NFKFloat64Layers.sigmoid(NFKFloat64Convolution.apply(attnConv, features)), features)
     }
 
     private func resize(_ x: MLXArray, like reference: MLXArray) -> MLXArray {
         NFKMLXResample.resizeBilinearAlignCorners(x, height: reference.shape[1], width: reference.shape[2])
     }
 
-    /// Returns the full-resolution 1-channel logit and the four pre-gate decoder-block outputs.
+    /// Returns the full-resolution 1-channel logit, the four pre-gate decoder-block outputs, and the three
+    /// gates' features.
     /// `image` is the normalized input NHWC; `x1/x2/x3` are the doubled stage features; `x4` is squeezed.
     func callAsFunction(_ image: MLXArray, _ x1: MLXArray, _ x2: MLXArray, _ x3: MLXArray, _ x4: MLXArray)
-        -> (logit: MLXArray, blocks: [MLXArray]) {
+        -> (logit: MLXArray, blocks: [MLXArray], gates: [MLXArray]) {
         var p4 = decoderBlock4(inject(image, into: x4, block: iptBlk5))
         let block4 = p4
-        p4 = gate(gdtConvs4, gdtConvsAttn4, p4)
+        let gate4 = gate(gdtConvs4, gdtConvsAttn4, p4)
+        p4 = gate4.gated
         var lateral = resize(p4, like: x3) + lateralBlock4(x3)
 
         var p3 = decoderBlock3(inject(image, into: lateral, block: iptBlk4))
         let block3 = p3
-        p3 = gate(gdtConvs3, gdtConvsAttn3, p3)
+        let gate3 = gate(gdtConvs3, gdtConvsAttn3, p3)
+        p3 = gate3.gated
         lateral = resize(p3, like: x2) + lateralBlock3(x2)
 
         var p2 = decoderBlock2(inject(image, into: lateral, block: iptBlk3))
         let block2 = p2
-        p2 = gate(gdtConvs2, gdtConvsAttn2, p2)
+        let gate2 = gate(gdtConvs2, gdtConvsAttn2, p2)
+        p2 = gate2.gated
         lateral = resize(p2, like: x1) + lateralBlock2(x1)
 
         let p1 = decoderBlock1(inject(image, into: lateral, block: iptBlk2))
         var upsampled = resize(p1, like: image)
         upsampled = inject(image, into: upsampled, block: iptBlk1)
-        guard let head = convOut1[0] as? Conv2d else { return (upsampled, [block4, block3, block2, p1]) }
-        return (head(upsampled), [block4, block3, block2, p1])
+        let blocks = [block4, block3, block2, p1], gates = [gate4.features, gate3.features, gate2.features]
+        guard let head = convOut1[0] as? Conv2d else { return (upsampled, blocks, gates) }
+        return (NFKFloat64Convolution.apply(head, upsampled), blocks, gates)
     }
 }
 
 // MARK: - Full model and background-removal backend
 
-/// The assembled BiRefNet: the encoder (backbone + neck + squeeze) and the decoder, run end to end.
-/// Kept as two composed modules rather than one so the released `bb.*`/`squeeze_module.*` and `decoder.*`
-/// key namespaces load without renaming, and the neck and decoder parity tests exercise each directly.
-final class NFKMLXBiRefNetModel {
-    let encoder: NFKMLXBiRefNetEncoder
-    let decoder: NFKMLXBiRefNetDecoder
+/// The geometry of a BiRefNet: its Swin backbone's. Every width of the neck and the decoder follows from it.
+///
+/// Introduced in InferKit 0.4.0.
+public struct NFKMLXBiRefNetConfiguration: Sendable, Equatable {
+    /// The channels of the backbone's first stage. Each later stage doubles them.
+    public var embedDimensions: Int
+    /// The blocks of each of the four stages.
+    public var depths: [Int]
+    /// The attention heads of each of the four stages.
+    public var heads: [Int]
+    /// The side of an attention window.
+    public var windowSize: Int
 
-    init() {
-        encoder = NFKMLXBiRefNetEncoder()
-        decoder = NFKMLXBiRefNetDecoder()
+    public init(embedDimensions: Int, depths: [Int], heads: [Int], windowSize: Int) {
+        self.embedDimensions = embedDimensions
+        self.depths = depths
+        self.heads = heads
+        self.windowSize = windowSize
     }
 
-    /// Normalized input `[1, H, W, 3]` -> the full-resolution 1-channel logit `[1, H, W, 1]`.
-    func logit(_ pixels: MLXArray) -> MLXArray {
+    /// The reference's `swin_v1_l`, the released `ZhengPeng7/BiRefNet`.
+    public static let swinLarge = Self(embedDimensions: 192, depths: [2, 2, 18, 2], heads: [6, 12, 24, 48], windowSize: 12)
+    /// The reference's `swin_v1_t`.
+    public static let swinTiny = Self(embedDimensions: 96, depths: [2, 2, 6, 2], heads: [3, 6, 12, 24], windowSize: 7)
+
+    /// The stage channels the decoder reads, deepest first, doubled by the half-size second view.
+    var channels: [Int] { [16, 8, 4, 2].map { $0 * embedDimensions } }
+
+    /// Reads the geometry from a checkpoint's shapes.
+    init(checkpoint arrays: [String: MLXArray]) throws {
+        func shape(_ name: String) -> [Int]? { (arrays[name] ?? arrays["encoder." + name])?.shape }
+        guard let width = shape("bb.patch_embed.norm.weight")?.first else {
+            throw NFKMLXError.malformedCheckpoint("the file has no bb.patch_embed.norm.weight, so it is not a BiRefNet over Swin")
+        }
+        var depths = [Int](), heads = [Int](), window = 0
+        for stage in 0 ..< 4 {
+            var depth = 0
+            while let table = shape("bb.layers.\(stage).blocks.\(depth).attn.relative_position_bias_table"), table.count == 2 {
+                if depth == 0 {
+                    heads.append(table[1])
+                    window = (Int(Double(table[0]).squareRoot().rounded()) + 1) / 2
+                }
+                depth += 1
+            }
+            guard depth > 0 else {
+                throw NFKMLXError.malformedCheckpoint("the file has no blocks in stage \(stage) of its backbone")
+            }
+            depths.append(depth)
+        }
+        self.init(embedDimensions: width, depths: depths, heads: heads, windowSize: window)
+    }
+}
+
+/// The assembled BiRefNet: the encoder (backbone + neck + squeeze) and the decoder, run end to end.
+/// Two composed modules, so the neck and decoder parity tests exercise each directly. ``NFKMLXBiRefNet`` loads the
+/// release's `bb.*`, `squeeze_module.*`, and `decoder.*` into them.
+public final class NFKMLXBiRefNetModel: Module {
+    @ModuleInfo(key: "encoder") var encoder: NFKMLXBiRefNetEncoder
+    @ModuleInfo(key: "decoder") var decoder: NFKMLXBiRefNetDecoder
+
+    /// The network's geometry. Introduced in InferKit 0.4.0.
+    public let configuration: NFKMLXBiRefNetConfiguration
+
+    /// Whether a training pass recomputes the attention blocks and the deformable convolutions' samples in the backward
+    /// instead of holding them. It costs a second forward of both and saves most of a step's memory. The gradients are
+    /// the same. Introduced in InferKit 0.4.0.
+    public var recomputesBlocksInBackward = true {
+        didSet { placeRecomputation() }
+    }
+
+    public init(configuration: NFKMLXBiRefNetConfiguration = .swinLarge) {
+        self.configuration = configuration
+        _encoder.wrappedValue = NFKMLXBiRefNetEncoder(configuration: configuration)
+        _decoder.wrappedValue = NFKMLXBiRefNetDecoder(configuration: configuration)
+        super.init()
+        train(false)
+        placeRecomputation()
+    }
+
+    private func placeRecomputation() {
+        for module in modules() {
+            (module as? NFKSwinBackboneBlock)?.recomputesInBackward = recomputesBlocksInBackward
+            (module as? NFKMLXDeformableConv2d)?.recomputesTapsInBackward = recomputesBlocksInBackward
+        }
+    }
+
+    /// Normalized input `[N, H, W, 3]` -> the full-resolution 1-channel logit `[N, H, W, 1]`. Both sides are multiples
+    /// of 32.
+    public func logit(_ pixels: MLXArray) -> MLXArray {
+        decoded(pixels).logit
+    }
+
+    func decoded(_ pixels: MLXArray) -> (logit: MLXArray, blocks: [MLXArray], gates: [MLXArray]) {
         let features = encoder.multiScale(pixels)
         let contextX4 = encoder.contextConcat(features)
         let squeezed = encoder.squeeze(contextX4)
-        return decoder(pixels, features[0], features[1], features[2], squeezed).logit
+        return decoder(pixels, features[0], features[1], features[2], squeezed)
     }
 }
 
@@ -660,14 +823,11 @@ public final class NFKMLXBiRefNet: NSObject {
     @objc public static let inputSize = 1024
 
     /// Builds a BiRefNet background-removal backend from optional local weights — no registry required.
-    /// A nil `weightsURL` builds random weights (`isReady` is true). Run inference off the render thread.
+    /// A nil `weightsURL` builds random weights (`isReady` is true). The file's shapes give the backbone's size.
+    /// Run inference off the render thread.
     @objc(backendWithWeightsURL:error:)
     public static func backend(weightsURL: URL?) throws -> any NFKInferenceBackend {
-        let model = NFKMLXBiRefNetModel()
-        if let weightsURL {
-            try loadWeights(into: model, from: weightsURL)
-        }
-        let holder = NFKMLXBiRefNetHolder(model)
+        let holder = NFKMLXBiRefNetHolder(try network(weightsURL: weightsURL))
         var configuration = NFKMattingConfiguration()
         configuration.emitsMatte = true
         configuration.readsHint = false
@@ -723,13 +883,33 @@ public final class NFKMLXBiRefNet: NSObject {
         }
     }
 
-    /// Loads the released `model.safetensors` (or a raw checkpoint), routing `bb.*`/`squeeze_module.*`
-    /// to the encoder and `decoder.*` to the decoder. The relative-position-index buffers and the
-    /// training-only decoder heads (gdt prediction, ms-supervision) are dropped; 4-D convolution weights
-    /// transpose to MLX's layout, and the fp16 release upcasts to float32.
+    /// Builds the network itself, ready to fine-tune: at the size of the file's own backbone from the release or a file
+    /// `NFKMLXWeights.save` wrote, or untrained at `configuration` when `weightsURL` is nil.
+    /// Introduced in InferKit 0.4.0.
+    public static func network(weightsURL: URL?, configuration: NFKMLXBiRefNetConfiguration = .swinLarge) throws
+        -> NFKMLXBiRefNetModel {
+        guard let weightsURL else {
+            return NFKMLXBiRefNetModel(configuration: configuration)
+        }
+        let checkpoint = try NFKMLXWeights.materializedCheckpoint(url: weightsURL)
+        let model = NFKMLXBiRefNetModel(configuration: try NFKMLXBiRefNetConfiguration(checkpoint: checkpoint.arrays))
+        try place(checkpoint, into: model)
+        return model
+    }
+
+    /// Loads the released `model.safetensors` (or a raw checkpoint, or a file `NFKMLXWeights.save` wrote) into a model
+    /// of its size.
     static func loadWeights(into model: NFKMLXBiRefNetModel, from url: URL) throws {
-        let checkpoint = try NFKMLXWeights.materializedCheckpoint(url: url)
-        let raw = checkpoint.arrays
+        try place(try NFKMLXWeights.materializedCheckpoint(url: url), into: model)
+    }
+
+    /// Routes `bb.*`/`squeeze_module.*` to the encoder and `decoder.*` to the decoder. The relative-position-index
+    /// buffers are dropped; a release's 4-D convolution weights transpose to MLX's layout, and the fp16 release upcasts
+    /// to float32. A saved network prefixes the encoder's names with `encoder.`.
+    private static func place(_ checkpoint: NFKMLXWeights.Checkpoint, into model: NFKMLXBiRefNetModel) throws {
+        let raw = Dictionary(checkpoint.arrays.map { key, value in
+            (key.hasPrefix("encoder.") ? String(key.dropFirst("encoder.".count)) : key, value)
+        }, uniquingKeysWith: { first, _ in first })
         func prepared(_ value: MLXArray) -> MLXArray {
             (checkpoint.needsConvTranspose && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value).asType(.float32)
         }
@@ -742,7 +922,7 @@ public final class NFKMLXBiRefNet: NSObject {
         let decoderWeights = raw.compactMap { key, value -> (String, MLXArray)? in
             guard key.hasPrefix("decoder.") else { return nil }
             let name = String(key.dropFirst("decoder.".count))
-            guard !name.hasPrefix("gdt_convs_pred"), !name.hasPrefix("conv_ms_spvn"), !name.hasSuffix("num_batches_tracked") else { return nil }
+            guard !name.hasSuffix("num_batches_tracked") else { return nil }
             return (name, prepared(value))
         }
         try NFKMLXWeights.apply(decoderWeights, to: model.decoder)
