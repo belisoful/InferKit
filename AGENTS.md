@@ -201,6 +201,8 @@ Generation tests skip where the model is unavailable. Notes: `Docs/agent-referen
 
 - Objective-C header/implementation pattern (`.h`/`.m`); public headers under `include/InferKit/`.
 - Class prefix `NFK`; match existing naming in the file you edit.
+- Every feature works from both Objective-C and Swift. A type may stay in one language only when the
+  other has another way to do the same thing.
 - `if` statements always use a block (`{}`), never a single-line body.
 - Explicit `nullable` / `nonnull` annotations on public API.
 - Uniform Access Principle / self-encapsulation: read and write state through accessors, not direct
