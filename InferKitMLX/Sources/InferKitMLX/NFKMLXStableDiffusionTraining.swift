@@ -332,7 +332,7 @@ public final class NFKMLXSDExampleReader {
 
     private func example(pixels: MLXArray, caption: String) -> NFKMLXSDTrainingExample {
         let (mean, logVariance) = moments(ofSigned: pixels * 2 - 1)
-        return NFKMLXSDTrainingExample(mean: mean, logVariance: logVariance, context: context(for: caption),
+        return NFKMLXSDTrainingExample(mean: mean, logVariance: logVariance, context: captionStates(caption),
                                        scaleFactor: vae.configuration.scaleFactor)
     }
 
@@ -382,7 +382,9 @@ public final class NFKMLXSDExampleReader {
         return (mean[0], logVariance[0])
     }
 
-    private func context(for caption: String) -> MLXArray {
+    /// The text encoder's states of `caption`, `[tokens, width]`, which an example carries. Those of `""` stand in for a
+    /// caption a run leaves out. Introduced in InferKit 0.4.0.
+    public func captionStates(_ caption: String) -> MLXArray {
         if let known = contexts[caption] {
             return known
         }

@@ -634,6 +634,16 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Train your own IP-Adapter over Stable Diffusion
+
+- `NFKMLXIPAdapter.fineTune` trains an IP-Adapter over Stable Diffusion 1.5 or 2.1 as its authors'
+  `tutorial_train.py` does: the image projection and each cross-attention's key and value projections learn over the
+  frozen UNet. `NFKMLXIPAdapter.network(configuration:directoryURL:adapterURL:)` starts a new adapter or continues from
+  a published one, and `save(_:to:)` writes the published layout.
+- `NFKMLXIPAdapter.load(from:into:)` reads the embedding width and the token count from the file, so an adapter
+  trained on another image encoder's embeddings loads. It refuses a file whose projections do not fit the UNet.
+- Objective-C runs the whole sequence through `NFKMLXIPAdapterFineTuning` and `NFKMLXIPAdapterFineTuneOptions`.
+
 #### Stable Diffusion fine-tunes on your own pictures
 
 - `NFKMLXTextToImage.fineTune` trains LoRA adapters on Stable Diffusion 1.5 and 2.1 with the objective and the

@@ -1963,6 +1963,58 @@ let image = try backend.runInference(for: request).output(forKey: NFKOutputImage
 unchanged. From Objective-C, `imageAdapterBackendWithModel:directoryURL:adapterURL:scale:error:` takes the
 release by name.
 
+### Training an IP-Adapter
+
+An IP-Adapter trains over a frozen Stable Diffusion release from pictures, their captions, and the image embedding of
+each reference. The published trainer embeds the picture itself. The embeddings come from the encoder that serves the
+finished adapter: CLIP-ViT-H/14 continues the published adapter, and a new adapter takes any encoder, such as
+`NFKMLXCLIP`'s ViT-L/14 with its 768 values.
+
+```swift
+let examples: [NFKMLXIPAdapterTrainingExample], emptyCaption: MLXArray
+do {
+    let reader = try NFKMLXSDExampleReader(directoryURL: releaseDirectory)
+    examples = try mySet.map {
+        NFKMLXIPAdapterTrainingExample(picture: try reader.example(image: $0.image, caption: $0.caption),
+                                       imageEmbedding: MLXArray($0.embedding))
+    }
+    emptyCaption = reader.captionStates("")
+}
+let net = try NFKMLXIPAdapter.network(directoryURL: releaseDirectory, imageEmbeddingDimensions: 768)
+try NFKMLXIPAdapter.fineTune(net, examples: { [examples[$0 % examples.count]] }, emptyCaption: emptyCaption, steps: 5000)
+try NFKMLXIPAdapter.save(net, to: adapterURL)
+let backend = try NFKMLXTextToImage.imageAdapterBackend(configuration: .stableDiffusion15, directoryURL: releaseDirectory,
+                                                        adapterURL: adapterURL, scale: 0.7)
+```
+
+From Objective-C, one call reads the images, trains, and writes the adapter:
+
+<!-- objc-check: given NSURL *diffusionDirectory; NSArray *pictures; NSArray<NSString *> *captions; NSArray<NSArray<NSNumber *> *> *embeddings; NSURL *adapterURL; -->
+```objc
+NFKMLXIPAdapterFineTuneOptions *options = [[NFKMLXIPAdapterFineTuneOptions alloc] init];
+options.steps = 5000;
+NSArray<NSNumber *> *losses = [NFKMLXIPAdapterFineTuning fineTuneWithModel:NFKMLXStableDiffusionModelStableDiffusion15
+                                                              directoryURL:diffusionDirectory
+                                                                adapterURL:nil
+                                                                    images:pictures
+                                                                  captions:captions
+                                                           imageEmbeddings:embeddings
+                                                                   options:options
+                                                                 outputURL:adapterURL
+                                                                     error:&error];
+id<NFKInferenceBackend> steered = [NFKMLXTextToImage imageAdapterBackendWithModel:NFKMLXStableDiffusionModelStableDiffusion15
+                                                                     directoryURL:diffusionDirectory
+                                                                       adapterURL:adapterURL
+                                                                            scale:0.7
+                                                                            error:&error];
+```
+
+- `adapterURL:` on `network` continues from a published or a trained adapter.
+- `dropRates` sets how often a step leaves out the reference, the caption, or both, which classifier-free guidance
+  relies on. Each is 0.05 by default.
+- The published adapters come from millions of pictures. A small set suits continuing from one of them.
+- The Plus, FaceID, and SDXL adapters have other projections, which InferKit does not load or train.
+
 ### Few-step adapters: LCM-LoRA, SDXL-Lightning, and Hyper-SD (`NFKMLXSDLoRA`)
 
 A released LoRA merges into the UNet's weights, so the adapted model runs at the base model's cost.

@@ -794,7 +794,8 @@ models.
   the `[Module]`-array modeling loads the flat `nn.Sequential` release with no remap.
 - **`NFKMLXIPAdapterImageProjection`** / **`NFKMLXIPAdapterAttention`** — IP-Adapter image conditioning
   for a diffusion model: a CLIP image embedding becomes a few tokens read through a second,
-  image-conditioned cross-attention beside the text one. Both at parity against diffusers.
+  image-conditioned cross-attention beside the text one. Both at parity against diffusers. `NFKMLXIPAdapter.fineTune`
+  trains the adapter on your own pictures over Stable Diffusion 1.5.
 - **`NFKMLXZImagePipeline`** — Z-Image text-to-image and image-to-image: the single-stream S3-DiT
   (`NFKMLXZImageTransformerNet`, at parity), the Flux VAE (a preset of the shared `NFKMLXSDAutoencoder`),
   and a Qwen3-4B caption embedding read from the shipped decoder's penultimate layer, over the flow
@@ -1279,7 +1280,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred one models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred two models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

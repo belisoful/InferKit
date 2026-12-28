@@ -53,19 +53,23 @@ public final class NFKMLXIPAdapter {
     /// Loads an adapter from the released safetensors and attaches its key/value projections to the
     /// UNet's cross-attention layers. The file holds `image_proj.{proj,norm}.*` for the projection and
     /// `ip_adapter.<N>.to_{k,v}_ip.weight` for the per-layer weights, where the indices `N`, sorted, are
-    /// the cross-attention order the UNet enumerates (down blocks, then mid, then up). The UNet must
-    /// already carry its base weights; this only adds the adapter's projections.
-    public static func load(from url: URL, into unet: NFKMLXSDUNet, imageEmbedDim: Int = 1024,
-                            numTokens: Int = 4) throws -> NFKMLXIPAdapter {
+    /// the cross-attention order the UNet enumerates (down blocks, then up, then mid). The UNet must
+    /// already carry its base weights; this only adds the adapter's projections. `imageEmbedDim` and
+    /// `numTokens` are the file's own when nil.
+    public static func load(from url: URL, into unet: NFKMLXSDUNet, imageEmbedDim: Int? = nil,
+                            numTokens: Int? = nil) throws -> NFKMLXIPAdapter {
         let attentions = unet.crossAttentions
         let crossAttentionDim = attentions.first?.contextDimensions ?? 768
         let checkpoint = try NFKMLXWeights.materializedCheckpoint(url: url)
         let arrays = checkpoint.arrays
 
         // The image projection: the released `proj` linear is this module's `image_embeds`.
-        let projection = NFKMLXIPAdapterImageProjection(imageEmbedDim: imageEmbedDim,
+        guard let shape = arrays["image_proj.proj.weight"]?.shape, shape.count == 2 else {
+            throw NFKMLXError.weightsMismatch("the file holds no image projection of a base IP-Adapter")
+        }
+        let projection = NFKMLXIPAdapterImageProjection(imageEmbedDim: imageEmbedDim ?? shape[1],
                                                         crossAttentionDim: crossAttentionDim,
-                                                        numTokens: numTokens)
+                                                        numTokens: numTokens ?? max(shape[0] / crossAttentionDim, 1))
         let projectionWeights: [(String, MLXArray)] = arrays.compactMap { key, value in
             guard key.hasPrefix("image_proj.") else { return nil }
             let name = String(key.dropFirst("image_proj.".count))
@@ -75,7 +79,7 @@ public final class NFKMLXIPAdapter {
         try NFKMLXWeights.apply(projectionWeights, to: projection)
 
         // The per-layer key/value: one pair per cross-attention, in the file's numeric-index order,
-        // which is the down-then-mid-then-up module order the UNet enumerates.
+        // which is the down-then-up-then-mid module order the UNet enumerates.
         let indices = Set(arrays.keys.compactMap { key -> Int? in
             let suffix = ".to_k_ip.weight"
             guard key.hasPrefix("ip_adapter."), key.hasSuffix(suffix) else { return nil }

@@ -499,6 +499,12 @@ The diffusion backend seam and schedulers, the SD networks and pipelines, IP-Ada
   at parity. `NFKMLXTextToImage.imageAdapterBackend(configuration:directoryURL:adapterURL:scale:)` is the
   consumer path (a precomputed CLIP-ViT-H image embedding under `NFKMLXInputImageEmbedding`; under CFG the
   unconditional row takes zero image tokens, the reference's `negative_image_embeds`).
+  `NFKMLXIPAdapter.fineTune` trains the projection and the `to_k_ip` / `to_v_ip` pairs at the objective of
+  tencent-ailab/IP-Adapter 62e4af9's `tutorial_train.py` (`run_reference.py ip_adapter_loss`, `sd` env,
+  `IK_IP_ADAPTER_SRC`, `IK_PARITY_IP_ADAPTER_LOSS`): the noise's squared error, one uniform draw per example over the
+  three drop rates, zeros for a reference left out and the empty caption's states for a caption left out, AdamW 1e-4
+  with decay 0.01, no clipping. The pairs start from the UNet's own `to_k` and `to_v`. The published numbering counts
+  the self-attention before each cross-attention, so the file's indices are `2n + 1`.
 - `NFKMLXTAESD` (`@objc`) — TAESD (Tiny AutoEncoder for Stable Diffusion), the fast preview decoder a
   latent-diffusion pipeline uses: a small distilled autoencoder mapping an image to a four-channel latent
   and back (8× down/up). The encoder and decoder are flat `nn.Sequential` stacks of 3×3 convolutions and

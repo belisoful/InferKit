@@ -540,6 +540,10 @@ final class NFKSDAttention: Module {
     /// width and write the query width, matching the text `to_k`/`to_v`. The projections are attached
     /// through `update(modules:)`, the sanctioned way to register a `@ModuleInfo` child after init.
     func attachIPAdapter(keyWeight: MLXArray, valueWeight: MLXArray) throws {
+        for weight in [keyWeight, valueWeight] where weight.shape != [dimensions, contextDimensions] {
+            throw NFKMLXError.weightsMismatch("an adapter projection of \(weight.shape) does not fit this UNet's "
+                                              + "\([dimensions, contextDimensions])")
+        }
         let toK = NFKTrainingLinear(contextDimensions, dimensions, bias: false)
         let toV = NFKTrainingLinear(contextDimensions, dimensions, bias: false)
         toK.update(parameters: ModuleParameters.unflattened([("weight", keyWeight)]))

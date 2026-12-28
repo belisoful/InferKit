@@ -238,6 +238,22 @@ final class MLXCustomizationExamples: XCTestCase {
         }
     }
 
+    // Docs/examples.md: Training an IP-Adapter
+    func testExampleTrainingAnIPAdapter() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // The settings carry the published trainer's rates; a run reads a release, which the tests cover.
+        let rates = NFKMLXIPAdapterDropRates()
+        XCTAssertEqual(rates.image, 0.05)
+        XCTAssertEqual(NFKMLXIPAdapter.referenceLearningRate, 1e-4)
+        let picture = NFKMLXSDTrainingExample(mean: MLXRandom.normal([8, 8, 4]), logVariance: MLXArray.zeros([8, 8, 4]) - 10,
+                                              context: MLXRandom.normal([77, 768]))
+        let example = NFKMLXIPAdapterTrainingExample(picture: picture, imageEmbedding: MLXRandom.normal([768]))
+        XCTAssertEqual(example.imageEmbedding.size, 768)
+        let absent = URL(fileURLWithPath: "/nonexistent/stable-diffusion")
+        XCTAssertThrowsError(try NFKMLXIPAdapter.network(directoryURL: absent, imageEmbeddingDimensions: 768))
+    }
+
     // Docs/examples.md: Teaching Stable Diffusion your own pictures
     func testExampleTeachingStableDiffusionOwnPictures() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

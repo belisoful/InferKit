@@ -643,6 +643,11 @@ The figures have three limits:
 - ``NFKMLXDCAutoencoderNet``
 - ``NFKMLXIPAdapterImageProjection``
 - ``NFKMLXIPAdapterAttention``
+- ``NFKMLXIPAdapterNet``
+- ``NFKMLXIPAdapterTrainingExample``
+- ``NFKMLXIPAdapterDropRates``
+- ``NFKMLXIPAdapterFineTuning``
+- ``NFKMLXIPAdapterFineTuneOptions``
 
 ### Text → video
 

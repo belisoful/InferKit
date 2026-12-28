@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 101 |
-| `trainable`, no recipe yet | 25 |
+| `ships` | 102 |
+| `trainable`, no recipe yet | 24 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 21 |
@@ -88,7 +88,7 @@ The model entries become 190 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-One hundred one rows ship a recipe and 25 models are trainable with none written. That is the size of
+One hundred two rows ship a recipe and 24 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -242,7 +242,7 @@ ship.
 | `NFKMLXSDPipeline` | trainable | LoRA | public | The round trip already exists: `loadWeights(from:)` reads the single file `NFKMLXWeights.save` writes. |
 | `NFKMLXStableDiffusionInpaint` | ships | LoRA | public | The SD 1.5 UNet at nine input channels, trained by `NFKMLXTextToImage.fineTune` as diffusers' `train_dreambooth_inpaint_lora.py` (6edb1d8) does, its `random_mask` included. The script's prior preservation and its text tower's adapters are not ported. |
 | `NFKMLXTextToImage` | ships | LoRA | public | SD 1.5 and SD 2.1: diffusers' `train_text_to_image_lora.py` at 6edb1d8, rank 4 on every attention's projections, the noise or the velocity, with its Min-SNR weights and noise offset. SD 2.1's released weights are not trained in a test. `.sdxl` and `.sdxlTurbo` are offline on SDXL's grounds. `.sdxlLightning` and `.latentConsistency15` are offline: each is a distillation whose objective needs the teacher UNet (adversarial for Lightning, consistency for LCM), which no recipe here describes. A released LoRA merged through `NFKMLXSDLoRA` is inference, not training. |
-| `NFKMLXIPAdapter` | trainable | LoRA (adapter) | public | The entry already names the trained set: the projection and `to_k_ip` / `to_v_ip` over a frozen UNet. |
+| `NFKMLXIPAdapter` | ships | LoRA (adapter) | public | tencent-ailab/IP-Adapter at 62e4af9, `tutorial_train.py`: the projection and `to_k_ip` / `to_v_ip` over a frozen UNet, on Stable Diffusion 1.5. The Plus, FaceID, and SDXL adapters are not ported. |
 | `NFKMLXSDTextEncoderNet` | offline | — | public | Its reference objective is CLIP's contrastive loss, which needs the large batch of negatives. |
 | `NFKMLXMarigold` / `NFKMLXSDUpscaler` | trainable | LoRA | internal | Marigold's trainer runs a latent MSE on v over the whole UNet at Adam 3e-5, no teacher. The upscaler's `ddpm.py` objective (read from a mirror at an unpinned commit; the original repository is deleted) needs a caller-supplied degradation. LoRA on the UNet fits a device. |
 | `NFKMLXStableNormal` | untrainable | — | public | hugoycj/StableNormal at 1b7203c publishes inference scripts only and no YOSO training code, so no objective exists to measure against. `NFKMLXStableNormalNet` stays a public network builder. |

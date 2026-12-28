@@ -7126,6 +7126,7 @@
       "modes": [
         "sd_unet",
         "sd_lora_loss",
+        "ip_adapter_loss",
         "sd_vae",
         "sd_scheduler",
         "sd_text_encoder",
@@ -9059,6 +9060,12 @@
       "record": "reference/sd-lora-loss.safetensors",
       "environment": "sd",
       "command": "sd_lora_loss"
+    },
+    {
+      "key": "IK_PARITY_IP_ADAPTER_LOSS",
+      "record": "reference/ip-adapter-loss.safetensors",
+      "environment": "sd",
+      "command": "IK_IP_ADAPTER_SRC=<tencent-ailab/IP-Adapter at 62e4af9> ip_adapter_loss"
     },
     {
       "key": "IK_PARITY_QWEN3_LOSS",
