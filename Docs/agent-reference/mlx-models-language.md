@@ -1840,7 +1840,7 @@ attention and feed-forward.
   the weights' type, and hands the float32 scan output to the gated norm, which multiplies by its
   weight in float32 and rounds once at `out_proj`, as the reference does. The first four blocks of the
   release, cut by `Tools/validation-assets/truncate.py` (1.4 GB), match transformers at float32 in every
-  state, the worst at 0.9999999999993643 and the logits at 0.9999999999989192. The 7B at float32 (29 GB)
+  state, the worst at 0.9999999999993662 and the logits at 0.9999999999989209. The 7B at float32 (29 GB)
   streams the blocks past the working set (`backend(directoryURL:precision:residency:)`), against
   `run_reference.py mamba2_layerwise`, whose block-by-block run equals a whole load bit for bit: 27 of 64
   blocks streamed, 5.92 GB a pass, 83.1 GB read in 50 s; worst block state 0.99999999999708 (after block
@@ -2010,9 +2010,9 @@ attention and feed-forward.
   At bf16, each release is held against transformers at bf16 with eager attention and at float32, both
   read one block at a time from the same ids (`NEMOTRON_DTYPE=bfloat16 run_reference.py
   nemotron_h_layerwise`). The 9B's blocks alone on the reference's input read at most 0.0030 of the
-  reference's bf16-versus-float32 distance (layer 41, Mamba), and its logits sit at 9.527e-05 from
+  reference's bf16-versus-float32 distance (layer 41, Mamba), and its logits sit at 1.064e-04 from
   float32 against the reference's own 8.737e-05. The 4B's read at most 0.0081 (layer 2, Mamba), and its
-  logits 3.155e-05 against 4.168e-05.
+  logits 4.692e-05 against 4.168e-05.
   **Mamba-2 and Nemotron-H conversations (2026-11-17).** `NFKMLXRecurrentConversation.swift` holds what
   both backends share. `NFKMLXRecurrentCache` is one `NFKMLXMamba2Cache` per Mamba layer and, for
   Nemotron-H, an `NFKMLXKeyValueCache` whose slots are the attention layers' indices (no positional
