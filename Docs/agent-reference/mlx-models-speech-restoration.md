@@ -82,7 +82,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   depthwise FIR resample (kernel `[1,3,3,1]`) the DAC/SNAC resamplers resemble. The complex spectrogram
   packs into four real channels (`[xt.re, xt.im, y.re, y.im]`); the sampler is the OUVE SDE
   (`NFKMLXOUVEScheduler`, a value type with the closed-form mean / std / diffusion) driven by a
-  reverse-diffusion predictor plus an annealed-Langevin corrector; the front end is a sqrt-Hann or Hann
+  reverse-diffusion predictor plus an annealed-Langevin corrector; the front end is a Hann
   STFT with the `|X|^a · factor` amplitude compression and the time axis padded to a multiple of 64.
   Inference reads the EMA weights: `Tools/sgmse-to-safetensors` lets `torch_ema` apply them
   (`model.eval()` → `ema.copy_to(dnn)`) then dumps `dnn.state_dict()`. At reference parity on the
@@ -103,6 +103,28 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   and two reverse steps took 266 s against 14.7 s.
   The inverse STFT runs to the input's length, as `enhance` calls `to_audio(sample, T_orig)`, so the
   enhanced clip keeps the samples past the last whole hop.
+  **Window defect, fixed 2026-12-22:** `windowPower` defaulted to 0.5, the reference's `sqrthann` option, while both released
+  checkpoints save `window: hann`. The parity test built its configuration from the record, so it did not read the default.
+  `testTheDefaultFrontEndIsTheReleases` holds the default front end to the record's spectrogram.
+  Training: `NFKMLXSGMSETraining.swift` follows `ScoreModel._step` at 1961cf4, which both releases ran (`mse` is the older name
+  of `score_matching`).
+  - Loss: `0.5·Σ|σ·score + z|²` per clip, averaged over the batch, at a time uniform over `[0.03, 1]`. A noise value's two
+    parts have variance one half each.
+  - Example: 256 frames cut at random, padded on both sides when short, scaled by the noisy stretch's peak.
+  - Optimizer: Adam at 1e-4, no decay, no clip, no schedule. The Gaussian-Fourier frequencies have `requires_grad=False`.
+  - `torch_ema` averages the weights at 0.999, held to `(1 + n) / (10 + n)` early on. The release's saved `num_updates` equals its
+    step count, which confirms the early hold is on. `fineTune` leaves the average on the network. The rule is unit-tested
+    against its formula and has no `torch_ema` record.
+  - A fine-tune recomputes each residual block in the backward pass (`recomputesBlocksInBackward`).
+  - Measured at a tiny random configuration of each backbone (`run_reference.py sgmse_loss`, `IK_PARITY_SGMSE_LOSS`): loss
+    122.61801 on both sides over 162 trained tensors for `ncsnpp`, and 123.812386 on both sides over 136 for `ncsnpp_48k`. Every
+    gradient but the key biases' is at cosine ≥ 0.999999997 and ≥ 0.999999999, and three updates of Adam follow the reference's.
+  - A bias on an attention block's keys (`NIN_1.b`) moves all of a query's scores alike, so its gradient is zero and float32
+    leaves rounding there. `testEachAttentionBlocksFloat64GradientsMatchTheReference` takes each of the ten blocks alone in
+    float64 on the CPU: the other gradients land within 7.1e-8 of the reference's float64, about the rounding of the float32
+    record, and the bias's stays below 2.4e-20. MLX's `exp` rounds to float32 there (`mlx-runtime-gotchas.md`).
+  - 40 steps on the VoiceBank release, over one synthetic pair in stretches of 64 frames, take the loss of a held batch from
+    81.5865 to 73.9216.
 - `NFKMLXStoRM` (`@objc`) / `NFKMLXStoRMNet` — StoRM (`sp-uhh/storm`, MIT), a few-STEP stochastic-
   regeneration follow-on on SGMSE+. A discriminative predictor produces an initial denoised estimate,
   then the score network regenerates from it: the reverse SDE is re-centered on the denoised estimate and
@@ -124,6 +146,14 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   Default request (2026-12-05): the backend resamples a clip at another rate to the model's 16 kHz, the
   only rate `enhancement.py` reads. The 30 s request at 44.1 kHz peaks 10.38 GB above the weights, from
   28.7 GB before. The inverse STFT runs to the input's length, as SGMSE+'s does.
+  Training: `StochasticRegenerationModel._step` at 257e963. The loss is half of each term, and a term is `0.5·Σ|error|²` summed over
+  the batch, not averaged. The process starts from the predictor's answer, so the score's error trains the predictor as well.
+  `trainsPredictor: false` is the reference's `regen-freeze-denoiser`. The data set scales a stretch by the whole recording's peak,
+  where SGMSE+ takes the stretch's own. The predictor's `Dense_0` layers get no gradient there and a zero one here.
+  Measured at a tiny random configuration (`run_reference.py storm_loss`, `IK_PARITY_STORM_LOSS`): loss 148.1487 vs 148.14871, and
+  every gradient of its 300 trained tensors but the key biases' at cosine ≥ 0.99999984. No released StoRM has been trained here.
+  Unverified: the repository's `centered` option is off unless its command line sets it, and off it maps the network's input to
+  `2x − 1`. The port and both records run with it on. A released combined checkpoint's saved settings decide which one it needs.
 - `NFKMLXMossFormer2SENet` / `NFKMLXMossFormer2Factory` (`@objc(NFKMLXMossFormer2_Factory)`) — MossFormer2
   SE 48K (modelscope/ClearerVoice-Studio, Apache-2.0), full-band speech enhancement, at reference
   parity on the released `last_best_checkpoint.pt`, measured on the M1 at float32: the Kaldi fbank+Δ

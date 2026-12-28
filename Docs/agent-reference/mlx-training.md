@@ -373,6 +373,8 @@ transfer, AdaIN) lists nothing for it.
 | CLIP and SigLIP 2 probes (`NFKMLXEmbeddingProbe`) | CLIP's own probe is an L-BFGS logistic regression; AdamW 1e-3 with decay 0.01 is this package's | — |
 | ModernBERT reranker | sentence-transformers b202eac `training_gooaq_bce.py`: AdamW 2e-5 with no decay, clip 1; a warm-up over a tenth of the run, then a linear decay to zero; `pos_weight` the irrelevant pairs per relevant one | the script's batch of 64 (8 here) |
 | NeuralG2P | no reference; torch's Adam 1e-3, clip 1, a warm-up over a tenth of the run, then a linear decay to zero, all this package's choice | none |
+| SGMSE+ | sp-uhh/sgmse 1961cf4 `ScoreModel.configure_optimizers`: Adam 1e-4, no decay, no clip, a constant rate; `torch_ema` at 0.999, held to `(1 + n) / (10 + n)` early on | the batch of 8, where the recipe steps on the batch `examples` returns |
+| StoRM | sp-uhh/storm 257e963 `StochasticRegenerationModel`: SGMSE+'s Adam and average over both networks (`trainsPredictor: false` holds the first) | the batch of 8, as above; `centered` stays on, where the repository's command line leaves it off |
 | IS-Net and U²-Net | xuebinqin/DIS b6764e2 and U-2-Net ac7e1c8: `torch.optim.Adam` 1e-3, betas 0.9 / 0.999, no decay, no clip, a constant rate | the batches of 8 and 12, where the recipe steps on the batch `examples` returns; DIS's intermediate supervision, off in its script |
 | DeepFilterNet3 | Rikorose/DeepFilterNet 7b14b89 `df/train.py` under the release's `config.ini`: `AdamW(amsgrad=True)`, betas 0.9 / 0.999, clip 1; the rate warms from 1e-4 to 1e-3 over a fortieth of the run, then follows a cosine to 1e-6; the weight decay rises on a cosine from 1e-12 to 0.01 | the equalizer the release switches off, and the room responses, which the caller brings; the recipe steps on the batch `examples` returns |
 | Laya | the release publishes no optimizer; a bias-corrected Adam with the global gradient norm clipped at 1, both this package's choice | none for dropout: the decision head's 0.1 (its two `TransformerEncoderLayer`s, `rl_common.py`) is off by default; `NFKMLXLayaNet.headDropout` applies it. The release's bfloat16 autocast (`amp_dtype`) is `precision: .bfloat16`, off by default |
@@ -417,8 +419,8 @@ counts below are the ledger's, over its 190 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 105 |
-| `trainable`, no recipe yet | 21 |
+| `ships` | 107 |
+| `trainable`, no recipe yet | 19 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 21 |

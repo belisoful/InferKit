@@ -8,7 +8,7 @@
 // SCAFFOLD STATUS (grounded against sp-uhh/sgmse): this file carries the configuration and the OUVE
 // VE-SDE scheduler (the diffusion process, fully grounded from `sdes.py`). The remaining pieces are the
 // NCSN++ score network (a score-SDE U-Net with FIR `[1,3,3,1]` up/down-sampling, self-attention, and a
-// Gaussian-Fourier time embedding), the predictor-corrector sampler, the sqrt-Hann + amplitude-compressed
+// Gaussian-Fourier time embedding), the predictor-corrector sampler, the windowed, amplitude-compressed
 // STFT front end, and the backend. Inference reads the EMA weights, not the raw parameters.
 
 import Foundation
@@ -31,7 +31,7 @@ public struct NFKMLXSGMSEConfiguration: Sendable {
     /// The predictor-corrector step-size ratio (`snr`) for the annealed-Langevin corrector.
     public var correctorSNR: Float
 
-    /// STFT: a sqrt-Hann window, center-padded. The amplitude is compressed by `X = |X|^exponent · factor`
+    /// STFT: a Hann window, center-padded. The amplitude is compressed by `X = |X|^exponent · factor`
     /// before the network reads it, and inverted after.
     public var fftSize: Int
     public var hopSize: Int
@@ -55,8 +55,8 @@ public struct NFKMLXSGMSEConfiguration: Sendable {
     /// a final GroupNorm + conv instead, and the output projection is applied BEFORE the `scale_by_sigma`
     /// division rather than after.
     public var progressiveOutputSkip: Bool
-    /// The STFT window is `hann^windowPower`: `0.5` is the sqrt-Hann the classic checkpoints use, `1.0`
-    /// the plain Hann the `ncsnpp_48k` checkpoints use.
+    /// The STFT window is `hann^windowPower`: `1.0` is the plain Hann the releases train on (`window: hann` in
+    /// their saved settings), `0.5` the reference's `sqrthann` option.
     public var windowPower: Float
     /// The number of REAL input channels the network reads (`total_channels`): SGMSE+ packs `x` and the
     /// observation `y` into 4 (real/imag of each); StoRM's score net conditions on `[x, y, y_denoised]`
@@ -74,7 +74,7 @@ public struct NFKMLXSGMSEConfiguration: Sendable {
                 specFactor: Float = 0.15, specAbsExponent: Float = 0.5, sampleRate: Int = 16000,
                 baseChannels: Int = 128, channelMultipliers: [Int] = [1, 1, 2, 2, 2, 2, 2],
                 residualBlocks: Int = 2, attentionResolutions: [Int] = [16], fourierScale: Float = 16,
-                imageSize: Int = 256, progressiveOutputSkip: Bool = true, windowPower: Float = 0.5,
+                imageSize: Int = 256, progressiveOutputSkip: Bool = true, windowPower: Float = 1,
                 inputChannels: Int = 4, conditional: Bool = true, scaleBySigma: Bool = true) {
         self.theta = theta
         self.sigmaMin = sigmaMin
@@ -284,10 +284,18 @@ final class NFKSGMSEAttnBlock: Module {
         let k = nin1(h).reshaped([bsz, hh * ww, cc])
         let v = nin2(h).reshaped([bsz, hh * ww, cc])
         var w = q.matmul(k.transposed(0, 2, 1)) * powf(Float(cc), -0.5)
-        w = softmax(w, axis: -1)
+        w = Self.attention(w)
         let attended = w.matmul(v).reshaped([bsz, hh, ww, cc])
         let out = nin3(attended)
         return (x + out) / sqrtf(2)
+    }
+
+    /// Each query's share of every key. MLX's own softmax takes its gradient on the default GPU, which has no float64, so a
+    /// float64 step on the CPU goes through the definition.
+    private static func attention(_ scores: MLXArray) -> MLXArray {
+        guard scores.dtype == .float64 else { return softmax(scores, axis: -1) }
+        let weights = exp(scores - stopGradient(scores.max(axis: -1, keepDims: true)))
+        return weights / weights.sum(axis: -1, keepDims: true)
     }
 }
 
@@ -377,6 +385,12 @@ public final class NFKMLXNCSNppNet: Module {
     @ModuleInfo(key: "all_modules") var allModules: [Module]
     @ModuleInfo(key: "output_layer") var outputLayer: Conv2d
 
+    /// Whether a residual block's activations are recomputed in the backward pass, which trades time for the
+    /// memory they would hold. A fine-tune turns it on.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    public var recomputesBlocksInBackward = false
+
     let config: NFKMLXSGMSEConfiguration
     let numResolutions: Int
     let allResolutions: [Int]
@@ -462,6 +476,15 @@ public final class NFKMLXNCSNppNet: Module {
         super.init()
     }
 
+    private func residual(_ module: Module, _ x: MLXArray, _ temb: MLXArray?) -> MLXArray {
+        let block = module as! NFKSGMSEResnetBlock
+        guard recomputesBlocksInBackward else { return block(x, temb) }
+        let recomputed = NFKMLXCustomFunction.recomputed(block) { arrays in
+            [block(arrays[0], arrays.count > 1 ? arrays[1] : nil)]
+        }
+        return recomputed([x] + (temb.map { [$0] } ?? []))[0]
+    }
+
     /// The score at noise levels `sigmas` for a packed 4-channel spectrogram `x` (`[batch, freq, time, 4]`
     /// = real/imag of the current estimate and of the observation). Returns the score's real/imag as
     /// `[batch, freq, time, 2]`.
@@ -487,14 +510,14 @@ public final class NFKMLXNCSNppNet: Module {
         var hs = [(modules[mIdx] as! Conv2d)(x)]; mIdx += 1
         for iLevel in 0 ..< numResolutions {
             for _ in 0 ..< config.residualBlocks {
-                var h = (modules[mIdx] as! NFKSGMSEResnetBlock)(hs.last!, temb); mIdx += 1
+                var h = residual(modules[mIdx], hs.last!, temb); mIdx += 1
                 if attn.contains(h.shape[1]) {
                     h = (modules[mIdx] as! NFKSGMSEAttnBlock)(h); mIdx += 1
                 }
                 hs.append(h)
             }
             if iLevel != numResolutions - 1 {
-                var h = (modules[mIdx] as! NFKSGMSEResnetBlock)(hs.last!, temb); mIdx += 1
+                var h = residual(modules[mIdx], hs.last!, temb); mIdx += 1
                 if progressive {
                     inputPyramid = NFKSGMSEFIR.downsample(inputPyramid)
                     h = (modules[mIdx] as! NFKSGMSECombine)(inputPyramid, h); mIdx += 1
@@ -505,16 +528,16 @@ public final class NFKMLXNCSNppNet: Module {
 
         // Middle.
         var h = hs.last!
-        h = (modules[mIdx] as! NFKSGMSEResnetBlock)(h, temb); mIdx += 1
+        h = residual(modules[mIdx], h, temb); mIdx += 1
         h = (modules[mIdx] as! NFKSGMSEAttnBlock)(h); mIdx += 1
-        h = (modules[mIdx] as! NFKSGMSEResnetBlock)(h, temb); mIdx += 1
+        h = residual(modules[mIdx], h, temb); mIdx += 1
 
         // Up path (output_skip: the pyramid accumulates the score).
         var pyramid: MLXArray? = nil
         for iLevel in stride(from: numResolutions - 1, through: 0, by: -1) {
             for _ in 0 ..< (config.residualBlocks + 1) {
                 let skip = hs.removeLast()
-                h = (modules[mIdx] as! NFKSGMSEResnetBlock)(concatenated([h, skip], axis: -1), temb)
+                h = residual(modules[mIdx], concatenated([h, skip], axis: -1), temb)
                 mIdx += 1
             }
             if attn.contains(h.shape[1]) {
@@ -530,7 +553,7 @@ public final class NFKMLXNCSNppNet: Module {
                 }
             }
             if iLevel != 0 {
-                h = (modules[mIdx] as! NFKSGMSEResnetBlock)(h, temb); mIdx += 1
+                h = residual(modules[mIdx], h, temb); mIdx += 1
             }
         }
 
@@ -574,8 +597,8 @@ enum NFKSGMSESpec {
 }
 
 extension NFKMLXSGMSEConfiguration {
-    /// The front-end STFT: a sqrt-Hann window, center-padded, reproducing `torch.stft` at the SGMSE+
-    /// settings (`window="sqrthann"`, `center=True`).
+    /// The front-end STFT: the configured window, center-padded, reproducing `torch.stft` at the SGMSE+
+    /// settings (`center=True`).
     var stft: NFKMLXComplexSTFT {
         let power = windowPower
         let window = MLXArray(nfkPeriodicHann(fftSize).map { powf($0, power) })

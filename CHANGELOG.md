@@ -639,6 +639,15 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### SGMSE+ and StoRM learn your own recordings
+
+- `NFKMLXSGMSE.fineTune` and `NFKMLXStoRM.fineTune` train on takes recorded in pairs, noisy and clean, at their authors'
+  objectives, and leave the moving average of the weights, which the references enhance with.
+- `network(weightsURL:config:)` builds either model for training, and `trainingExample(noisy:clean:frames:seed:config:)` cuts an
+  example as each reference's data set does. Objective-C trains from WAV files.
+- **Fixed:** SGMSE+ and StoRM read a clip through a plain Hann window, the one the releases were trained on. They read it through
+  that window's square root before, so an enhanced clip changes. `windowPower` now defaults to 1.
+
 #### Pose estimation learns your own joints
 
 - `NFKMLXVitPose.fineTune` and `NFKMLXPose.fineTune` train ViTPose and SimpleBaseline on labeled people at their authors'

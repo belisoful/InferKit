@@ -2395,6 +2395,27 @@
 	XCTAssertNotNil(error);
 }
 
+// Docs/examples.md: Teaching SGMSE+ and StoRM your own room. The settings and both entries; a run reads the release, which
+// the Swift tests cover.
+- (void)testSGMSEAndStoRMFineTunesReachObjectiveC
+{
+	NFKMLXSGMSEFineTuneOptions *options = [[NFKMLXSGMSEFineTuneOptions alloc] init];
+	XCTAssertEqual(options.batchSize, 1);
+	XCTAssertEqual(options.framesPerExample, 256);
+	XCTAssertEqualWithAccuracy(options.learningRate, 1e-4, 1e-9);
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/sgmse.safetensors"];
+	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXSGMSE fineTuneWithWeightsURL:absent noisyClips:@[] cleanClips:@[] options:options outputURL:output
+	                                           error:&error]);
+	XCTAssertNotNil(error);
+	error = nil;
+	XCTAssertNil([NFKMLXStoRM fineTuneWithWeightsURL:absent noisyClips:@[] cleanClips:@[] options:options outputURL:output
+	                                           error:&error]);
+	XCTAssertNotNil(error);
+}
+
 // Docs/examples.md: Teaching pose estimation your own joints. The labels, the settings, and both entries; a run reads a
 // release, which the Swift tests cover.
 - (void)testPoseFineTuneReachesObjectiveC

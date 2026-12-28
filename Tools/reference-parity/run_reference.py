@@ -23456,7 +23456,7 @@ def run_sgmse(image, checkpoint):
         x_hat = model.to_audio(sample.squeeze(), samples)
 
     # Record the net geometry + front-end params so the Swift test builds a matching config: the released
-    # SGMSE+ variants differ (classic 'ncsnpp' = progressive output_skip + attn@16 + sqrt-Hann; the
+    # SGMSE+ variants differ (classic 'ncsnpp' = progressive output_skip + attn@16 + plain Hann; the
     # 'ncsnpp_48k' variant = progressive 'none', no attention, plain Hann, and the output projection
     # applied before the sigma division).
     # Read the geometry from the DNN's OWN attributes, not the saved hparams: a checkpoint that took the
@@ -23497,6 +23497,279 @@ def run_sgmse(image, checkpoint):
         "cfg_sigma_max": torch.tensor([float(hp.get("sigma_max", 0.5))], dtype=torch.float32),
     }
     return ri(net_out)                                                    # the seam the parity test scores
+
+
+def _sp_uhh_sources(source):
+    """Puts one of sp-uhh's two `sgmse` packages on the path, with what its training never runs stubbed.
+
+    `pytorch_lightning`, `torch_ema`, the evaluation metrics, and the loggers are imported at the top of `model.py`. The FIR op is
+    each repository's own algorithm without its compiled extension: the `upfirdn2d_native.py` sp-uhh/sgmse ships (IK_SGMSE_SRC).
+    """
+    import importlib.machinery
+    import importlib.util
+    import types
+
+    class Anything:
+        def __init__(self, *args, **kwargs):
+            pass
+
+    def attribute(name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return Anything
+
+    def stub(name, **contents):
+        module = types.ModuleType(name)
+        module.__path__ = []
+        # The first optimizer makes torch look up tqdm among others, and a module without a spec stops it.
+        module.__spec__ = importlib.machinery.ModuleSpec(name, None, is_package=True)
+        module.__getattr__ = attribute
+        for key, value in contents.items():
+            setattr(module, key, value)
+        sys.modules[name] = module
+
+    class LightningModule(torch.nn.Module):
+        def save_hyperparameters(self, *args, **kwargs):
+            pass
+
+        def log(self, *args, **kwargs):
+            pass
+
+    class ExponentialMovingAverage(Anything):
+        collected_params = None
+
+    for name in [name for name in sys.modules if name == "sgmse" or name.startswith("sgmse.")]:
+        del sys.modules[name]
+    stub("pytorch_lightning", LightningModule=LightningModule, LightningDataModule=object)
+    stub("torch_ema", ExponentialMovingAverage=ExponentialMovingAverage)
+    for name in ["pesq", "pystoi", "torch_pesq", "librosa", "wandb", "matplotlib", "matplotlib.pyplot", "h5py", "pydub", "soundfile",
+                 "torchaudio", "tqdm"]:
+        stub(name)
+    sys.path.insert(0, source)
+
+    path = os.path.join(os.environ["IK_SGMSE_SRC"], "sgmse/backbones/ncsnpp_utils/op/upfirdn2d_native.py")
+    spec = importlib.util.spec_from_file_location("upfirdn2d_native", path)
+    native = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(native)
+    op = types.ModuleType("sgmse.backbones.ncsnpp_utils.op")
+    op.upfirdn2d = native.upfirdn2d
+    sys.modules["sgmse.backbones.ncsnpp_utils.op"] = op
+
+
+def _sp_uhh_step(model, batch):
+    """The model's own `_step` on `batch`, with what it drew: the loss terms, each clip's time, and the noise."""
+    drawn = {}
+    rand, randn_like = torch.rand, torch.randn_like
+
+    def recorded_rand(*args, **kwargs):
+        drawn["t"] = rand(*args, **kwargs)
+        return drawn["t"]
+
+    def recorded_randn_like(*args, **kwargs):
+        drawn["z"] = randn_like(*args, **kwargs)
+        return drawn["z"]
+
+    torch.rand, torch.randn_like = recorded_rand, recorded_randn_like
+    try:
+        torch.manual_seed(3)
+        terms = model._step(batch, 0)
+    finally:
+        torch.rand, torch.randn_like = rand, randn_like
+    return terms, drawn["t"] * (model.sde.T - model.t_eps) + model.t_eps, drawn["z"]
+
+
+def _sp_uhh_parts(spec):
+    """A complex `[B, 1, F, T]` batch as `[B, F, T, 2]`."""
+    return torch.stack([spec[:, 0].real, spec[:, 0].imag], dim=-1).contiguous()
+
+
+def _sp_uhh_example(data, normalize, frames=8, **settings):
+    """What the package's own data set makes of a pair longer than an example and a pair shorter than one, over a 510-point
+    transform: the two recordings, where the long one was cut, and the spectrograms."""
+    draws = np.random.default_rng(4)
+    transform = data.SpecsDataModule(base_dir="", num_frames=frames, gpu=False, **settings)
+    window = {**transform.stft_kwargs}
+    extra = {}
+    for name, count in (("long", 2000), ("short", 701)):
+        clean = (0.5 * np.sin(np.arange(count) * 0.07) * np.linspace(0.2, 1, count)).astype(np.float32)
+        noisy = clean + (0.1 * draws.standard_normal(count)).astype(np.float32)
+        noisy[5] = 1.7                                                   # the whole clip's peak, outside the stretch
+        clips = {"clean": torch.from_numpy(clean)[None], "noisy": torch.from_numpy(noisy)[None]}
+        data.load = lambda path, clips=clips: (clips[path], 16000)
+        pairs = data.Specs.__new__(data.Specs)
+        pairs.clean_files, pairs.noisy_files, pairs.num_frames, pairs.shuffle_spec = ["clean"], ["noisy"], frames, True
+        pairs.spec_transform, pairs.stft_kwargs, pairs.hop_length = transform.spec_fwd, window, window["hop_length"]
+        pairs.spatial_channels, pairs.return_time = 1, False
+        pairs.normalize, pairs.normalize_audio = normalize, True
+        starts, uniform = [], np.random.uniform
+
+        def recorded_uniform(low, high):
+            starts.append(int(uniform(low, high)))
+            return starts[-1]
+
+        np.random.seed(6)
+        np.random.uniform = recorded_uniform
+        try:
+            X, Y = pairs[0]
+        finally:
+            np.random.uniform = uniform
+        extra[f"{name}.clean"], extra[f"{name}.noisy"] = clips["clean"][0], clips["noisy"][0]
+        extra[f"{name}.start"] = torch.tensor([float(starts[0] if starts else 0)])
+        extra[f"{name}.x"], extra[f"{name}.y"] = _sp_uhh_parts(X[None])[0], _sp_uhh_parts(Y[None])[0]
+    return extra
+
+
+def _sp_uhh_batch(count=2, bins=16, frames=16):
+    draws = np.random.default_rng(8)
+    def spec():
+        return torch.from_numpy((draws.standard_normal((count, 1, bins, frames)) + 1j * draws.standard_normal((count, 1, bins, frames)))
+                                .astype(np.complex64)) * 0.3
+    clean = spec()
+    return clean, clean + 0.5 * spec()
+
+
+def _sp_uhh_steps(model, batch, extra, prefix, loss_of, steps=3):
+    """Three updates of the package's own optimizer, each on the same batch and draws: the loss before each, and where the output
+    layer and the first convolution end up."""
+    optimizer, losses = model.configure_optimizers(), []
+    optimizer.param_groups[0]["lr"] = 1e-3
+    for _ in range(steps):
+        optimizer.zero_grad()
+        loss = loss_of(_sp_uhh_step(model, batch)[0])
+        loss.backward()
+        optimizer.step()
+        losses.append(loss.item())
+    extra[f"{prefix}losses"] = torch.tensor(losses)
+    for key, value in model.named_parameters():
+        if key.endswith("output_layer.weight"):
+            extra[f"{prefix}after::{key}"] = value
+
+
+def _sp_uhh_watch(model):
+    """Catches what each attention block of `model` reads in the next step, and the gradient that reaches its output."""
+    caught, hooks = {}, []
+    for name, module in model.named_modules():
+        if type(module).__name__ != "AttnBlockpp":
+            continue
+        def keep(module, inputs, output, name=name):
+            caught[name] = [inputs[0].detach().clone(), None]
+            output.register_hook(lambda slope: caught[name].__setitem__(1, slope.detach().clone()))
+        hooks.append(module.register_forward_hook(keep))
+    return caught, hooks
+
+
+def _sp_uhh_attention(model, watched, extra, prefix, count=16):
+    """Each attention block's gradients on its own, from the input and the output gradient the step gave it.
+
+    One number added to every key moves all of a query's scores alike, and the softmax takes it away, so the gradient of
+    `NIN_1.b` is zero and a float32 step leaves rounding there. The record holds every gradient in float64 under `d::`, and in
+    `spread` the largest value of `NIN_1.b`'s float32 gradient for the step's input and for `count` inputs that differ from it
+    in the last bits. `xs` holds those inputs, the step's own first.
+    """
+    import copy
+
+    caught, hooks = watched
+    for hook in hooks:
+        hook.remove()
+
+    def gradients(block, x, slope):
+        block.zero_grad()
+        block(x).backward(slope)
+        return {key: value.grad.clone() for key, value in block.named_parameters()}
+
+    modules, draws = dict(model.named_modules()), np.random.default_rng(12)
+    for name, (x, slope) in caught.items():
+        single = copy.deepcopy(modules[name])
+        exact = gradients(copy.deepcopy(single).double(), x.double(), slope.double())
+        inputs = [x] + [(x.double() * (1 + 2.0 ** -24 * torch.from_numpy(draws.integers(-2, 3, tuple(x.shape))))).float()
+                        for _ in range(count)]
+        spread = [gradients(single, value, slope)["NIN_1.b"].abs().max().item() for value in inputs]
+        key = f"{prefix}attn::{name}::"
+        extra[key + "xs"] = torch.stack([value.permute(0, 2, 3, 1) for value in inputs])
+        extra[key + "slope"], extra[key + "spread"] = slope.permute(0, 2, 3, 1), torch.tensor(spread)
+        for parameter, value in exact.items():
+            extra[f"{key}d::{parameter}"] = value
+        print(f"attention {prefix}{name}: NIN_1.b {exact['NIN_1.b'].abs().max().item():.2e} in float64, {spread[0]:.2e} in float32, "
+              f"{min(spread[1:]):.2e} to {max(spread[1:]):.2e} over {count} last-bit changes, "
+              f"NIN_1.W {exact['NIN_1.W'].abs().max().item():.2e}")
+
+
+def _sp_uhh_parameters(model, extra, prefix):
+    trained = 0
+    for key, value in model.state_dict().items():
+        extra[f"{prefix}w::{key}"] = value.clone()
+    for key, value in model.named_parameters():
+        if value.requires_grad and value.grad is not None:
+            extra[f"{prefix}g::{key}"] = value.grad.clone()
+            trained += 1
+    return trained
+
+
+def run_sgmse_loss(image):
+    """SGMSE+'s training step (sp-uhh/sgmse, `ScoreModel._step`) at a tiny random configuration, for both released backbones.
+
+    Set IK_SGMSE_SRC to the cloned repository. The record holds a batch of two spectrograms, the times and the noise `_step` drew,
+    the loss, every gradient, the losses of three updates of `configure_optimizers`' Adam, both networks' weights under `w::`, the
+    schedule's levels, each attention block's gradients in float64, and what the package's data set makes of a long and a short
+    pair. `image` unused.
+    """
+    _sp_uhh_sources(os.environ["IK_SGMSE_SRC"])
+    from sgmse import data_module, model as package
+
+    batch = _sp_uhh_batch()
+    extra = {"x": _sp_uhh_parts(batch[0]), "y": _sp_uhh_parts(batch[1])}
+    counts = []
+    for backbone, attention in (("ncsnpp", [8]), ("ncsnpp_48k", [])):
+        model = package.ScoreModel(backbone, "ouve", data_module_cls=lambda **_: None, theta=1.5, sigma_min=0.05, sigma_max=0.5,
+                                   nf=8, ch_mult=[1, 2], num_res_blocks=1, attn_resolutions=attention, image_size=16)
+        _randomized(model.dnn, seed=31, scale=0.1)
+        watched = _sp_uhh_watch(model.dnn)
+        loss, t, z = _sp_uhh_step(model, batch)
+        loss.backward()
+        prefix = f"{backbone}."
+        _sp_uhh_attention(model.dnn, watched, extra, prefix)
+        counts.append((loss.item(), _sp_uhh_parameters(model.dnn, extra, prefix)))
+        extra[f"{prefix}loss"], extra[f"{prefix}t"], extra[f"{prefix}z"] = loss, t, _sp_uhh_parts(z)
+        extra[f"{prefix}std"] = model.sde._std(t)
+        _sp_uhh_steps(model, batch, extra, prefix, lambda loss: loss)
+    extra.update(_sp_uhh_example(data_module, "noisy"))
+    globals()["_extra"] = {key: value.detach().float().contiguous().clone() for key, value in extra.items()}
+    print("sgmse loss: " + ", ".join(f"{name} {loss:.6f} over {trained} tensors"
+                                     for name, (loss, trained) in zip(("ncsnpp", "ncsnpp_48k"), counts)))
+    return torch.tensor([counts[0][0]])
+
+
+def run_storm_loss(image):
+    """StoRM's training step (sp-uhh/storm, `StochasticRegenerationModel._step`) at a tiny random configuration.
+
+    Set IK_STORM_SRC to the cloned repository and IK_SGMSE_SRC to sp-uhh/sgmse, whose native FIR op stands in for the compiled one.
+    The record holds a batch of two spectrograms, the times and the noise `_step` drew, both terms and the loss, every gradient, the
+    losses of three updates of its Adam, the weights under `w::`, each attention block's gradients in float64, and what the
+    package's data set makes of a long and a short pair. `image` unused.
+    """
+    _sp_uhh_sources(os.environ["IK_STORM_SRC"])
+    from sgmse import data_module, model as package
+
+    torch.autograd.set_detect_anomaly(False)
+    batch = _sp_uhh_batch()
+    model = package.StochasticRegenerationModel(
+        "ncsnpp", "ncsnpp", "ouve", loss_type_denoiser="mse", loss_type_score="mse", condition="both",
+        data_module_cls=lambda **_: None, theta=1.5, sigma_min=0.05, sigma_max=0.5, nf=8, ch_mult=[1, 2], num_res_blocks=1,
+        attn_resolutions=[8], image_size=16, centered=True)
+    _randomized(model.denoiser_net, seed=31, scale=0.1)
+    _randomized(model.score_net, seed=32, scale=0.1)
+    watched = _sp_uhh_watch(model)
+    (loss, score, denoiser), t, z = _sp_uhh_step(model, batch)
+    loss.backward()
+    extra = {"x": _sp_uhh_parts(batch[0]), "y": _sp_uhh_parts(batch[1]), "loss": loss, "score": score, "denoiser": denoiser, "t": t,
+             "z": _sp_uhh_parts(z)}
+    _sp_uhh_attention(model, watched, extra, "")
+    trained = _sp_uhh_parameters(model, extra, "")
+    _sp_uhh_steps(model, batch, extra, "", lambda terms: terms[0])
+    extra.update(_sp_uhh_example(data_module, None))
+    globals()["_extra"] = {key: value.detach().float().contiguous().clone() for key, value in extra.items()}
+    print(f"storm loss: {loss.item():.6f}, score {score.item():.6f}, denoiser {denoiser.item():.6f}, over {trained} tensors")
+    return loss.detach().reshape(1)
 
 
 def run_storm(image):
@@ -30629,7 +30902,7 @@ def run_sd_upscaler_loss(image):
 
 MODELS = {"birefnet_loss": run_birefnet_loss, "qwen25vl_vision_tiny": run_qwen25vl_vision_tiny, "llava_tiny": run_llava_tiny, "flux2_scheduler": run_flux2_scheduler, "flux2_text": run_flux2_text,
           "flux2_inpaint": run_flux2_inpaint, "flux2_kv": run_flux2_kv,
-          "flux2_text_mistral": run_flux2_text_mistral, "flux2_vae": run_flux2_vae, "ltx2": run_ltx2, "ltx2_video_vae": run_ltx2_video_vae, "ltx2_audio_vae": run_ltx2_audio_vae, "ltx2_vocoder": run_ltx2_vocoder, "ltx2_connectors": run_ltx2_connectors, "ltx2_guidance": run_ltx2_guidance, "ltx2_pipeline": run_ltx2_pipeline, "flux2": run_flux2, "flux3": run_flux3, "flux3_text": run_flux3_text, "flux3_scheduler": run_flux3_scheduler, "flux3_lora": run_flux3_lora, "muscriptor": run_muscriptor, "qwenimage21": run_qwenimage21, "qwen3vl_retrieval_loss": run_qwen3vl_retrieval_loss, "storm": run_storm, "qwen4_exp": run_qwen4_exp, "deepseek_v4_release_decode": run_deepseek_v4_release_decode, "deepseek_v4_release_decode_bf16": run_deepseek_v4_release_decode_bf16, "deepseek_v4_pro_release_decode": run_deepseek_v4_pro_release_decode, "deepseek_v4_pro_release_decode_bf16": run_deepseek_v4_pro_release_decode_bf16, "deepseek_v4_pro_dspark": run_deepseek_v4_pro_dspark, "deepseek_v4_pro_dspark_bf16": run_deepseek_v4_pro_dspark_bf16, "deepseek_v4_release": run_deepseek_v4_release, "deepseek_v4_release_bf16": run_deepseek_v4_release_bf16, "deepseek_v4_pro_release": run_deepseek_v4_pro_release, "deepseek_v4_pro_release_bf16": run_deepseek_v4_pro_release_bf16, "deepseek_v41": run_deepseek_v41, "deepseek_v41_quantized": run_deepseek_v41_quantized, "deepseek_v41_bf16": run_deepseek_v41_bf16, "deepseek_v41_bf16_plain": run_deepseek_v41_bf16_plain, "deepseek_v41_decode": run_deepseek_v41_decode, "deepseek_v41_decode_bf16": run_deepseek_v41_decode_bf16, "deepseek_v41_dspark_bf16": run_deepseek_v41_dspark_bf16, "deepseek_v41_vision_bf16": run_deepseek_v41_vision_bf16, "deepseek_v41_vl_router": run_deepseek_v41_vl_router, "deepseek_v41_vl_router_bf16": run_deepseek_v41_vl_router_bf16, "deepseek_v41_vision": run_deepseek_v41_vision, "deepseek_v41_image": run_deepseek_v41_image, "deepseek_v41_dspark": run_deepseek_v41_dspark, "deepseek_v41_dspark_quantized": run_deepseek_v41_dspark_quantized, "sd_scheduler": run_sd_scheduler, "clip": run_clip, "segformer": run_segformer, "zero_dce_losses": run_zero_dce_losses,
+          "flux2_text_mistral": run_flux2_text_mistral, "flux2_vae": run_flux2_vae, "ltx2": run_ltx2, "ltx2_video_vae": run_ltx2_video_vae, "ltx2_audio_vae": run_ltx2_audio_vae, "ltx2_vocoder": run_ltx2_vocoder, "ltx2_connectors": run_ltx2_connectors, "ltx2_guidance": run_ltx2_guidance, "ltx2_pipeline": run_ltx2_pipeline, "flux2": run_flux2, "flux3": run_flux3, "flux3_text": run_flux3_text, "flux3_scheduler": run_flux3_scheduler, "flux3_lora": run_flux3_lora, "muscriptor": run_muscriptor, "qwenimage21": run_qwenimage21, "qwen3vl_retrieval_loss": run_qwen3vl_retrieval_loss, "storm": run_storm, "sgmse_loss": run_sgmse_loss, "storm_loss": run_storm_loss, "qwen4_exp": run_qwen4_exp, "deepseek_v4_release_decode": run_deepseek_v4_release_decode, "deepseek_v4_release_decode_bf16": run_deepseek_v4_release_decode_bf16, "deepseek_v4_pro_release_decode": run_deepseek_v4_pro_release_decode, "deepseek_v4_pro_release_decode_bf16": run_deepseek_v4_pro_release_decode_bf16, "deepseek_v4_pro_dspark": run_deepseek_v4_pro_dspark, "deepseek_v4_pro_dspark_bf16": run_deepseek_v4_pro_dspark_bf16, "deepseek_v4_release": run_deepseek_v4_release, "deepseek_v4_release_bf16": run_deepseek_v4_release_bf16, "deepseek_v4_pro_release": run_deepseek_v4_pro_release, "deepseek_v4_pro_release_bf16": run_deepseek_v4_pro_release_bf16, "deepseek_v41": run_deepseek_v41, "deepseek_v41_quantized": run_deepseek_v41_quantized, "deepseek_v41_bf16": run_deepseek_v41_bf16, "deepseek_v41_bf16_plain": run_deepseek_v41_bf16_plain, "deepseek_v41_decode": run_deepseek_v41_decode, "deepseek_v41_decode_bf16": run_deepseek_v41_decode_bf16, "deepseek_v41_dspark_bf16": run_deepseek_v41_dspark_bf16, "deepseek_v41_vision_bf16": run_deepseek_v41_vision_bf16, "deepseek_v41_vl_router": run_deepseek_v41_vl_router, "deepseek_v41_vl_router_bf16": run_deepseek_v41_vl_router_bf16, "deepseek_v41_vision": run_deepseek_v41_vision, "deepseek_v41_image": run_deepseek_v41_image, "deepseek_v41_dspark": run_deepseek_v41_dspark, "deepseek_v41_dspark_quantized": run_deepseek_v41_dspark_quantized, "sd_scheduler": run_sd_scheduler, "clip": run_clip, "segformer": run_segformer, "zero_dce_losses": run_zero_dce_losses,
           "mimi": run_mimi, "chronos": run_chronos,
           "dcn": run_dcn,
           "segformer_loss": run_segformer_loss, "basic_pitch_targets": run_basic_pitch_targets, "gtcrn_loss": run_gtcrn_loss, "nemotron_asr_streaming_loss": run_nemotron_asr_streaming_loss, "yolo_training_setup": run_yolo_training_setup, "yolo_e2e_loss": run_yolo_e2e_loss, "rtdetr_loss": run_rtdetr_loss, "rtdetr_training_forward": run_rtdetr_training_forward, "rtdetr_training_setup": run_rtdetr_training_setup, "yolo_loss": run_yolo_loss, "convtasnet_loss": run_convtasnet_loss, "allin1_training": run_allin1_training, "vjepa2_probe": run_vjepa2_probe,

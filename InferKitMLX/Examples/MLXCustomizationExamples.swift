@@ -1213,6 +1213,33 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertTrue(denoiser.isReady)
     }
 
+    // Docs/examples.md: Teaching SGMSE+ and StoRM your own room
+    func testExampleTeachingSGMSEAndStoRMYourOwnRoom() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A real run loads the release; an untrained network an eighth as wide and a short example stand in.
+        let small = NFKMLXSGMSEConfiguration(baseChannels: 16)
+        let cleanTakes = [(0 ..< 16_000).map { 0.3 * sinf(2 * .pi * 200 * Float($0) / 16_000) }]
+        let noisyTakes = [cleanTakes[0].enumerated().map { $1 + 0.05 * sinf(Float($0) * 1.7) }]
+        let net = try NFKMLXSGMSE.network(weightsURL: nil, config: small)
+        let history = try NFKMLXSGMSE.fineTune(net, examples: { step in
+            let take = step % noisyTakes.count
+            return [try NFKMLXSGMSE.trainingExample(noisy: noisyTakes[take], clean: cleanTakes[take], frames: 64,
+                                                    seed: UInt64(step), config: small)]
+        }, steps: 2)
+        XCTAssertEqual(history.count, 2)
+
+        let tuned = FileManager.default.temporaryDirectory.appendingPathComponent("sgmse-tuned-\(UUID().uuidString).safetensors")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+        try NFKMLXWeights.save(net, to: tuned)
+        XCTAssertTrue(try NFKMLXSGMSE.backend(weightsURL: tuned, seed: 0, config: small).isReady)
+
+        let both = NFKMLXStoRMConfiguration(base: small)
+        let pair = try NFKMLXStoRM.network(weightsURL: nil, config: both)
+        let example = try NFKMLXStoRM.trainingExample(noisy: noisyTakes[0], clean: cleanTakes[0], frames: 64, seed: 0, config: both)
+        XCTAssertEqual(try NFKMLXStoRM.fineTune(pair, examples: { _ in [example] }, trainsPredictor: false, steps: 1).count, 1)
+    }
+
     // Docs/examples.md: Teaching DeepFilterNet3 your own speech and noise
     func testExampleTeachingDeepFilterNetOwnSpeechAndNoise() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

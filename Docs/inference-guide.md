@@ -1857,7 +1857,7 @@ alternatives.
        torch_ema apply them, then dumps `dnn.state_dict()`). The sampler is the OUVE variance-exploding
        SDE (`NFKMLXOUVEScheduler`, a value type with the grounded closed-form mean / std / diffusion)
        driven by a reverse-diffusion predictor plus an annealed-Langevin corrector. The front end is a
-       sqrt-Hann STFT (n_fft 510 / hop 128 → 256 bins) with the `|X|^0.5 · 0.15` amplitude compression
+       Hann STFT (n_fft 510 / hop 128 → 256 bins) with the `|X|^0.5 · 0.15` amplitude compression
        and the time axis padded to a multiple of 64. This port implements the classic backbone='ncsnpp'
        path (score = `-dnn(cat[x_t, y], t)`); backbone='ncsnpp_v2' is a different forward and is out of
        scope. **At reference parity on the released EMA weights** — the net-seam cosine is

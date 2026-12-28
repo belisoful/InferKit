@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 105 |
-| `trainable`, no recipe yet | 21 |
+| `ships` | 107 |
+| `trainable`, no recipe yet | 19 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 21 |
@@ -88,7 +88,7 @@ The model entries become 190 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-One hundred five rows ship a recipe and 21 models are trainable with none written. That is the size of
+One hundred seven rows ship a recipe and 19 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -97,10 +97,9 @@ onto Hungarian matchers this package already reproduces in `NFKMLXHungarian`. Th
 read on disk rather than assumed. Detection was previously set aside as too expensive to port, and
 that call was wrong.
 
-The second: **two audio models remain trainable at `full`.** SGMSE+ and StoRM each publish a
-plain score-matching or reconstruction objective with no adversary, verified in each repository's own
-loss module. GTCRN, NU-Wave 2, Conv-TasNet, the Denoiser, FRCRN, MossFormer2 SE, DeepFilterNet3, Demucs, and HT Demucs
-ship.
+The second: **the speech restoration and source separation models whose objective has no adversary ship at
+`full`:** GTCRN, NU-Wave 2, Conv-TasNet, the Denoiser, FRCRN, MossFormer2 SE, SGMSE+, StoRM, DeepFilterNet3,
+Demucs, and HT Demucs.
 
 ## Depth, segmentation, matting
 
@@ -199,8 +198,8 @@ ship.
 | Model | Outcome | Level | Reach | What decides it |
 | --- | --- | --- | --- | --- |
 | `NFKMLXGTCRN` | ships | full | public | The repo's `HybridLoss`, matched exactly by `run_reference.py gtcrn_loss`, over 48.2K parameters. |
-| `NFKMLXSGMSE` | trainable | full | internal | `sgmse/model.py` `_loss` is denoising score matching. `train.py` has no discriminator. |
-| `NFKMLXStoRM` | trainable | full | internal | `_loss` is MSE for the discriminative predictor and for the score net. No adversary in either role. |
+| `NFKMLXSGMSE` | ships | full | public | sp-uhh/sgmse at 1961cf4, `ScoreModel._step`: denoising score matching under Adam, with the weights' moving average. `train.py` has no discriminator. |
+| `NFKMLXStoRM` | ships | full | public | sp-uhh/storm at 257e963, `StochasticRegenerationModel._step`: half the predictor's squared error and half the score network's, with no adversary in either role. Measured on random weights, since the combined checkpoints are on Google Drive alone. |
 | `NFKMLXDeepFilterNet` | ships | full | public | Rikorose/DeepFilterNet at 7b14b89, `df/loss.py` under the release's `config.ini`: the multi-resolution spectral loss and the local-SNR loss, the only two terms it turns on, with no discriminator. The random filters, the resampling, and the room simulation of its loader are not ported. |
 | `NFKMLXNUWave2` | ships | full | public | `NuWave2.common_step`'s noise-prediction L1, measured on the official checkpoint by `run_reference.py nuwave2_loss`. |
 | `NFKMLXMPSENet` | offline | — | internal | `train.py` builds a `MetricDiscriminator` and the release ships only the generator half. |

@@ -119,7 +119,7 @@ struct NFKMLXComplexSTFT {
         return (magnitude, phase)
     }
 
-    /// `[1, L]` → real and imaginary parts, each `[1, nFFT/2 + 1, frames]` — the same center-padded
+    /// `[B, L]` → real and imaginary parts, each `[B, nFFT/2 + 1, frames]` — the same center-padded
     /// framing as `transform`, without the magnitude/phase conversion. This is what the score-based
     /// restoration front ends read (`torch.stft(return_complex=true)` gives them a complex spectrogram).
     func transformComplex(_ signal: MLXArray) -> (real: MLXArray, imaginary: MLXArray) {
@@ -130,8 +130,9 @@ struct NFKMLXComplexSTFT {
         for f in 0 ..< frames {
             for k in 0 ..< nFFT { gather.append(Int32(f * hop + k)) }
         }
-        let framed = take(padded, MLXArray(gather), axis: 1).reshaped([1, frames, nFFT]) * window.reshaped([1, 1, nFFT])
-        let spectrum = MLXFFT.rfft(framed, axis: 2)                       // [1, frames, bins] complex
+        let framed = take(padded, MLXArray(gather), axis: 1).reshaped([signal.dim(0), frames, nFFT])
+            * window.reshaped([1, 1, nFFT])
+        let spectrum = MLXFFT.rfft(framed, axis: 2)                       // [B, frames, bins] complex
         return (spectrum.realPart().transposed(0, 2, 1), spectrum.imaginaryPart().transposed(0, 2, 1))
     }
 

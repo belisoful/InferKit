@@ -1091,11 +1091,12 @@ models.
   parallel; GTCRN (`gtcrn`), a ~48K-parameter real-time enhancer; and SGMSE+ (`sgmse`), score-based
   generative dereverberation — a reverse-SDE predictor-corrector sampler over an NCSN++ score network.
   All three at reference parity on the released weights (SGMSE+'s net-seam cosine is 1.0 on both released
-  backbone variants). The three share a complex-STFT front end and a PyTorch-`nn.GRU` weight fold.
+  backbone variants). The three share a complex-STFT front end and a PyTorch-`nn.GRU` weight fold. `NFKMLXSGMSE.fineTune` trains
+  SGMSE+ on your own recordings made in pairs, noisy and clean.
 - **`NFKMLXStoRM`** — StoRM (`storm`), a few-step follow-on on SGMSE+: a discriminative predictor produces
   an initial estimate, then a conditioned score network regenerates from it (the reverse SDE re-centered on
   the estimate), so the diffusion needs far fewer steps. Reuses SGMSE+'s NCSN++ backbone (generalized for
-  the two roles); both networks at reference parity (cosine 1.0).
+  the two roles); both networks at reference parity (cosine 1.0). `fineTune` trains both on the same pairs.
 - **`NFKMLXMossFormer2SENet`** — MossFormer2 SE 48K (`mossformer2-se`, `alibabasglab/MossFormer2_SE_48K`,
   Apache-2.0), full-band speech enhancement: a mask-predicting MossFormer2 backbone (FLASH gated attention
   — quadratic ReLU-squared local plus a linear global path — interleaved with a `Gated_FSMN` depthwise
@@ -1283,7 +1284,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred five models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred seven models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

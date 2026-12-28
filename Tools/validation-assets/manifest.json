@@ -7256,7 +7256,9 @@
         "qwen3tts_codec",
         "chronos_loss",
         "fastspeech2_loss",
-        "raft_loss"
+        "raft_loss",
+        "sgmse_loss",
+        "storm_loss"
       ]
     },
     "voicerestore": {
@@ -9444,6 +9446,8 @@
     {"key": "IK_PARITY_BIREFNET_LOSS", "record": "records/birefnet-loss.safetensors", "environment": "videoxfun", "command": "birefnet_loss (IK_BIREFNET_SRC at ZhengPeng7/BiRefNet 0dcc783: Trainer._train_batch on a tiny random network in float64 at the general and the dichotomous weights, every gradient's norm, the running statistics, each task's settings, and the data set's arrays)"},
     {"key": "IK_PARITY_MARIGOLD_LOSS", "record": "records/marigold-loss.safetensors", "environment": "diffusers", "command": "marigold_loss (IK_MARIGOLD_SRC at prs-eth/Marigold 2bfbdea; a tiny 8-channel UNet, the trainer's multi-resolution noise and its draws, the masked velocity loss and every gradient on the v1.0 schedule and on the trainer's rescaled one, three Adam updates under IterExponential, and a depth map through the trainer's normalizer)"},
     {"key": "IK_PARITY_SD_UPSCALER_LOSS", "record": "records/sd-upscaler-loss.safetensors", "environment": "diffusers", "command": "sd_upscaler_loss (IK_SD_UPSCALER_SRC at Stability-AI/stablediffusion cf1d67a; LatentUpscaleDiffusion's own get_input and p_losses over a tiny diffusers UNet: the noised small picture and its levels, the velocity loss, every gradient, and three AdamW updates)"},
-    {"key": "IK_PARITY_POSE_LOSS", "record": "records/pose-loss.safetensors", "environment": "llm", "command": "pose_loss --checkpoint $IK_VAL_VITPOSE (IK_POSE_SRC a directory with ViTAE-Transformer/ViTPose at c050ed2 as vitpose and microsoft/human-pose-estimation.pytorch at 49f3f44 as simple: both ViTPose releases' training steps, a random PoseResNet's, the layers' rates, and the loaders' crops and heatmaps)"}
+    {"key": "IK_PARITY_POSE_LOSS", "record": "records/pose-loss.safetensors", "environment": "llm", "command": "pose_loss --checkpoint $IK_VAL_VITPOSE (IK_POSE_SRC a directory with ViTAE-Transformer/ViTPose at c050ed2 as vitpose and microsoft/human-pose-estimation.pytorch at 49f3f44 as simple: both ViTPose releases' training steps, a random PoseResNet's, the layers' rates, and the loaders' crops and heatmaps)"},
+    {"key": "IK_PARITY_SGMSE_LOSS", "record": "records/sgmse-loss.safetensors", "environment": "llm", "command": "sgmse_loss (IK_SGMSE_SRC at sp-uhh/sgmse 1961cf4: ScoreModel._step over a tiny ncsnpp and a tiny ncsnpp_48k, the drawn times and noise, the loss, every gradient, three Adam updates, and SpecsDataModule's examples)"},
+    {"key": "IK_PARITY_STORM_LOSS", "record": "records/storm-loss.safetensors", "environment": "llm", "command": "storm_loss (IK_STORM_SRC at sp-uhh/storm 257e963 and IK_SGMSE_SRC for the native FIR op: StochasticRegenerationModel._step over two tiny networks, both terms, every gradient, three Adam updates, and its data set's examples)"}
   ]
 }

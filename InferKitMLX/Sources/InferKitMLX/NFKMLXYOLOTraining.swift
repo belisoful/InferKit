@@ -584,9 +584,11 @@ struct NFKMLXModelWeightAverage {
     }
 
     /// cosmos-predict1's `EMAModelTracker`: the parameters trainable when it is built, at a constant
-    /// decay.
-    init(trainableParametersOf net: Module, decay: Float) {
-        self.init(net.trainableParameters().flattened()) { _ in decay }
+    /// decay. Warming up holds the decay to `(1 + updates) / (10 + updates)` until that passes it, as `torch_ema` does.
+    init(trainableParametersOf net: Module, decay: Float, warmingUp: Bool = false) {
+        self.init(net.trainableParameters().flattened()) { updates in
+            warmingUp ? min(decay, Float(1 + updates) / Float(10 + updates)) : decay
+        }
     }
 
     private init(_ tracked: [(String, MLXArray)], decay: @escaping (Int) -> Float) {

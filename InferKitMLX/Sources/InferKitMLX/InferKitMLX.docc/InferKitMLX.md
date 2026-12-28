@@ -533,6 +533,7 @@ The figures have three limits:
 - ``NFKMLXGTCRN``
 - ``NFKMLXSGMSE``
 - ``NFKMLXStoRM``
+- ``NFKMLXSGMSEFineTuneOptions``
 - ``NFKMLXMossFormer2SENet``
 - ``NFKMLXMossFormer2SRNet``
 - ``NFKMLXDeepFilterNet``

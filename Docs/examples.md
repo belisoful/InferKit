@@ -6423,6 +6423,41 @@ try NFKMLXWeights.save(net, to: tuned)
 let denoiser = try NFKMLXGTCRNFactory.backend(weightsURL: tuned)   // Objective-C: backendWithWeightsURL:error:
 ```
 
+### Teaching SGMSE+ and StoRM your own room
+
+SGMSE+ and StoRM train on takes recorded twice: once as your microphone hears them, and once clean. Clip *n* of each list holds the
+same take, sample for sample, at 16 kHz:
+
+```swift
+let net = try NFKMLXSGMSE.network(weightsURL: releasedWeights)
+try NFKMLXSGMSE.fineTune(net, examples: { step in
+    let take = step % noisyTakes.count
+    return [try NFKMLXSGMSE.trainingExample(noisy: noisyTakes[take], clean: cleanTakes[take], seed: UInt64(step))]
+}, steps: 2000)
+
+try NFKMLXWeights.save(net, to: tuned)
+let enhancer = try NFKMLXSGMSE.backend(weightsURL: tuned)
+```
+
+From Objective-C, one call reads WAV files at any rate, trains, and writes the file:
+
+<!-- objc-check: given NSURL *enhancerWeights; NSURL *tunedEnhancer; NSArray<NFKAudioAsset *> *roomTakes; NSArray<NFKAudioAsset *> *closeTakes; -->
+```objc
+NFKMLXSGMSEFineTuneOptions *options = [[NFKMLXSGMSEFineTuneOptions alloc] init];
+options.steps = 2000;
+NSArray<NSNumber *> *losses = [NFKMLXSGMSE fineTuneWithWeightsURL:enhancerWeights
+                                                       noisyClips:roomTakes
+                                                       cleanClips:closeTakes
+                                                          options:options
+                                                        outputURL:tunedEnhancer
+                                                            error:&error];
+id<NFKInferenceBackend> enhancer = [NFKMLXSGMSE backendWithWeightsURL:tunedEnhancer error:&error];
+```
+
+- `NFKMLXStoRM` has the same three calls. `trainsPredictor: false` holds its first network still and trains the second alone.
+- The loss moves up and down from step to step, because each step draws how much noise it adds. Compare averages over many steps.
+- An example is `frames` spectrogram frames long, a multiple of 64. The 256 it starts at are two seconds.
+
 ### Teaching DeepFilterNet3 your own speech and noise
 
 DeepFilterNet3 trains on speech and noise recorded apart: each step mixes them at a level it draws, and the clean speech is the
