@@ -30,6 +30,39 @@ class NFKMLXLatentModel {
     let steps: Int
     let scale: Float
     let crossAttentionDimensions: Int
+    /// The strengths the held adapters were loaded at, in load order.
+    private(set) var adapterStrengths: [Float] = []
+
+    /// Holds `adapters` unmerged beside the UNet, in order. The text tower takes none: both fine-tunes leave it alone.
+    func attachAdapters(_ adapters: [(url: URL, strength: Float)]) throws {
+        guard !adapters.isEmpty else { return }
+        try NFKMLXSDLoRA.attach(adapters, startingAt: adapterStrengths.count, unet: pipeline.unet,
+                                textEncoder: nil, secondaryTextEncoder: nil)
+        adapterStrengths += adapters.map(\.strength)
+    }
+
+    /// Pairs each adapter file with its strength.
+    static func paired(_ urls: [URL], _ strengths: [NSNumber]) throws -> [(url: URL, strength: Float)] {
+        guard urls.count == strengths.count else {
+            throw NFKMLXError.unsupportedConfiguration("\(urls.count) adapters take \(urls.count) strengths, not \(strengths.count)")
+        }
+        return zip(urls, strengths).map { ($0, $1.floatValue) }
+    }
+
+    /// `body` with the strengths `context` carries in force.
+    func atStrengths<T>(of context: NFKDiffusionContext, _ body: () -> T) -> T {
+        let strengths = context.conditioning[NFKMLXSDTextToImageModel.adapterStrengthsKey]?.asArray(Float.self)
+        return NFKMLXAdapterRun.$strengths.withValue(strengths, operation: body)
+    }
+
+    /// The request's adapter strengths as the context entry ``atStrengths(of:_:)`` reads, empty for a model without adapters.
+    func strengthConditioning(for request: NFKInferenceRequest) throws -> [String: MLXArray] {
+        guard let strengths = try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths) else { return [:] }
+        return [NFKMLXSDTextToImageModel.adapterStrengthsKey: MLXArray(strengths)]
+    }
+
+    /// The backend's own request parameter where the model holds adapters.
+    var encodedParameterKeys: Set<String> { adapterStrengths.isEmpty ? [] : [NFKParameterAdapterStrengths] }
 
     init(unet: NFKMLXSDUNetConfiguration, vae: NFKMLXSDVAEConfiguration, steps: Int) {
         self.pipeline = NFKMLXSDPipeline(unet: unet, vae: vae)
@@ -104,23 +137,58 @@ public final class NFKMLXMarigold: NSObject {
     /// is encoded. Introduced in InferKit 0.4.0.
     @objc public static let processingResolution = 768
 
-    static func makeModel(steps: Int = 10) -> NFKMLXMarigoldModel {
-        NFKMLXMarigoldModel(steps: steps)
+    static func makeModel(steps: Int = 10, schedule: NFKMLXMarigoldModel.Schedule = .init()) -> NFKMLXMarigoldModel {
+        NFKMLXMarigoldModel(steps: steps, schedule: schedule)
     }
 
     /// Builds from a downloaded release directory: `unet/`, `vae/`, `text_encoder/`, and `tokenizer/`.
     ///
     /// @discussion The networks load at float32. The text encoder encodes the empty prompt Marigold
-    /// conditions on, unpadded as `MarigoldDepthPipeline` encodes it, and is released after. Run inference
-    /// off the render thread. Introduced in InferKit 0.4.0.
+    /// conditions on, unpadded as `MarigoldDepthPipeline` encodes it, and is released after. A directory with
+    /// `scheduler/scheduler_config.json` samples on the schedule it states, which the v1.1 releases need;
+    /// without one the v1.0 release's runs. Run inference off the render thread. Introduced in InferKit 0.4.0.
     @objc(backendWithDirectoryURL:error:)
     public static func backend(directoryURL: URL) throws -> any NFKInferenceBackend {
+        try model(directoryURL: directoryURL).makeBackend()
+    }
+
+    /// Builds from a release directory with LoRA adapters held beside the UNet, in order.
+    ///
+    /// @discussion ``fineTune(_:examples:trainable:objective:optimizer:learningRate:steps:seed:recomputesBlocksInBackward:clipGradientNorm:accumulationSteps:precision:learningRateSchedule:checkpoint:observer:)``
+    /// trains them. They stay unmerged, and a request sets each one's strength through
+    /// `NFKParameterAdapterStrengths`.
+    ///
+    /// - Parameters:
+    ///   - directoryURL: the release.
+    ///   - adapterURLs: the adapter files, in the order they apply.
+    ///   - strengths: one strength per adapter; 1 runs an adapter as trained.
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` when the counts disagree, and
+    ///   `NFKMLXError.loRANotApplicable` when an adapter does not fit the UNet.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:adapterURLs:strengths:error:)
+    public static func backend(directoryURL: URL, adapterURLs: [URL], strengths: [NSNumber]) throws -> any NFKInferenceBackend {
+        try model(directoryURL: directoryURL, adapters: NFKMLXLatentModel.paired(adapterURLs, strengths)).makeBackend()
+    }
+
+    /// Builds from a release directory with another UNet in place of its own: one a fine-tune of the whole network
+    /// saved, or a diffusers checkpoint of the same geometry. Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:unetWeightsURL:error:)
+    public static func backend(directoryURL: URL, unetWeightsURL: URL) throws -> any NFKInferenceBackend {
+        try model(directoryURL: directoryURL, unetWeightsURL: unetWeightsURL).makeBackend()
+    }
+
+    static func model(directoryURL: URL, unetWeightsURL: URL? = nil,
+                      adapters: [(url: URL, strength: Float)] = []) throws -> NFKMLXMarigoldModel {
         let files = try NFKMLXSDReleaseFiles(directoryURL: directoryURL)
-        let model = makeModel()
-        try model.pipeline.loadWeights(unetURL: files.unet, vaeURL: files.vae, precision: .float32)
+        let model = makeModel(schedule: try .init(directoryURL: directoryURL))
+        try model.pipeline.loadWeights(unetURL: unetWeightsURL ?? files.unet, vaeURL: files.vae, precision: .float32)
+        // A saved UNet has no configuration beside it; the release's says how its attention runs.
+        model.pipeline.unet.upcastsAttention = NFKMLXStableDiffusionModels.upcastsAttention(unetWeightsURL: files.unet)
         model.pipeline.textContext = try emptyPromptContext(textEncoderURL: files.textEncoder,
                                                             tokenizerURL: files.tokenizer)
-        return model.makeBackend()
+        try model.attachAdapters(adapters)
+        return model
     }
 
     /// The `[2, 1024]` embedding of the empty prompt: the start and end markers alone, through the
@@ -183,11 +251,17 @@ public final class NFKMLXMarigold: NSObject {
     }
 
     /// Registers Marigold (`marigold-depth`) with `NFKMLXModelRegistry`: a release directory builds
-    /// through ``backend(directoryURL:)``, and a single checkpoint through ``backend(weightsURL:)``.
+    /// through ``backend(directoryURL:)``, and a single checkpoint through ``backend(weightsURL:)``. A directory
+    /// takes the `NFKModelLoadOptionAdapters` load option.
     @objc public static func register() {
-        NFKMLXModelRegistry.register(name: modelName) { weightsURL in
+        NFKMLXModelRegistry.register(name: modelName, consumes: [NFKModelLoadOptionAdapters]) { weightsURL, options in
+            let adapters = try options.adapters()
             if let weightsURL, NFKMLXLatentModel.isDirectory(weightsURL) {
-                return try backend(directoryURL: weightsURL)
+                return try model(directoryURL: weightsURL, adapters: adapters).makeBackend()
+            }
+            guard adapters.isEmpty else {
+                throw NFKMLXError.unsupportedConfiguration("\(modelName) holds adapters beside a release directory, not a "
+                                                          + "single checkpoint")
             }
             return try backend(weightsURL: weightsURL)
         }
@@ -197,10 +271,46 @@ public final class NFKMLXMarigold: NSObject {
 final class NFKMLXMarigoldModel: NFKMLXLatentModel {
     /// The longer side the image is resized to before it is encoded.
     let processingResolution: Int
+    let schedule: Schedule
+
+    /// The parts of a release's `scheduler/scheduler_config.json` that differ between Marigold's releases. The
+    /// defaults are v1.0's.
+    struct Schedule: Equatable {
+        var rescalesTerminalSNR = false
+        var spacing = NFKDiffusionTimestepSpacing.leading
+        var stepsOffset = 1
+
+        init(rescalesTerminalSNR: Bool = false) {
+            self.rescalesTerminalSNR = rescalesTerminalSNR
+        }
+
+        /// Reads a release directory's configuration, or keeps v1.0's schedule for a directory without one.
+        init(directoryURL: URL) throws {
+            let url = directoryURL.appendingPathComponent("scheduler/scheduler_config.json")
+            guard FileManager.default.fileExists(atPath: url.path) else { return }
+            guard let stated = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else {
+                throw NFKMLXError.unsupportedConfiguration("scheduler/scheduler_config.json holds no object")
+            }
+            if let kind = stated["prediction_type"] as? String, kind != "v_prediction" {
+                throw NFKMLXError.unsupportedConfiguration("a Marigold UNet predicts the velocity, not \(kind)")
+            }
+            rescalesTerminalSNR = stated["rescale_betas_zero_snr"] as? Bool ?? false
+            stepsOffset = stated["steps_offset"] as? Int ?? 0
+            switch stated["timestep_spacing"] as? String ?? "leading" {
+            case "leading":
+                spacing = .leading
+            case "trailing":
+                spacing = .trailing
+            case let other:
+                throw NFKMLXError.unsupportedConfiguration("the timestep spacing \(other) is not one this sampler walks")
+            }
+        }
+    }
 
     init(unet: NFKMLXSDUNetConfiguration = .marigold, vae: NFKMLXSDVAEConfiguration = .stableDiffusion,
-         steps: Int, processingResolution: Int = NFKMLXMarigold.processingResolution) {
+         steps: Int, processingResolution: Int = NFKMLXMarigold.processingResolution, schedule: Schedule = Schedule()) {
         self.processingResolution = processingResolution
+        self.schedule = schedule
         super.init(unet: unet, vae: vae, steps: steps)
     }
 
@@ -214,14 +324,19 @@ final class NFKMLXMarigoldModel: NFKMLXLatentModel {
     ///
     /// - Throws: `NFKMLXError.unsupportedInput` when the aspect ratio leaves a side with no pixel.
     func processed(_ image: MLXArray) throws -> (image: MLXArray, padding: (bottom: Int, right: Int)) {
+        try Self.processed(image, resolution: processingResolution,
+                           stride: 1 << (pipeline.vae.configuration.blockChannels.count - 1))
+    }
+
+    static func processed(_ image: MLXArray, resolution: Int, stride: Int) throws
+        -> (image: MLXArray, padding: (bottom: Int, right: Int)) {
         let (height, width) = (image.dim(0), image.dim(1))
         let longer = max(height, width)
-        let resizedHeight = height * processingResolution / longer
-        let resizedWidth = width * processingResolution / longer
+        let resizedHeight = height * resolution / longer
+        let resizedWidth = width * resolution / longer
         guard resizedHeight > 0, resizedWidth > 0 else { throw NFKMLXError.unsupportedInput }
         let batched = image.reshaped([1, height, width, image.dim(2)]) * 2 - 1
         let resized = NFKMLXLatentModel.antialiasedBilinear(batched, height: resizedHeight, width: resizedWidth)
-        let stride = 1 << (pipeline.vae.configuration.blockChannels.count - 1)
         let bottom = (stride - resizedHeight % stride) % stride
         let right = (stride - resizedWidth % stride) % stride
         guard bottom > 0 || right > 0 else { return (resized, (0, 0)) }
@@ -244,8 +359,9 @@ final class NFKMLXMarigoldModel: NFKMLXLatentModel {
     }
 
     /// The release's `scheduler_config.json`: Stable Diffusion's schedule over a velocity-predicting UNet.
-    static func makeScheduler() -> NFKDDIMScheduler {
-        NFKDDIMScheduler(predictionType: .vPrediction)
+    static func makeScheduler(_ schedule: Schedule = Schedule()) -> NFKDDIMScheduler {
+        NFKDDIMScheduler(predictionType: .vPrediction, stepsOffset: schedule.stepsOffset, spacing: schedule.spacing,
+                         rescalesTerminalSNR: schedule.rescalesTerminalSNR)
     }
 
     func makeBackend() -> NFKMLXDiffusionBackend {
@@ -255,17 +371,18 @@ final class NFKMLXMarigoldModel: NFKMLXLatentModel {
 
         return NFKMLXDiffusionBackend(
             identifier: NFKMLXMarigold.modelName, configuration: configuration,
-            scheduler: Self.makeScheduler(),
-            encode: { _, image, _ in
+            scheduler: Self.makeScheduler(schedule), encodedParameterKeys: encodedParameterKeys,
+            encode: { request, image, _ in
                 guard let image else { throw NFKMLXError.unsupportedInput }
                 let model = holder.model as! NFKMLXMarigoldModel
                 let (processed, padding) = try model.processed(image)
                 let latent = model.pipeline.latent(of: processed, scale: model.scale)
                 let (h, w, c) = (latent.shape[1], latent.shape[2], latent.shape[3])
                 let geometry = [image.dim(0), image.dim(1), padding.bottom, padding.right].map { Int32($0) }
-                return NFKDiffusionContext(conditioning: ["image": latent.reshaped([h, w, c]),
-                                                          NFKMLXMarigoldModel.geometryKey: MLXArray(geometry)],
-                                           width: w, height: h)
+                var conditioning = try model.strengthConditioning(for: request)
+                conditioning["image"] = latent.reshaped([h, w, c])
+                conditioning[NFKMLXMarigoldModel.geometryKey] = MLXArray(geometry)
+                return NFKDiffusionContext(conditioning: conditioning, width: w, height: h)
             },
             denoise: { latent, timestep, context, _ in
                 let model = holder.model as! NFKMLXMarigoldModel
@@ -274,9 +391,10 @@ final class NFKMLXMarigoldModel: NFKMLXLatentModel {
                                                latent.shape[latent.ndim - 1]])
                 let conditioned = image.reshaped([1, context.height, context.width, image.shape[2]])
                 // The released UNet takes the image latent first, then the depth latent.
-                let prediction = model.pipeline.unet(
-                    concatenated([conditioned, batched], axis: 3),
-                    timestep: MLXArray([Int32(timestep.train)]), context: model.context)
+                let prediction = model.atStrengths(of: context) {
+                    model.pipeline.unet(concatenated([conditioned, batched], axis: 3),
+                                        timestep: MLXArray([Int32(timestep.train)]), context: model.context)
+                }
                 return prediction.reshaped(latent.shape)
             },
             contextDecode: { latent, context in
@@ -319,6 +437,33 @@ public final class NFKMLXSDUpscaler: NSObject {
                     textEncoderPrecision: nil)
     }
 
+    /// Builds from a release directory at the release's noise level with LoRA adapters held beside the UNet, in order.
+    ///
+    /// @discussion ``fineTune(_:examples:trainable:objective:optimizer:learningRate:weightDecay:steps:seed:recomputesBlocksInBackward:clipGradientNorm:accumulationSteps:precision:learningRateSchedule:checkpoint:observer:)``
+    /// trains them. They stay unmerged, and a request sets each one's strength through
+    /// `NFKParameterAdapterStrengths`. The text encoder is held as ``NFKMLXResidency/automatic`` holds it.
+    ///
+    /// - Parameters:
+    ///   - directoryURL: the release.
+    ///   - adapterURLs: the adapter files, in the order they apply.
+    ///   - strengths: one strength per adapter; 1 runs an adapter as trained.
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` when the counts disagree, and
+    ///   `NFKMLXError.loRANotApplicable` when an adapter does not fit the UNet.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:adapterURLs:strengths:error:)
+    public static func backend(directoryURL: URL, adapterURLs: [URL], strengths: [NSNumber]) throws -> any NFKInferenceBackend {
+        try model(directoryURL: directoryURL, adapters: NFKMLXLatentModel.paired(adapterURLs, strengths)).makeBackend()
+    }
+
+    /// Builds from a release directory at the release's noise level with another UNet in place of its own: one a
+    /// fine-tune of the whole network saved, or a diffusers checkpoint of the same geometry. Introduced in InferKit
+    /// 0.4.0.
+    @objc(backendWithDirectoryURL:unetWeightsURL:error:)
+    public static func backend(directoryURL: URL, unetWeightsURL: URL) throws -> any NFKInferenceBackend {
+        try model(directoryURL: directoryURL, unetWeightsURL: unetWeightsURL).makeBackend()
+    }
+
     /// Builds from a downloaded release directory as ``backend(directoryURL:noiseLevel:)`` does, with the
     /// text encoder held as `residency` says and loaded at `textEncoderPrecision`.
     ///
@@ -336,6 +481,13 @@ public final class NFKMLXSDUpscaler: NSObject {
     @objc(backendWithDirectoryURL:noiseLevel:residency:textEncoderPrecision:error:)
     public static func backend(directoryURL: URL, noiseLevel: Int, residency: NFKMLXResidency,
                                textEncoderPrecision: String?) throws -> any NFKInferenceBackend {
+        try model(directoryURL: directoryURL, noiseLevel: noiseLevel, residency: residency,
+                  textEncoderPrecision: textEncoderPrecision).makeBackend()
+    }
+
+    static func model(directoryURL: URL, noiseLevel: Int = NFKMLXSDUpscalerModel.releaseNoiseLevel,
+                      residency: NFKMLXResidency = .automatic, textEncoderPrecision: String? = nil,
+                      unetWeightsURL: URL? = nil, adapters: [(url: URL, strength: Float)] = []) throws -> NFKMLXSDUpscalerModel {
         let files = try NFKMLXSDReleaseFiles(directoryURL: directoryURL)
         let precisionOption = textEncoderPrecision.map { [NFKModelLoadOptionPrecision: $0 as Any] } ?? [:]
         let cast = try NFKMLXLoadOptions(precisionOption)
@@ -345,7 +497,10 @@ public final class NFKMLXSDUpscaler: NSObject {
         let plan = try NFKMLXResidencyBudget.plan(stages, residency: residency, budget: NFKMLXResidencyBudget.current())
 
         let model = makeModel(noiseLevel: noiseLevel)
-        try model.pipeline.loadWeights(unetURL: files.unet, vaeURL: files.vae, precision: .float32)
+        try model.pipeline.loadWeights(unetURL: unetWeightsURL ?? files.unet, vaeURL: files.vae, precision: .float32)
+        // A saved UNet has no configuration beside it; the release's says how its attention runs.
+        model.pipeline.unet.upcastsAttention = NFKMLXStableDiffusionModels.upcastsAttention(unetWeightsURL: files.unet)
+        try model.attachAdapters(adapters)
         let textEncoder = NFKMLXStage {
             try NFKMLXSDTextEncoder.net(configuration: .stableDiffusion21, weightsURL: files.textEncoder,
                                         precision: .float32, castingTo: cast)
@@ -356,7 +511,7 @@ public final class NFKMLXSDUpscaler: NSObject {
         if plan.holdsStagesResident {
             try model.textStaging.use(textEncoder) { _ in }
         }
-        return model.makeBackend()
+        return model
     }
 
     /// The bytes `files` hold with their floating tensors at `dtype`.
@@ -421,13 +576,20 @@ public final class NFKMLXSDUpscaler: NSObject {
     /// Registers the ×4 latent upscaler (`sd-x4-upscaler`) with `NFKMLXModelRegistry`: a release
     /// directory builds through ``backend(directoryURL:noiseLevel:residency:textEncoderPrecision:)`` at the
     /// release's noise level, with the residency and the precision `NFKModelLoadOptionResidency` and
-    /// `NFKModelLoadOptionPrecision` name, and a single checkpoint through ``backend(weightsURL:)``.
+    /// `NFKModelLoadOptionPrecision` name, and a single checkpoint through ``backend(weightsURL:)``. A directory
+    /// also takes the `NFKModelLoadOptionAdapters` load option.
     @objc public static func register() {
         NFKMLXModelRegistry.register(name: modelName,
-                                     consumes: [NFKModelLoadOptionResidency, NFKModelLoadOptionPrecision]) { weightsURL, options in
+                                     consumes: [NFKModelLoadOptionResidency, NFKModelLoadOptionPrecision,
+                                                NFKModelLoadOptionAdapters]) { weightsURL, options in
+            let adapters = try options.adapters()
             if let weightsURL, NFKMLXLatentModel.isDirectory(weightsURL) {
-                return try backend(directoryURL: weightsURL, noiseLevel: NFKMLXSDUpscalerModel.releaseNoiseLevel,
-                                   residency: options.residency, textEncoderPrecision: options.precisionName)
+                return try model(directoryURL: weightsURL, residency: options.residency,
+                                 textEncoderPrecision: options.precisionName, adapters: adapters).makeBackend()
+            }
+            guard adapters.isEmpty else {
+                throw NFKMLXError.unsupportedConfiguration("\(modelName) holds adapters beside a release directory, not a "
+                                                          + "single checkpoint")
             }
             return try backend(weightsURL: weightsURL)
         }
@@ -514,7 +676,8 @@ final class NFKMLXSDUpscalerModel: NFKMLXLatentModel {
         // The upscaler conditions on the low-resolution image itself, not on its latent, and denoises a
         // latent four times its size.
         let low = image.reshaped([1, image.shape[0], image.shape[1], image.shape[2]]) * 2 - 1
-        var conditioning = ["low": noised(low)[0]]
+        var conditioning = try strengthConditioning(for: request)
+        conditioning["low"] = noised(low)[0]
         let prompt = request.prompt ?? "", negativePrompt = request.negativePrompt ?? ""
         // An unconditional context equal to the conditional one guides nothing, so one pass runs.
         let guides = negativePrompt != prompt
@@ -545,11 +708,13 @@ final class NFKMLXSDUpscalerModel: NFKMLXLatentModel {
         let batched = latent.reshaped([1, context.height, context.width, latent.shape[latent.ndim - 1]])
         let conditioned = low.reshaped([1, context.height, context.width, low.shape[2]])
         let input = concatenated([batched, conditioned], axis: 3)
-        let conditional = prediction(input, timestep, context: context.conditioning[Self.contextKey] ?? self.context)
+        let conditional = atStrengths(of: context) {
+            prediction(input, timestep, context: context.conditioning[Self.contextKey] ?? self.context)
+        }
         guard guidanceScale > 1, let unconditionalContext = context.conditioning[Self.unconditionalContextKey] else {
             return conditional.reshaped(latent.shape)
         }
-        let unconditional = prediction(input, timestep, context: unconditionalContext)
+        let unconditional = atStrengths(of: context) { prediction(input, timestep, context: unconditionalContext) }
         eval(unconditional)
         return NFKReferenceRounding.guided(unconditional, conditional, scale: guidanceScale).reshaped(latent.shape)
     }
@@ -563,6 +728,7 @@ final class NFKMLXSDUpscalerModel: NFKMLXLatentModel {
             identifier: NFKMLXSDUpscaler.modelName, configuration: configuration,
             scheduler: Self.makeScheduler(),
             encodedInputKeys: textEncoder == nil ? [] : [NFKInputPrompt, NFKInputNegativePrompt],
+            encodedParameterKeys: encodedParameterKeys,
             encode: { request, image, _ in
                 try (holder.model as! NFKMLXSDUpscalerModel).encode(request: request, image: image)
             },

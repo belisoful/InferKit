@@ -7127,6 +7127,8 @@
         "sd_unet",
         "sd_lora_loss",
         "ip_adapter_loss",
+        "marigold_loss",
+        "sd_upscaler_loss",
         "sd_vae",
         "sd_scheduler",
         "sd_text_encoder",
@@ -9438,6 +9440,8 @@
     {"key": "IK_PARITY_RAFT_LOSS", "record": "records/raft-loss.safetensors", "environment": "llm", "command": "raft_loss (IK_RAFT_SRC at princeton-vl/RAFT 2888e15, --checkpoint raft-things.pth: the training step on the released weights in float64 with the running statistics held and moving, every gradient's norm, each stage's settings, and the one-cycle schedule)"},
     {"key": "IK_PARITY_PILLOW_CHANGES", "record": "records/pillow-changes.safetensors", "environment": "llm", "command": "pillow_changes (weight-free: ImageEnhance, torchvision's adjust_hue and affine, and Image.rotate over an 8-bit crop of the plate, with the doubles each took)"},
     {"key": "IK_PARITY_RAFT_SPARSE", "record": "records/raft-sparse.safetensors", "environment": "llm", "command": "raft_sparse (IK_RAFT_SRC at princeton-vl/RAFT 2888e15; weight-free: SparseFlowAugmentor.resize_sparse_flow_map over a field of 40 by 50 vectors under five scales)"},
-    {"key": "IK_PARITY_BIREFNET_LOSS", "record": "records/birefnet-loss.safetensors", "environment": "videoxfun", "command": "birefnet_loss (IK_BIREFNET_SRC at ZhengPeng7/BiRefNet 0dcc783: Trainer._train_batch on a tiny random network in float64 at the general and the dichotomous weights, every gradient's norm, the running statistics, each task's settings, and the data set's arrays)"}
+    {"key": "IK_PARITY_BIREFNET_LOSS", "record": "records/birefnet-loss.safetensors", "environment": "videoxfun", "command": "birefnet_loss (IK_BIREFNET_SRC at ZhengPeng7/BiRefNet 0dcc783: Trainer._train_batch on a tiny random network in float64 at the general and the dichotomous weights, every gradient's norm, the running statistics, each task's settings, and the data set's arrays)"},
+    {"key": "IK_PARITY_MARIGOLD_LOSS", "record": "records/marigold-loss.safetensors", "environment": "diffusers", "command": "marigold_loss (IK_MARIGOLD_SRC at prs-eth/Marigold 2bfbdea; a tiny 8-channel UNet, the trainer's multi-resolution noise and its draws, the masked velocity loss and every gradient on the v1.0 schedule and on the trainer's rescaled one, three Adam updates under IterExponential, and a depth map through the trainer's normalizer)"},
+    {"key": "IK_PARITY_SD_UPSCALER_LOSS", "record": "records/sd-upscaler-loss.safetensors", "environment": "diffusers", "command": "sd_upscaler_loss (IK_SD_UPSCALER_SRC at Stability-AI/stablediffusion cf1d67a; LatentUpscaleDiffusion's own get_input and p_losses over a tiny diffusers UNet: the noised small picture and its levels, the velocity loss, every gradient, and three AdamW updates)"}
   ]
 }

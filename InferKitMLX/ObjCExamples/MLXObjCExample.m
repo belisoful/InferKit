@@ -2476,6 +2476,38 @@
 	               @selector(backendWithVariant:directoryURL:birefnetWeightsURL:residency:adapterURLs:strengths:error:)]);
 }
 
+// Docs/examples.md: Teaching Marigold your own depth, and Teaching the ×4 upscaler your own pictures. The settings and the
+// entries; a run reads a release, which the Swift tests cover.
+- (void)testLatentDiffusionFineTunesReachObjectiveC
+{
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/latent-diffusion"];
+	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	NSArray<NSURL *> *adapters = @[absent];
+	NSArray<NSNumber *> *strengths = @[@1];
+
+	NFKMLXMarigoldFineTuneOptions *depth = [[NFKMLXMarigoldFineTuneOptions alloc] init];
+	XCTAssertEqual(depth.rank, 4);
+	XCTAssertEqual(depth.resolution, 640);
+	XCTAssertFalse(depth.trainsWholeNetwork);
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXMarigold fineTuneWithDirectoryURL:absent images:@[] depths:@[] options:depth outputDirectoryURL:output
+	                                                error:&error]);
+	XCTAssertNotNil(error);
+	XCTAssertNil([NFKMLXMarigold backendWithDirectoryURL:absent adapterURLs:adapters strengths:strengths error:NULL]);
+	XCTAssertNil([NFKMLXMarigold backendWithDirectoryURL:absent unetWeightsURL:absent error:NULL]);
+
+	NFKMLXSDUpscalerFineTuneOptions *upscale = [[NFKMLXSDUpscalerFineTuneOptions alloc] init];
+	XCTAssertEqualWithAccuracy(upscale.learningRate, 1e-4f, 1e-10);
+	XCTAssertEqualWithAccuracy(upscale.weightDecay, 0.01f, 1e-8);
+	XCTAssertEqual(upscale.resolution, 512);
+	error = nil;
+	XCTAssertNil([NFKMLXSDUpscaler fineTuneWithDirectoryURL:absent images:@[] smallImages:nil captions:nil options:upscale
+	                                     outputDirectoryURL:output error:&error]);
+	XCTAssertNotNil(error);
+	XCTAssertNil([NFKMLXSDUpscaler backendWithDirectoryURL:absent adapterURLs:adapters strengths:strengths error:NULL]);
+	XCTAssertNil([NFKMLXSDUpscaler backendWithDirectoryURL:absent unetWeightsURL:absent error:NULL]);
+}
+
 // Docs/examples.md: Training an IP-Adapter. The settings and the entry; a run reads a release, which the Swift tests cover.
 - (void)testIPAdapterFineTuneReachesObjectiveC
 {

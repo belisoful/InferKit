@@ -2015,6 +2015,84 @@ id<NFKInferenceBackend> steered = [NFKMLXTextToImage imageAdapterBackendWithMode
 - The published adapters come from millions of pictures. A small set suits continuing from one of them.
 - The Plus, FaceID, and SDXL adapters have other projections, which InferKit does not load or train.
 
+### Teaching Marigold your own depth
+
+Marigold learns a camera, a scene, or a sensor's style from pictures and their depth maps. Zero marks a pixel whose depth
+is unknown, and the loss leaves it out. The depth needs no unit: each map is normalized to its own range.
+
+```swift
+let examples: [NFKMLXMarigoldTrainingExample]
+do {
+    let reader = try NFKMLXMarigoldExampleReader(directoryURL: marigoldDirectory)
+    examples = try mySet.map { try reader.example(image: $0.image, depthImage: $0.depth) }
+}
+let unet = try NFKMLXMarigold.network(directoryURL: marigoldDirectory)
+try NFKMLXMarigold.fineTune(unet, examples: { [examples[$0 % examples.count]] },
+                            objective: .release(directoryURL: marigoldDirectory), steps: 1000)
+let adapter = try NFKMLXTextToImage.saveAdapters(of: unet, toDirectoryURL: tunedDirectory)
+let backend = try NFKMLXMarigold.backend(directoryURL: marigoldDirectory, adapterURLs: [adapter], strengths: [1])
+```
+
+From Objective-C, one call reads the pictures, trains, and writes the result:
+
+<!-- objc-check: given NSURL *marigoldDirectory; NSArray *pictures; NSArray *depthMaps; NSURL *tunedDirectory; -->
+```objc
+NFKMLXMarigoldFineTuneOptions *options = [[NFKMLXMarigoldFineTuneOptions alloc] init];
+options.steps = 1000;
+NSArray<NSNumber *> *losses = [NFKMLXMarigold fineTuneWithDirectoryURL:marigoldDirectory
+                                                                images:pictures
+                                                                depths:depthMaps
+                                                               options:options
+                                                    outputDirectoryURL:tunedDirectory
+                                                                 error:&error];
+NSURL *adapter = [tunedDirectory URLByAppendingPathComponent:@"pytorch_lora_weights.safetensors"];
+id<NFKInferenceBackend> tuned = [NFKMLXMarigold backendWithDirectoryURL:marigoldDirectory
+                                                            adapterURLs:@[adapter]
+                                                              strengths:@[@1]
+                                                                  error:&error];
+```
+
+- A depth image is gray, at 8 or 16 bits, brighter farther away. `example(image:depth:)` takes `[H, W]` distances.
+- `trainable: .everything` trains the whole UNet, as the authors do. `NFKMLXWeights.save` writes it, and
+  `backend(directoryURL:unetWeightsURL:)` runs it. The authors publish no adapter training.
+- The authors average 32 pictures an update; `accumulationSteps` raises the count without more memory.
+
+### Teaching the ×4 upscaler your own pictures
+
+The upscaler learns the detail of a kind of picture: a film stock, a product line, a game's textures. Each example is a cut
+of a large picture and the same cut at a quarter of the size.
+
+```swift
+let examples: [NFKMLXSDUpscalerTrainingExample]
+do {
+    let reader = try NFKMLXSDUpscalerExampleReader(directoryURL: upscalerDirectory)
+    examples = try mySet.enumerated().map {
+        try reader.example(image: $1.image, caption: $1.caption, cropSeed: UInt64($0))
+    }
+}
+let unet = try NFKMLXSDUpscaler.network(directoryURL: upscalerDirectory)
+try NFKMLXSDUpscaler.fineTune(unet, examples: { [examples[$0 % examples.count]] }, steps: 1000)
+let adapter = try NFKMLXTextToImage.saveAdapters(of: unet, toDirectoryURL: tunedDirectory)
+let backend = try NFKMLXSDUpscaler.backend(directoryURL: upscalerDirectory, adapterURLs: [adapter], strengths: [1])
+```
+
+<!-- objc-check: given NSURL *upscalerDirectory; NSArray *pictures; NSURL *tunedDirectory; -->
+```objc
+NFKMLXSDUpscalerFineTuneOptions *options = [[NFKMLXSDUpscalerFineTuneOptions alloc] init];
+options.steps = 1000;
+NSArray<NSNumber *> *losses = [NFKMLXSDUpscaler fineTuneWithDirectoryURL:upscalerDirectory
+                                                                  images:pictures
+                                                             smallImages:nil
+                                                                captions:nil
+                                                                 options:options
+                                                      outputDirectoryURL:tunedDirectory
+                                                                   error:&error];
+```
+
+- The published code does not say how its small pictures were made. The reader reduces by bicubic resampling; pass
+  `small:` with your own to teach a camera's blur or a codec's damage.
+- `trainable: .everything` trains the whole UNet, as with Marigold.
+
 ### Few-step adapters: LCM-LoRA, SDXL-Lightning, and Hyper-SD (`NFKMLXSDLoRA`)
 
 A released LoRA merges into the UNet's weights, so the adapted model runs at the base model's cost.

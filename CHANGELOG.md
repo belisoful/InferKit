@@ -634,6 +634,21 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Marigold and the ×4 upscaler fine-tune on your own pictures
+
+- `NFKMLXMarigold.fineTune` trains on pictures and their depth maps at the objective of Marigold's own trainer:
+  a masked latent loss on the velocity, under multi-resolution noise. `NFKMLXSDUpscaler.fineTune` trains on
+  pictures at the published upscaler's objective, with the small picture noised at a random level.
+- Both train LoRA adapters by default, and the whole UNet as their authors do with `.everything`.
+- `NFKMLXMarigoldExampleReader` and `NFKMLXSDUpscalerExampleReader` make the training examples.
+- `marigold-depth` and `sd-x4-upscaler` hold LoRA adapters beside their weights
+  (`backendWithDirectoryURL:adapterURLs:strengths:error:`, the `NFKModelLoadOptionAdapters` load option, and
+  `NFKParameterAdapterStrengths` per request), and `backendWithDirectoryURL:unetWeightsURL:error:` runs a
+  fine-tuned UNet in the release's place.
+- Marigold reads its noise schedule and step spacing from the release's `scheduler/scheduler_config.json`, so a
+  release that states its own schedule samples on it.
+- Objective-C runs both fine-tunes with one call each.
+
 #### Train your own IP-Adapter over Stable Diffusion
 
 - `NFKMLXIPAdapter.fineTune` trains an IP-Adapter over Stable Diffusion 1.5 or 2.1 as its authors'

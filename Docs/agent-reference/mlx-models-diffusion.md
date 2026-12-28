@@ -410,17 +410,26 @@ The diffusion backend seam and schedulers, the SD networks and pipelines, IP-Ada
   0.0128, worst layer 20 at 0.0813); the pooled state 3.522e-05 from float32, against the reference's own
   3.589e-05.
   Marigold encodes its empty prompt once at load and releases the encoder, so it takes neither option.
-  Customization: trainable at `LoRA`, with no recipe written yet. prs-eth/Marigold at 2bfbdea
-  (`src/trainer/marigold_depth_trainer.py`) trains the whole UNet with a masked latent MSE on the
-  v-target, the autoencoder and the empty-text embedding frozen and no teacher; Adam at 3e-5 under its
-  `IterExponential` schedule, an effective batch of 32 over 30k iterations. The affine invariance is in
-  the target normalization, which maps the 2nd and 98th percentiles to [−1, 1]. On a device the level is
-  LoRA on the UNet, as for the SD 1.5 UNet. The upscaler's objective is in
-  Stability-AI/stablediffusion's `ddpm.py`: L2 on v, the low-resolution image noised at a level drawn
-  uniformly from [0, 350) and passed as the class label, AdamW at 1e-4. That repository is deleted and
-  was read from a mirror whose commit could not be pinned, which makes this the weakest reading behind
-  the ruling; its launcher and degradation pipeline are not published, so a recipe supplies the
-  degradation.
+  Customization: `NFKMLXMarigold.fineTune` and `NFKMLXSDUpscaler.fineTune` (`NFKMLXMarigoldTraining.swift`,
+  `NFKMLXSDUpscalerTraining.swift`, over `NFKMLXLatentDiffusionTraining.swift`) train LoRA adapters on the UNet or, with
+  `.everything`, all of it, which is what both authors train. Neither publishes adapter training; the adapters are diffusers'
+  for Stable Diffusion (rank 4 on the attention projections, 1e-4).
+  - Marigold is held to prs-eth/Marigold at 2bfbdea (`src/trainer/marigold_depth_trainer.py`): the mean squared error on the
+    velocity over the latent cells whose 64 pixels are all known, multi-resolution noise at strength 0.9 annealed by the
+    timestep, torch's Adam at 3e-5 under `IterExponential`, 32 pictures an update, and no clipping. A depth map's 2nd and
+    98th percentiles map to [−1, 1], and zero is unknown. The trainer's own noise schedule ends without signal
+    (`rescale_betas_zero_snr`), while v1.0 samples on one that does not; `NFKMLXMarigoldObjective.release(directoryURL:)`
+    trains on the schedule the release samples on. The trainer reads 640×480 pictures; the reader resizes as inference does,
+    to a longer side of 640.
+  - The upscaler is held to `LatentUpscaleDiffusion` in Stability-AI/stablediffusion at cf1d67a
+    (`ldm/models/diffusion/ddpm.py`, `configs/stable-diffusion/x4-upscaling.yaml`): the mean squared error on the velocity, the
+    small picture noised at a level drawn from [0, 350) and passed as the class, torch's AdamW at 1e-4, and a constant rate.
+    The published code does not describe where its small pictures come from. The reader's bicubic reduction is this port's
+    default, and a caller's own small picture replaces it.
+  - The oracles are `run_reference.py marigold_loss` and `sd_upscaler_loss` (`IK_PARITY_MARIGOLD_LOSS`,
+    `IK_PARITY_SD_UPSCALER_LOSS`), over tiny UNets. The upscaler's runs diffusers' UNet behind the reference's own class.
+  - Marigold's sampler reads `scheduler/scheduler_config.json` (`NFKMLXMarigoldModel.Schedule`): the terminal rescaling, the
+    spacing, and the step offset. A release that predicts anything but the velocity is refused.
   Default request (2026-12-05): the upscaler's UNet runs at the input image's own size, so a 1024² input
   holds 1024² maps of up to 768 channels. Its forward sets `NFKMLXOrderedBlocks.stripsLargeMaps`:
   - each Winograd convolution runs over row strips, each evaluated before the next;

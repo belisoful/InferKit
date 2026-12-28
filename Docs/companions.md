@@ -550,7 +550,8 @@ models.
   diffusion backend: VAE-encode the plate, denoise a 9-channel input over the DDIM loop, VAE-decode. It holds
   LoRA adapters, and `NFKMLXTextToImage.fineTune` trains them on your own pictures.
 - **`NFKMLXMarigold`** / **`NFKMLXSDUpscaler`** — image-conditioned latent-diffusion models on the
-  diffusion backend: Marigold depth (image → depth) and the SD ×4 latent upscaler (image → ×4 image).
+  diffusion backend: Marigold depth (image → depth) and the SD ×4 latent upscaler (image → ×4 image). Each
+  `fineTune` trains on your own pictures, Marigold's with their depth maps.
 - **`NFKMLXStableNormal`** — StableNormal-turbo (`stablenormal-turbo`), a one-step surface-normal estimator
   over Stable Diffusion 2's networks: the image's latent, a ControlNet-VAE's residuals over it, one UNet
   evaluation at timestep 0, and the decode renormalized per pixel. An image in, its normal map at the
@@ -1280,7 +1281,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred two models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred three models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

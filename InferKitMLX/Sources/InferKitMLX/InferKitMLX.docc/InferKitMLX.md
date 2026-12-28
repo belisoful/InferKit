@@ -196,6 +196,11 @@ The figures have three limits:
 - ``NFKMLXDepth3Estimator``
 - ``NFKMLXDepth3Camera``
 - ``NFKMLXMarigold``
+- ``NFKMLXMarigoldObjective``
+- ``NFKMLXMarigoldTrainingExample``
+- ``NFKMLXMarigoldExampleReader``
+- ``NFKMLXMarigoldFineTuneOptions``
+- ``NFKMLXLatentTrainable``
 - ``NFKMLXStableNormal``
 - ``NFKMLXStableNormalBackend``
 - ``NFKMLXStableNormalNet``
@@ -503,6 +508,10 @@ The figures have three limits:
 - ``NFKMLXCosmosTokenizerCode``
 - ``NFKMLXCosmosFSQ``
 - ``NFKMLXSDUpscaler``
+- ``NFKMLXSDUpscalerObjective``
+- ``NFKMLXSDUpscalerTrainingExample``
+- ``NFKMLXSDUpscalerExampleReader``
+- ``NFKMLXSDUpscalerFineTuneOptions``
 - ``NFKMLXVideoBackend``
 - ``NFKMLXVideoFile``
 

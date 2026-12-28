@@ -101,13 +101,17 @@ public struct NFKDDIMScheduler: NFKDiffusionScheduler {
     ///     (the released Stable Diffusion setting) it uses the ratio at training step 0.
     ///   - spacing: How the schedule walks the training range. `trailing` ignores `stepsOffset`, as
     ///     the reference does.
+    ///   - rescalesTerminalSNR: Shifts and scales the schedule so its last training step holds no signal
+    ///     (the reference's `rescale_betas_zero_snr`), for a release trained that way. Such a release
+    ///     predicts the velocity. Introduced in InferKit 0.4.0.
     public init(trainingSteps: Int = 1000,
                 betaStart: Float = 0.00085,
                 betaEnd: Float = 0.012,
                 predictionType: NFKDiffusionPredictionType = .epsilon,
                 stepsOffset: Int = 1,
                 setsAlphaToOne: Bool = false,
-                spacing: NFKDiffusionTimestepSpacing = .leading) {
+                spacing: NFKDiffusionTimestepSpacing = .leading,
+                rescalesTerminalSNR: Bool = false) {
         self.trainingSteps = max(trainingSteps, 1)
         self.predictionType = predictionType
         self.stepsOffset = stepsOffset
@@ -124,8 +128,21 @@ public struct NFKDDIMScheduler: NFKDiffusionScheduler {
             cumulative *= (1 - beta)
             bars.append(cumulative)
         }
+        if rescalesTerminalSNR {
+            bars = Self.rescaled(bars)
+        }
         self.alphaBars = bars
         self.finalAlphaBar = setsAlphaToOne ? 1 : bars[0]
+    }
+
+    /// The signal ratios with their square roots moved so the last is zero and the first keeps its value.
+    private static func rescaled(_ bars: [Float]) -> [Float] {
+        let roots = bars.map(sqrtf)
+        guard let first = roots.first, let last = roots.last, first > last else { return bars }
+        return roots.map { root in
+            let moved = (root - last) * first / (first - last)
+            return moved * moved
+        }
     }
 
     // A guard against dividing by zero on a pathological schedule. The released Stable Diffusion

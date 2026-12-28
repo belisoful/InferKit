@@ -344,6 +344,8 @@ final class NFKMLXSDAdapterTests: XCTestCase {
         let expected = ["stable-diffusion-v1-5": NFKModelAdapterBaseStableDiffusion1,
                         "stable-diffusion-2-1-base": NFKModelAdapterBaseStableDiffusion2,
                         "sd-inpaint": NFKModelAdapterBaseStableDiffusion1,
+                        "marigold-depth": "prs-eth/marigold-depth-v1-0",
+                        "sd-x4-upscaler": "stabilityai/stable-diffusion-x4-upscaler",
                         "stable-diffusion-xl-base-1.0": NFKModelAdapterBaseStableDiffusionXL,
                         "sdxl-turbo": NFKModelAdapterBaseStableDiffusionXL,
                         "lcm-dreamshaper-v7": NFKModelAdapterBaseStableDiffusion1,

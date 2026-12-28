@@ -238,6 +238,50 @@ final class MLXCustomizationExamples: XCTestCase {
         }
     }
 
+    /// A UNet of two or three narrow levels, which stands in for a release's.
+    private func narrowed(_ release: NFKMLXSDUNetConfiguration, _ channels: [Int], attends: [Bool]) -> NFKMLXSDUNetConfiguration {
+        var configuration = release
+        configuration.blockChannels = channels
+        configuration.attends = attends
+        configuration.attentionHeads = channels.map { _ in 2 }
+        configuration.onlyCrossAttention = channels.map { _ in false }
+        configuration.transformerLayers = channels.map { _ in 1 }
+        configuration.layersPerBlock = 1
+        configuration.crossAttentionDimensions = 32
+        return configuration
+    }
+
+    // Docs/examples.md: Teaching Marigold your own depth
+    func testExampleTeachingMarigoldOwnDepth() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        let unet = NFKMLXSDUNet(configuration: narrowed(.marigold, [32, 64], attends: [true, false]))
+        let example = NFKMLXMarigoldTrainingExample(image: MLXRandom.normal([8, 8, 4]), depth: MLXRandom.normal([8, 8, 4]),
+                                                    valid: MLXArray.ones([8, 8, 1]), context: MLXRandom.normal([2, 32]))
+        let history = try NFKMLXMarigold.fineTune(unet, examples: { _ in [example] }, steps: 2)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertTrue(history.allSatisfy(\.isFinite))
+
+        let tuned = FileManager.default.temporaryDirectory.appendingPathComponent("marigold-lora-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+        let adapter = try NFKMLXTextToImage.saveAdapters(of: unet, toDirectoryURL: tuned)
+        XCTAssertEqual(adapter.lastPathComponent, "pytorch_lora_weights.safetensors")
+    }
+
+    // Docs/examples.md: Teaching the ×4 upscaler your own pictures
+    func testExampleTeachingTheUpscalerOwnPictures() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        let unet = NFKMLXSDUNet(configuration: narrowed(.upscaler, [32, 64], attends: [false, true]))
+        let latent = MLXRandom.normal([8, 8, 4])
+        let example = NFKMLXSDUpscalerTrainingExample(mean: latent, logVariance: MLXArray.zeros([8, 8, 4]) - 10,
+                                                      small: MLXRandom.uniform(low: -1, high: 1, [8, 8, 3]),
+                                                      context: MLXRandom.normal([77, 32]))
+        let history = try NFKMLXSDUpscaler.fineTune(unet, examples: { _ in [example] }, steps: 2)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertTrue(history.allSatisfy(\.isFinite))
+    }
+
     // Docs/examples.md: Training an IP-Adapter
     func testExampleTrainingAnIPAdapter() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

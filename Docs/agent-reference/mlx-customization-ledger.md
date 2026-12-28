@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 102 |
-| `trainable`, no recipe yet | 24 |
+| `ships` | 103 |
+| `trainable`, no recipe yet | 23 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 21 |
@@ -88,7 +88,7 @@ The model entries become 190 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-One hundred two rows ship a recipe and 24 models are trainable with none written. That is the size of
+One hundred three rows ship a recipe and 23 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -244,7 +244,7 @@ ship.
 | `NFKMLXTextToImage` | ships | LoRA | public | SD 1.5 and SD 2.1: diffusers' `train_text_to_image_lora.py` at 6edb1d8, rank 4 on every attention's projections, the noise or the velocity, with its Min-SNR weights and noise offset. SD 2.1's released weights are not trained in a test. `.sdxl` and `.sdxlTurbo` are offline on SDXL's grounds. `.sdxlLightning` and `.latentConsistency15` are offline: each is a distillation whose objective needs the teacher UNet (adversarial for Lightning, consistency for LCM), which no recipe here describes. A released LoRA merged through `NFKMLXSDLoRA` is inference, not training. |
 | `NFKMLXIPAdapter` | ships | LoRA (adapter) | public | tencent-ailab/IP-Adapter at 62e4af9, `tutorial_train.py`: the projection and `to_k_ip` / `to_v_ip` over a frozen UNet, on Stable Diffusion 1.5. The Plus, FaceID, and SDXL adapters are not ported. |
 | `NFKMLXSDTextEncoderNet` | offline | — | public | Its reference objective is CLIP's contrastive loss, which needs the large batch of negatives. |
-| `NFKMLXMarigold` / `NFKMLXSDUpscaler` | trainable | LoRA | internal | Marigold's trainer runs a latent MSE on v over the whole UNet at Adam 3e-5, no teacher. The upscaler's `ddpm.py` objective (read from a mirror at an unpinned commit; the original repository is deleted) needs a caller-supplied degradation. LoRA on the UNet fits a device. |
+| `NFKMLXMarigold` / `NFKMLXSDUpscaler` | ships | LoRA, full | public | prs-eth/Marigold at 2bfbdea (`marigold_depth_trainer.py`) and Stability-AI/stablediffusion at cf1d67a (`LatentUpscaleDiffusion`). Both authors train the whole UNet, which `.everything` does; LoRA on the UNet is the default and fits a device. The published upscaler code does not say how its small pictures were made, so the reader's bicubic reduction is this port's. |
 | `NFKMLXStableNormal` | untrainable | — | public | hugoycj/StableNormal at 1b7203c publishes inference scripts only and no YOSO training code, so no objective exists to measure against. `NFKMLXStableNormalNet` stays a public network builder. |
 | `NFKMLXTAESD` | untrainable | — | internal | madebyollin/taesd publishes the network and its weights only. |
 | `NFKMLXSDPromptTokenizer` | untrainable | — | n/a | A tokenizer carries no parameters. |
@@ -403,7 +403,7 @@ the recipe detail.
 | `NFKMLXBiRefNet` | ships, head-retarget or full | ZhengPeng7/BiRefNet at 0dcc783, `config.py`, `loss.py`, and `train.py`. |
 | `NFKMLXRVM` | trainable, full | PeterL1n/RobustVideoMatting at 53d74c6, `train.py` and `train_loss.py`. |
 | `NFKMLXMODNet` | trainable, full | ZHKKKe/MODNet at 28165a4, `src/trainer.py`. Its data loader and augmentation are unpublished. |
-| `NFKMLXBiSeNetV2` | trainable, head-retarget | CoinCheung/BiSeNet at 12cd095 and c6d7405, `lib/models/bisenetv2.py` and `tools/train_amp.py`. |
+| `NFKMLXBiSeNetV2` | ships, full | CoinCheung/BiSeNet at 12cd095 and c6d7405, `lib/models/bisenetv2.py` and `tools/train_amp.py`. |
 | `NFKMLXPose` | trainable, head-retarget | microsoft/human-pose-estimation.pytorch at 49f3f44, `lib/core/loss.py` and the COCO ResNet-50 config. |
 | `NFKMLXVitPose` | trainable, head-retarget | ViTAE-Transformer/ViTPose at c050ed2, its COCO configs and mmpose losses. |
 | `NFKMLXRetinaFace` | ships, full | biubug6/Pytorch_Retinaface at b984b4b, `train.py` and `multibox_loss.py`. |
@@ -420,7 +420,7 @@ the recipe detail.
 | `NFKMLXHTDemucs` | ships, full | facebookresearch/demucs v4.0.1 at ef66d25, `solver.py`, `augment.py`, `train.py`, and `conf/`, with each release's `training_args`. |
 | `NFKMLXSNAC` | untrainable | hubertsiuzdak/snac at 8f79a71, the whole tree. |
 | `NFKMLXStableAudioDiTNet` / `NFKMLXStableAudioProjectionNet` | ships, LoRA | Stability-AI/stable-audio-tools at 3241adb, `training/diffusion.py`, `training/utils.py`, and `models/lora/`; the release's `model_config.json` for the optimizer. |
-| `NFKMLXMarigold`, `NFKMLXSDUpscaler` | trainable, LoRA | prs-eth/Marigold at 2bfbdea; the upscaler's `ddpm.py` from a mirror of the deleted Stability-AI/stablediffusion, unpinned. |
+| `NFKMLXMarigold`, `NFKMLXSDUpscaler` | ships, LoRA or full | prs-eth/Marigold at 2bfbdea; the upscaler's `ddpm.py` and `x4-upscaling.yaml` in Stability-AI/stablediffusion at cf1d67a. |
 | `NFKMLXTAESD` | untrainable | madebyollin/taesd at 401ce45, the whole tree. |
 | `NFKMLXLTXVideoVAE` | untrainable | Lightricks/LTX-Video at 4b2d053 and LTX-Video-Trainer at e055182. |
 | `NFKMLXLTXTransformer` | ships, LoRA | Lightricks/LTX-Video-Trainer at e055182 (the repository's head on 2026-11-26), `src/ltxv_trainer/` (`trainer.py`, `training_strategies.py`, `timestep_samplers.py`, `ltxv_utils.py`, `config.py`), `scripts/process_videos.py` and `process_captions.py`, and `configs/ltxv_2b_lora.yaml` and `ltxv_2b_lora_low_vram.yaml`; `uv.lock` pins diffusers 0.33.1, peft 0.14.0, torch 2.6.0. |

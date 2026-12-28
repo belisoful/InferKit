@@ -30167,6 +30167,260 @@ def run_bisenetv2_loss(image, checkpoint):
     return loss.reshape(1)
 
 
+def run_marigold_loss(image):
+    """The step of Marigold's own depth trainer (prs-eth/Marigold at 2bfbdea, `marigold_depth_trainer.py`) on a tiny random
+    UNet: its multi-resolution noise, its masked latent loss on the velocity, its depth normalization, and Adam under its
+    `IterExponential` rate.
+
+    `v10.` runs on the schedule the v1.0 releases train on and `v11.` on the trainer's own, which ends without signal. The
+    record holds the UNet, the batch, every draw the noise is made of, each schedule's loss and gradients, and the UNet after
+    three updates under `v10.`. IK_MARIGOLD_SRC is the repository checkout. Runs under the `sd` environment (diffusers 0.31.0).
+    `image` unused.
+    """
+    import sys
+    from diffusers import DDPMScheduler, UNet2DConditionModel
+
+    sys.path.insert(0, os.environ["IK_MARIGOLD_SRC"])
+    from src.util.depth_transform import ScaleShiftDepthNormalizer
+    from src.util.loss import get_loss
+    from src.util.lr_scheduler import IterExponential
+    from src.util.multi_res_noise import multi_res_noise_like
+
+    def last(value):
+        return value.detach().permute(0, 2, 3, 1).clone().contiguous()
+
+    torch.manual_seed(91)
+    unet = UNet2DConditionModel(
+        sample_size=16, in_channels=8, out_channels=4, layers_per_block=1, block_out_channels=(32, 64),
+        down_block_types=("CrossAttnDownBlock2D", "DownBlock2D"), up_block_types=("UpBlock2D", "CrossAttnUpBlock2D"),
+        cross_attention_dim=24, attention_head_dim=(2, 4), norm_num_groups=8, use_linear_projection=True).train()
+    extra = {f"w::{name}": value.detach().clone().contiguous() for name, value in unet.state_dict().items()}
+    generator = torch.Generator().manual_seed(92)
+    rows, columns = 12, 16
+    rgb, depth = (torch.randn(2, 4, rows, columns, generator=generator) for _ in range(2))
+    context = torch.randn(1, 2, 24, generator=generator).repeat(2, 1, 1)
+    timesteps = torch.tensor([211, 874])
+
+    # A sensor's depth map: a slope with unknown (zero) pixels. The trainer normalizes it, then resizes it and its mask.
+    steps = torch.arange(100, dtype=torch.float32)[:, None] * 0.7 + torch.arange(132, dtype=torch.float32)[None] * 0.3
+    raw = (steps + 4 + 3 * torch.rand(100, 132, generator=generator))[None]
+    raw[:, 10:31, 20:45] = 0
+    raw[:, 90:, 120:] = 0
+    known = raw > 0
+    normalized = ScaleShiftDepthNormalizer(norm_min=-1.0, norm_max=1.0, min_max_quantile=0.02, clip=True)(raw, known)
+
+    def nearest(value):
+        size = (rows * 8, columns * 8)
+        return torch.nn.functional.interpolate(value[None].float(), size=size, mode="nearest-exact")[0]
+
+    invalid = ~nearest(known).bool()
+    cells = ~torch.max_pool2d(invalid[None].float(), 8, 8).bool()
+    extra |= {"depth.raw": raw[0].contiguous(), "depth.normalized": normalized[0].contiguous(),
+              "depth.resized": nearest(normalized)[0].contiguous(), "depth.cells": cells[0, 0].float().contiguous()}
+
+    # The noise's own draws, caught as the trainer's function takes them.
+    drawn = {"randn": [], "rand": []}
+    originals = {name: getattr(torch, name) for name in drawn}
+
+    def recording(name):
+        def draw(*arguments, **keywords):
+            value = originals[name](*arguments, **keywords)
+            drawn[name].append(value.clone())
+            return value
+        return draw
+
+    strengths = 0.9 * (timesteps / 1000)
+    for name in drawn:
+        setattr(torch, name, recording(name))
+    try:
+        noise = multi_res_noise_like(depth, strength=strengths, downscale_strategy="original", generator=generator, device="cpu")
+    finally:
+        for name, original in originals.items():
+            setattr(torch, name, original)
+    extra["noise.base"] = last(drawn["randn"][0])
+    for index, level in enumerate(drawn["randn"][1:]):
+        extra[f"noise.level.{index}"] = last(level)
+    extra["noise.factors"] = torch.cat(drawn["rand"]).contiguous()
+
+    valid = torch.cat([cells, torch.ones_like(cells)]).repeat((1, 4, 1, 1))
+    score = get_loss("mse_loss", reduction="mean")
+    rate = IterExponential(total_iter_length=10, final_ratio=0.01, warmup_steps=2)
+    extra["rates"] = torch.tensor([float(rate(step)) for step in range(12)], dtype=torch.float32)
+    summary = []
+    for prefix, rescales in (("v10.", False), ("v11.", True)):
+        scheduler = DDPMScheduler(
+            beta_start=0.00085, beta_end=0.012, beta_schedule="scaled_linear", num_train_timesteps=1000, clip_sample=False,
+            prediction_type="v_prediction", rescale_betas_zero_snr=rescales, steps_offset=1,
+            timestep_spacing="trailing" if rescales else "leading")
+        noisy = scheduler.add_noise(depth, noise, timesteps)
+        target = scheduler.get_velocity(depth, noise, timesteps)
+
+        def step():
+            unet.zero_grad()
+            prediction = unet(torch.cat([rgb, noisy], dim=1), timesteps, context).sample
+            loss = score(prediction[valid].float(), target[valid].float())
+            loss.backward()
+            return prediction, loss
+
+        prediction, loss = step()
+        extra |= {prefix + "alphas_cumprod": scheduler.alphas_cumprod.float().contiguous(), prefix + "noisy": last(noisy),
+                  prefix + "target": last(target), prefix + "prediction": last(prediction), prefix + "loss": loss.detach().reshape(1)}
+        for name, parameter in unet.named_parameters():
+            extra[f"{prefix}g::{name}"] = parameter.grad.detach().clone().contiguous()
+        # A GroupNorm of one channel a group cancels a channel's constant, whose gradient is then rounding alone.
+        assert min(parameter.grad.norm().item() for parameter in unet.parameters()) > 1e-6, "an entry has no gradient"
+        summary.append(f"{prefix[:-1]} {loss.item():.6f}")
+        if rescales:
+            continue
+        kept = {name: value.clone() for name, value in unet.state_dict().items()}
+        optimizer = torch.optim.Adam(unet.parameters(), lr=1e-3)
+        falling = torch.optim.lr_scheduler.LambdaLR(optimizer=optimizer, lr_lambda=rate)
+        for _ in range(3):
+            step()
+            optimizer.step()
+            falling.step()
+        for name, value in unet.state_dict().items():
+            extra[f"u::{name}"] = value.detach().clone().contiguous()
+        unet.load_state_dict(kept)
+    extra |= {"image": last(rgb), "depth": last(depth), "noise": last(noise), "valid": last(valid[:, :1].float()),
+              "context": context.contiguous(), "timesteps": timesteps.to(torch.int32), "strengths": strengths.float().contiguous()}
+    print(f"marigold loss: {', '.join(summary)} over {int(valid[:, :1].sum())} of {valid[:, :1].numel()} cells, "
+          f"{len(drawn['randn']) - 1} noise levels")
+    globals()["_extra"] = extra
+    return extra["v10.prediction"].clone()
+
+
+def run_sd_upscaler_loss(image):
+    """The training step of the ×4 upscaler's own model class (`LatentUpscaleDiffusion` in Stability-AI/stablediffusion's
+    `ldm/models/diffusion/ddpm.py` at cf1d67a, built as `configs/stable-diffusion/x4-upscaling.yaml` builds it) over a tiny
+    random UNet: the noised small picture with its level as the class, the velocity's squared error, and its AdamW.
+
+    diffusers' UNet, which the release is published for, stands behind the class's own wrapper, and the autoencoder and the
+    text encoder are identities, so the batch carries the latents and the states. IK_SD_UPSCALER_SRC is the checkout. Runs
+    under the `sd` environment (diffusers 0.31.0), which holds none of the Lightning, OmegaConf, einops, and torchvision names
+    the module imports; the step uses one einops pattern of theirs. `image` unused.
+    """
+    import importlib.machinery
+    import importlib.util
+    import sys
+    import types
+    from diffusers import UNet2DConditionModel
+
+    def rearrange(value, pattern, **_):
+        assert pattern == "b h w c -> b c h w", pattern
+        return value.permute(0, 3, 1, 2)
+
+    def absent(*_, **__):
+        raise NotImplementedError("the training step does not reach this")
+
+    class LightningModule(torch.nn.Module):
+        device = torch.device("cpu")
+
+    members = {"einops": {"rearrange": rearrange, "repeat": absent}, "omegaconf": {"ListConfig": list},
+               "pytorch_lightning": {"LightningModule": LightningModule}, "pytorch_lightning.utilities": {},
+               "pytorch_lightning.utilities.distributed": {"rank_zero_only": lambda function: function},
+               "torchvision": {}, "torchvision.utils": {"make_grid": absent}}
+    stubs = {}
+    for name, contents in members.items():
+        if name in sys.modules or (name.split(".")[0] not in stubs and importlib.util.find_spec(name.split(".")[0])):
+            continue
+        stubs[name] = types.ModuleType(name)
+        stubs[name].__spec__ = importlib.machinery.ModuleSpec(name, None, is_package=True)
+        stubs[name].__path__ = []
+        for member, value in contents.items():
+            setattr(stubs[name], member, value)
+    sys.modules.update(stubs)
+    sys.path.insert(0, os.environ["IK_SD_UPSCALER_SRC"])
+    from ldm.models.diffusion.ddpm import LatentUpscaleDiffusion
+    from ldm.modules.diffusionmodules import upscaling  # noqa: F401, the configuration names it
+    # The ldm modules hold what they imported; nothing else may find the stand-ins.
+    for name in stubs:
+        del sys.modules[name]
+
+    class Net(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.net = UNet2DConditionModel(
+                sample_size=8, in_channels=7, out_channels=4, layers_per_block=1, block_out_channels=(32, 32, 64),
+                down_block_types=("DownBlock2D", "CrossAttnDownBlock2D", "CrossAttnDownBlock2D"),
+                up_block_types=("CrossAttnUpBlock2D", "CrossAttnUpBlock2D", "UpBlock2D"), cross_attention_dim=24,
+                attention_head_dim=2, norm_num_groups=8, use_linear_projection=True, only_cross_attention=(True, True, False),
+                num_class_embeds=1000)
+
+        def forward(self, x, t, context=None, y=None):
+            return self.net(x, t, context, class_labels=y).sample
+
+    parts = types.ModuleType("ik_upscaler_parts")
+    parts.Net = Net
+    sys.modules["ik_upscaler_parts"] = parts
+
+    torch.manual_seed(95)
+    model = LatentUpscaleDiffusion(
+        low_scale_config={"target": "ldm.modules.diffusionmodules.upscaling.ImageConcatWithNoiseAugmentation",
+                          "params": {"noise_schedule_config": {"linear_start": 0.0001, "linear_end": 0.02},
+                                     "max_noise_level": 350}},
+        low_scale_key="lr", first_stage_config={"target": "ldm.models.autoencoder.IdentityFirstStage"},
+        cond_stage_config={"target": "torch.nn.Identity"}, unet_config={"target": "ik_upscaler_parts.Net"},
+        parameterization="v", linear_start=0.0001, linear_end=0.02, num_timesteps_cond=1, log_every_t=200, timesteps=1000,
+        first_stage_key="jpg", cond_stage_key="txt", image_size=128, channels=4, cond_stage_trainable=False,
+        conditioning_key="hybrid-adm", monitor="val/loss_simple_ema", scale_factor=0.08333, use_ema=False).train()
+    unet = model.model.diffusion_model.net
+    extra = {f"w::{name}": value.detach().clone().contiguous() for name, value in unet.state_dict().items()}
+
+    generator = torch.Generator().manual_seed(96)
+    batch = {"jpg": torch.randn(3, 8, 8, 4, generator=generator) * 12, "lr": torch.rand(3, 8, 8, 3, generator=generator) * 2 - 1,
+             "txt": torch.randn(3, 7, 24, generator=generator)}
+    drawn, original = [], torch.randn_like
+
+    def randn_like(*arguments, **keywords):
+        drawn.append(original(*arguments, **keywords))
+        return drawn[-1]
+
+    torch.randn_like = randn_like
+    try:
+        latents, conditions = model.get_input(batch, model.first_stage_key)
+    finally:
+        torch.randn_like = original
+    assert len(drawn) == 1, len(drawn)
+    timesteps = torch.tensor([5, 402, 991])
+    noise = torch.randn(3, 4, 8, 8, generator=generator)
+
+    def step():
+        unet.zero_grad()
+        loss, _ = model.p_losses(latents, conditions, timesteps, noise=noise)
+        loss.backward()
+        return loss
+
+    loss = step()
+    for name, parameter in unet.named_parameters():
+        extra[f"g::{name}"] = parameter.grad.detach().clone().contiguous()
+    # As in `run_marigold_loss`: every entry has a gradient to compare.
+    assert min(parameter.grad.norm().item() for parameter in unet.parameters()) > 1e-6, "an entry has no gradient"
+
+    def last(value):
+        return value.detach().permute(0, 2, 3, 1).clone().contiguous()
+
+    extra |= {"raw": batch["jpg"].contiguous(), "latents": last(latents), "small": batch["lr"].contiguous(),
+              "small.noise": last(drawn[0]), "small.noised": last(conditions["c_concat"][0]),
+              "levels": conditions["c_adm"].to(torch.int32).contiguous(), "context": batch["txt"].contiguous(),
+              "timesteps": timesteps.to(torch.int32), "noise": last(noise),
+              "noisy": last(model.q_sample(latents, timesteps, noise)), "target": last(model.get_v(latents, noise, timesteps)),
+              "alphas_cumprod": model.alphas_cumprod.contiguous().clone(),
+              "small.alphas_cumprod": model.low_scale_model.alphas_cumprod.contiguous().clone(),
+              "loss": loss.detach().reshape(1)}
+    model.learning_rate = 1e-3
+    optimizer = model.configure_optimizers()
+    for _ in range(3):
+        step()
+        optimizer.step()
+    for name, value in unet.state_dict().items():
+        extra[f"u::{name}"] = value.detach().clone().contiguous()
+    print(f"sd upscaler loss: {loss.item():.6f} over {sum(1 for _ in unet.parameters())} tensors, "
+          f"levels {conditions['c_adm'].tolist()}")
+    globals()["_extra"] = extra
+    return extra["target"].clone()
+
+
 MODELS = {"birefnet_loss": run_birefnet_loss, "qwen25vl_vision_tiny": run_qwen25vl_vision_tiny, "llava_tiny": run_llava_tiny, "flux2_scheduler": run_flux2_scheduler, "flux2_text": run_flux2_text,
           "flux2_inpaint": run_flux2_inpaint, "flux2_kv": run_flux2_kv,
           "flux2_text_mistral": run_flux2_text_mistral, "flux2_vae": run_flux2_vae, "ltx2": run_ltx2, "ltx2_video_vae": run_ltx2_video_vae, "ltx2_audio_vae": run_ltx2_audio_vae, "ltx2_vocoder": run_ltx2_vocoder, "ltx2_connectors": run_ltx2_connectors, "ltx2_guidance": run_ltx2_guidance, "ltx2_pipeline": run_ltx2_pipeline, "flux2": run_flux2, "flux3": run_flux3, "flux3_text": run_flux3_text, "flux3_scheduler": run_flux3_scheduler, "flux3_lora": run_flux3_lora, "muscriptor": run_muscriptor, "qwenimage21": run_qwenimage21, "qwen3vl_retrieval_loss": run_qwen3vl_retrieval_loss, "storm": run_storm, "qwen4_exp": run_qwen4_exp, "deepseek_v4_release_decode": run_deepseek_v4_release_decode, "deepseek_v4_release_decode_bf16": run_deepseek_v4_release_decode_bf16, "deepseek_v4_pro_release_decode": run_deepseek_v4_pro_release_decode, "deepseek_v4_pro_release_decode_bf16": run_deepseek_v4_pro_release_decode_bf16, "deepseek_v4_pro_dspark": run_deepseek_v4_pro_dspark, "deepseek_v4_pro_dspark_bf16": run_deepseek_v4_pro_dspark_bf16, "deepseek_v4_release": run_deepseek_v4_release, "deepseek_v4_release_bf16": run_deepseek_v4_release_bf16, "deepseek_v4_pro_release": run_deepseek_v4_pro_release, "deepseek_v4_pro_release_bf16": run_deepseek_v4_pro_release_bf16, "deepseek_v41": run_deepseek_v41, "deepseek_v41_quantized": run_deepseek_v41_quantized, "deepseek_v41_bf16": run_deepseek_v41_bf16, "deepseek_v41_bf16_plain": run_deepseek_v41_bf16_plain, "deepseek_v41_decode": run_deepseek_v41_decode, "deepseek_v41_decode_bf16": run_deepseek_v41_decode_bf16, "deepseek_v41_dspark_bf16": run_deepseek_v41_dspark_bf16, "deepseek_v41_vision_bf16": run_deepseek_v41_vision_bf16, "deepseek_v41_vl_router": run_deepseek_v41_vl_router, "deepseek_v41_vl_router_bf16": run_deepseek_v41_vl_router_bf16, "deepseek_v41_vision": run_deepseek_v41_vision, "deepseek_v41_image": run_deepseek_v41_image, "deepseek_v41_dspark": run_deepseek_v41_dspark, "deepseek_v41_dspark_quantized": run_deepseek_v41_dspark_quantized, "sd_scheduler": run_sd_scheduler, "clip": run_clip, "segformer": run_segformer, "zero_dce_losses": run_zero_dce_losses,
@@ -30175,7 +30429,7 @@ MODELS = {"birefnet_loss": run_birefnet_loss, "qwen25vl_vision_tiny": run_qwen25
           "segformer_loss": run_segformer_loss, "basic_pitch_targets": run_basic_pitch_targets, "gtcrn_loss": run_gtcrn_loss, "nemotron_asr_streaming_loss": run_nemotron_asr_streaming_loss, "yolo_training_setup": run_yolo_training_setup, "yolo_e2e_loss": run_yolo_e2e_loss, "rtdetr_loss": run_rtdetr_loss, "rtdetr_training_forward": run_rtdetr_training_forward, "rtdetr_training_setup": run_rtdetr_training_setup, "yolo_loss": run_yolo_loss, "convtasnet_loss": run_convtasnet_loss, "allin1_training": run_allin1_training, "vjepa2_probe": run_vjepa2_probe,
           "clip_text": run_clip_text, "sd_tokenizer": run_sd_tokenizer,
           "rope_scaling": run_rope_scaling, "silero_vad": run_silero_vad, "dac": run_dac,
-          "ip_adapter_loss": run_ip_adapter_loss, "sd_lora_loss": run_sd_lora_loss, "snac": run_snac, "siglip2_probe": run_siglip2_probe, "clip_probe": run_clip_probe, "siglip2": run_siglip2, "taesd": run_taesd, "ltx_vae": run_ltx_vae, "ltx_transformer": run_ltx_transformer, "sana_adapters": run_sana_adapters, "ltx_t5": run_ltx_t5, "z_image": run_z_image, "glue_rounding": run_glue_rounding, "gelu_rounding": run_gelu_rounding, "sana": run_sana, "sd3": run_sd3, "flux": run_flux, "sd3_controlnet": run_sd3_controlnet, "sd3_controlnet_single": run_sd3_controlnet_single, "flux_controlnet": run_flux_controlnet, "flux_controlnet_hint": run_flux_controlnet_hint, "wan": run_wan, "wan_animate": run_wan_animate, "sam2_video": run_sam2_video, "sam3_vision": run_sam3_vision, "sam3_text": run_sam3_text, "sam3_detector": run_sam3_detector, "sam2_loss": run_sam2_loss, "sam3_loss": run_sam3_loss, "flux_vae": run_flux_vae, "dc_ae": run_dc_ae, "wan_vae": run_wan_vae, "dpm_solver": run_dpm_solver, "unipc": run_unipc, "gemma2": run_gemma2, "gemma3_tiny": run_gemma3_tiny, "gemma3n_tiny": run_gemma3n_tiny, "gemma3n_audio": run_gemma3n_audio, "gemma3_bidirectional_tiny": run_gemma3_bidirectional_tiny, "umt5": run_umt5, "wan_vae_21": run_wan_vae_21, "dc_ae_real": run_dc_ae_real, "ip_adapter": run_ip_adapter, "rtdetr": run_rtdetr, "rtdetr_v2": run_rtdetr_v2, "rf_detr": run_rf_detr,
+          "marigold_loss": run_marigold_loss, "sd_upscaler_loss": run_sd_upscaler_loss, "ip_adapter_loss": run_ip_adapter_loss, "sd_lora_loss": run_sd_lora_loss, "snac": run_snac, "siglip2_probe": run_siglip2_probe, "clip_probe": run_clip_probe, "siglip2": run_siglip2, "taesd": run_taesd, "ltx_vae": run_ltx_vae, "ltx_transformer": run_ltx_transformer, "sana_adapters": run_sana_adapters, "ltx_t5": run_ltx_t5, "z_image": run_z_image, "glue_rounding": run_glue_rounding, "gelu_rounding": run_gelu_rounding, "sana": run_sana, "sd3": run_sd3, "flux": run_flux, "sd3_controlnet": run_sd3_controlnet, "sd3_controlnet_single": run_sd3_controlnet_single, "flux_controlnet": run_flux_controlnet, "flux_controlnet_hint": run_flux_controlnet_hint, "wan": run_wan, "wan_animate": run_wan_animate, "sam2_video": run_sam2_video, "sam3_vision": run_sam3_vision, "sam3_text": run_sam3_text, "sam3_detector": run_sam3_detector, "sam2_loss": run_sam2_loss, "sam3_loss": run_sam3_loss, "flux_vae": run_flux_vae, "dc_ae": run_dc_ae, "wan_vae": run_wan_vae, "dpm_solver": run_dpm_solver, "unipc": run_unipc, "gemma2": run_gemma2, "gemma3_tiny": run_gemma3_tiny, "gemma3n_tiny": run_gemma3n_tiny, "gemma3n_audio": run_gemma3n_audio, "gemma3_bidirectional_tiny": run_gemma3_bidirectional_tiny, "umt5": run_umt5, "wan_vae_21": run_wan_vae_21, "dc_ae_real": run_dc_ae_real, "ip_adapter": run_ip_adapter, "rtdetr": run_rtdetr, "rtdetr_v2": run_rtdetr_v2, "rf_detr": run_rf_detr,
           "gemma4_shared_kv": run_gemma4_shared_kv}
 CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run_t5_layer_probe, "sa2va_probe": run_sa2va_probe, "sa2va_grounding_probe": run_sa2va_grounding_probe, "sa2va_qwen_probe": run_sa2va_qwen_probe, "clip_text_probe": run_clip_text_probe, "sd_vae_probe": run_sd_vae_probe, "gemma3n_audio_probe": run_gemma3n_audio_probe, "sd_unet_probe": run_sd_unet_probe, "z_image_release_probe": run_z_image_release_probe, "wan_release_probe": run_wan_release_probe, "sa2va_llava_probe": run_sa2va_llava_probe, "whisper_f16_probe": run_whisper_f16_probe, "t5_seq2seq_probe": run_t5_seq2seq_probe, "sa2va_sam3_probe": run_sa2va_sam3_probe, "gemma3_vision_probe": run_gemma3_vision_probe, "gemma4_vision_probe": run_gemma4_vision_probe, "gemma3n_vision_probe": run_gemma3n_vision_probe, "hf_bf16_spread": run_hf_bf16_spread, "flux2_prompt": run_flux2_prompt, "flux2_real": run_flux2_real, "flux3_real": run_flux3_real, "flux3_real_truncated": run_flux3_real_truncated, "flux3_real_packed": run_flux3_real_packed, "flux3_text_real": run_flux3_text_real, "flux3_pup_i2i": run_flux3_pup_i2i, "flux3_pup_tower": run_flux3_pup_tower, "flux2_real_f32": run_flux2_real_f32, "flux2_real_truncated": run_flux2_real_truncated, "flux2_kv_real": run_flux2_kv_real, "flux2_kv_real_truncated": run_flux2_kv_real_truncated, "flux2_vae_real": run_flux2_vae_real, "flux2_text_real": run_flux2_text_real, "flux2_text_real_bf16": run_flux2_text_real_bf16, "flux2_text_real_truncated": run_flux2_text_real_truncated, "laya": run_laya, "laya_loss": run_laya_loss, "laya_episode": run_laya_episode, "open_jev_deberta": run_open_jev_deberta, "open_jev_deberta_budget": run_open_jev_deberta_budget, "open_jev": run_open_jev, "open_jev_layerwise": run_open_jev_layerwise, "pplx_decider": run_pplx_decider, "pplx_decider_tiny": run_pplx_decider_tiny, "translategemma": run_translategemma, "translategemma_layerwise": run_translategemma_layerwise, "dense_layerwise": run_dense_layerwise, "pixtral_fused_layerwise": run_pixtral_fused_layerwise, "florence2": run_florence2, "florence2_generate": run_florence2_generate, "florence2_loss": run_florence2_loss, "trocr": run_trocr, "trocr_loss": run_trocr_loss, "marian": run_marian, "m2m100": run_m2m100, "small100": run_small100, "nllb": run_nllb, "madlad": run_madlad, "seedx": run_seedx, "hymt": run_hymt, "hymt_moe_tiny": run_hymt_moe_tiny, "hymt_beam": run_hymt_beam, "hymt_tokenizer": run_hymt_tokenizer, "madlad_layerwise": run_madlad_layerwise, "hft": run_hft, "qwenimage21_text": run_qwenimage21_text, "qwenimage21_pipeline": run_qwenimage21_pipeline, "qwenimage21_vae": run_qwenimage21_vae, "qwenimage21_scheduler": run_qwenimage21_scheduler, "qwenimage21_real": run_qwenimage21_real, "muscriptor_real": run_muscriptor_real, "basic_pitch": run_basic_pitch, "basic_pitch_training": run_basic_pitch_training, "chatterbox_mtl_tokens": run_chatterbox_mtl_tokens, "rf_detr_seg": run_rf_detr_seg, "chatterbox_mtl_t3": run_chatterbox_mtl_t3, "allin1": run_allin1, "sam_encoder": run_sam_encoder, "sam2_encoder": run_sam2_encoder, "sa2va_teacher": run_sa2va_teacher, "sa2va_loss": run_sa2va_loss, "sa2va_qwen": run_sa2va_qwen, "sa2va_qwen_generate": run_sa2va_qwen_generate, "sa2va_processor": run_sa2va_processor, "internvit_qknorm_tiny": run_internvit_qknorm_tiny, "internlm2_tiny": run_internlm2_tiny, "internlm2_tokenizer": run_internlm2_tokenizer, "sa2va_llava_teacher": run_sa2va_llava_teacher, "sam2_decoder": run_sam2_decoder, "sam2_memory": run_sam2_memory, "sam": run_sam, "sam_decoder": run_sam_decoder,
                      "swinir": run_swinir,

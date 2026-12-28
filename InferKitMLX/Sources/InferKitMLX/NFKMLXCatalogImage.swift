@@ -529,6 +529,7 @@ enum NFKMLXCatalogImage {
               residencies: stagedResidencies)
         entry.load = NFKMLXLoadProfile(precisions: [NFKModelPrecisionCheckpoint, NFKModelPrecisionBFloat16],
                                        precisionStage: "text_encoder")
+        entry.takesAdapters(trainedOn: ["stabilityai/stable-diffusion-x4-upscaler"])
         return entry
     }
 
@@ -868,7 +869,7 @@ enum NFKMLXCatalogImage {
     }
 
     static var marigold: NFKMLXCatalogEntry {
-        model(NFKMLXMarigold.modelName, "Marigold Depth v1.0", family: "marigold",
+        var entry = model(NFKMLXMarigold.modelName, "Marigold Depth v1.0", family: "marigold",
               summary: "A latent-diffusion estimator of relative depth fine-tuned from Stable Diffusion.",
               tasks: [NFKModelTaskDepthEstimation],
               inputs: [imageInput("The image to estimate depth for. Its longer side is resized to 768 pixels for the estimate, and the depth returns at the input's size."),
@@ -879,6 +880,8 @@ enum NFKMLXCatalogImage {
               license: .license("Apache-2.0", name: "Apache License 2.0",
                                 url: "https://huggingface.co/prs-eth/marigold-depth-v1-0/blob/main/LICENSE.txt"),
               source: stableDiffusionRelease("prs-eth/marigold-depth-v1-0"))
+        entry.takesAdapters(trainedOn: ["prs-eth/marigold-depth-v1-0"])
+        return entry
     }
 
     // MARK: - Semantic segmentation
