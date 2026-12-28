@@ -750,7 +750,8 @@ Runtime:
 - `NFKMLXChronos.fineTune` trains the forecaster on windows of your series at its authors' objective, twice the pinball loss at
   each quantile level, with the settings their AutoGluon trainer uses.
 - `NFKMLXChronos.trainingWindow` cuts a window from a series, and `NFKMLXChronos.network(weightsURL:)` builds the network.
-- `NFKMLXChronosNet.dropout` carries the release's dropout. It is off until a caller sets it.
+- `NFKMLXChronosNet.dropout` carries the release's dropout. It is off until a caller sets it, and `fineTune`'s `seed` draws it, so
+  a run repeats.
 - `NFKMLXChronos(net:)` is public, so a trained network forecasts without a file between.
 - Objective-C trains through `fineTuneWithWeightsURL:series:options:outputURL:error:`.
 

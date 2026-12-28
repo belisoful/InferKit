@@ -214,6 +214,22 @@ final class NFKMLXChronosTrainingTests: XCTestCase {
 
     // MARK: - The recipe
 
+    func testASeededRunRepeatsItsDropout() throws {
+        try requireMLXRuntime()
+        let net = NFKMLXChronosNet(.tiny)
+        net.dropout = NFKMLXSeq2SeqDropout(dropout: 0.3, attentionDropout: 0.3, activationDropout: 0.3)
+        let start = net.parameters().mapValues { $0 * 1 }
+        eval(start)
+        let window = try NFKMLXChronos.trainingWindow(sawtooth(80), horizon: 8)
+        func losses(_ seed: UInt64) throws -> [Float] {
+            net.update(parameters: start)
+            return try NFKMLXChronos.fineTune(net, windows: { _ in [window] }, steps: 3, seed: seed)
+        }
+        let first = try losses(5)
+        XCTAssertEqual(try losses(5)[0], first[0], accuracy: abs(first[0]) * 1e-5)
+        XCTAssertGreaterThan(abs(try losses(6)[0] - first[0]), abs(first[0]) * 1e-3)
+    }
+
     func testARunOverTheHeadLeavesTheRestAlone() throws {
         try requireMLXRuntime()
         let net = NFKMLXChronosNet(.tiny), series = sawtooth(80)
@@ -256,7 +272,7 @@ final class NFKMLXChronosTrainingTests: XCTestCase {
         }, steps: 4, observer: { _ in steps += 1; return true })) { error in
             XCTAssertTrue("\(error)".contains("got 9"), "\(error)")
         }
-        XCTAssertLessThan(steps, 3)
+        XCTAssertEqual(steps, 1, "a bad batch trains nothing")
     }
 
     // MARK: - The release

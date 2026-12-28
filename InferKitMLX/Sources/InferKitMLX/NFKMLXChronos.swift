@@ -412,7 +412,7 @@ public final class NFKMLXChronos: NSObject {
     private let holder: NFKChronosHolder
     private let config: NFKMLXChronosConfiguration
 
-    /// A forecaster over a network, such as one ``fineTune(_:windows:trainable:optimizer:learningRate:steps:clipGradientNorm:accumulationSteps:precision:learningRateSchedule:checkpoint:observer:)``
+    /// A forecaster over a network, such as one ``fineTune(_:windows:trainable:optimizer:learningRate:steps:clipGradientNorm:accumulationSteps:precision:learningRateSchedule:checkpoint:seed:observer:)``
     /// has trained.
     public init(net: NFKMLXChronosNet) { holder = NFKChronosHolder(net); config = net.config }
 

@@ -112,6 +112,7 @@ extension NFKMLXChronos {
     ///   - precision: the precision the passes compute in; float32 by default.
     ///   - learningRateSchedule: multiplies the rate at each step. Nil uses the reference's, over the reference's optimizer.
     ///   - checkpoint: writes the network periodically, so a suspended run keeps its progress.
+    ///   - seed: draws the dropout, so a run repeats. Nil draws it from MLX's own random state.
     ///   - observer: receives each step and can end the run early.
     ///
     /// Call it off the render thread. Introduced in InferKit 0.4.0.
@@ -121,7 +122,7 @@ extension NFKMLXChronos {
         trainable: NFKMLXChronosTrainable = .everything, optimizer: Optimizer? = nil, learningRate: Float = 1e-5, steps: Int,
         clipGradientNorm: Float? = 1, accumulationSteps: Int = 1, precision: NFKMLXTrainingPrecision = .float32,
         learningRateSchedule: NFKMLXLearningRateSchedule? = nil, checkpoint: NFKMLXTrainingCheckpoint? = nil,
-        observer: NFKMLXTrainer.Observer? = nil
+        seed: UInt64? = nil, observer: NFKMLXTrainer.Observer? = nil
     ) throws -> [Float] {
         func batch(_ index: Int) throws -> [MLXArray] {
             let windows = try windows(index)
@@ -136,10 +137,8 @@ extension NFKMLXChronos {
             }
             return [padded(windows.map(\.context), front: true), padded(windows.map(\.target), front: false)]
         }
-        var latest = try batch(0)
-        // The trainer's batches cannot throw, so a bad one ends the run and is reported after it.
-        var failure: Error?
-        let losses = try NFKMLXFineTune.run(
+        let first = try batch(0)
+        return try NFKMLXFineTune.run(
             net,
             freezing: {
                 net.unfreeze()
@@ -152,28 +151,15 @@ extension NFKMLXChronos {
             reference: { NFKMLXReferenceOptimizers.adamW(learningRate: learningRate, weightDecay: 0) },
             referenceSchedule: { .linearWithWarmup(steps: steps, warmupSteps: 0) },
             steps: steps,
-            arrays: { index in
-                if index > 0, failure == nil {
-                    do {
-                        latest = try batch(index)
-                    } catch {
-                        failure = error
-                    }
-                }
-                return latest
-            },
+            arrays: { index in index == 0 ? first : try batch(index) },
             loss: { net, arrays in
                 let (forecast, loc, scale) = net.normalizedForecast(arrays[0])
                 return NFKMLXChronosObjective.loss(forecast: forecast, target: (arrays[1] - loc) / scale,
                                                    quantiles: net.config.quantiles)
             },
             clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps, precision: precision,
-            learningRateSchedule: learningRateSchedule, checkpoint: checkpoint,
-            observer: { step in failure == nil && (observer?(step) ?? true) })
-        if let failure {
-            throw failure
-        }
-        return losses
+            learningRateSchedule: learningRateSchedule, checkpoint: checkpoint, seed: seed,
+            observer: observer)
     }
 
     /// Series of different lengths as `[N, longest]`, a NaN standing where one has no value.
@@ -217,7 +203,7 @@ extension NFKMLXChronos {
                                        seed: seed &+ UInt64(step * size + slot))
                 }
             },
-            trainable: options.trainable, learningRate: options.learningRate, steps: options.steps)
+            trainable: options.trainable, learningRate: options.learningRate, steps: options.steps, seed: seed)
         try NFKMLXWeights.save(net, to: outputURL)
         return losses.map { NSNumber(value: $0) }
     }
@@ -244,6 +230,6 @@ public final class NFKMLXChronosFineTuneOptions: NSObject {
     @objc public var dropout: Float = 0.1
     /// Which parameters move.
     @objc public var trainable = NFKMLXChronosTrainable.everything
-    /// Seeds the order of the series and where each window is cut.
+    /// Seeds the order of the series, where each window is cut, and the dropout.
     @objc public var seed: UInt64 = 0
 }
