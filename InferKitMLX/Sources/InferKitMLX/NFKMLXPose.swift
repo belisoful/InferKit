@@ -48,13 +48,14 @@ public struct NFKMLXPoseConfiguration: Sendable {
 }
 
 /// The SimpleBaseline pose network: a residual backbone and a transposed-convolution heatmap head.
-final class NFKMLXPoseNet: Module {
+/// ``NFKMLXPose/network(weightsURL:keypointCount:configuration:)`` builds one to fine-tune.
+public final class NFKMLXPoseNet: Module {
     @ModuleInfo(key: "backbone") var backbone: NFKMLXResNetBackbone
     @ModuleInfo(key: "deconv") var deconv: [ConvTransposed2d]
     @ModuleInfo(key: "deconv_bn") var deconvBN: [BatchNorm]
     @ModuleInfo(key: "final") var finalConv: Conv2d
 
-    let configuration: NFKMLXPoseConfiguration
+    public let configuration: NFKMLXPoseConfiguration
 
     init(_ c: NFKMLXPoseConfiguration) {
         configuration = c
@@ -68,7 +69,7 @@ final class NFKMLXPoseNet: Module {
         for _ in 0 ..< c.deconvCount {
             deconvs.append(ConvTransposed2d(inputChannels: inChannels, outputChannels: c.deconvChannels,
                                             kernelSize: 4, stride: 2, padding: 1, bias: false))
-            deconvBNs.append(BatchNorm(featureCount: c.deconvChannels))
+            deconvBNs.append(NFKTorchBatchNorm(featureCount: c.deconvChannels))
             inChannels = c.deconvChannels
         }
         _deconv.wrappedValue = deconvs
@@ -76,8 +77,8 @@ final class NFKMLXPoseNet: Module {
         _finalConv.wrappedValue = Conv2d(inputChannels: c.deconvChannels, outputChannels: c.keypointCount, kernelSize: 1)
     }
 
-    /// Produces joint heatmaps `[1, H/4, W/4, keypointCount]` from a normalized image `[1, H, W, 3]`.
-    func heatmaps(_ image: MLXArray) -> MLXArray {
+    /// Produces joint heatmaps `[N, H/4, W/4, keypointCount]` from normalized images `[N, H, W, 3]`.
+    public func heatmaps(_ image: MLXArray) -> MLXArray {
         var x = backbone(image)                                // stride 32
         for (transpose, norm) in zip(deconv, deconvBN) {
             x = relu(norm(transpose(x)))                       // ×2 each, back to stride 4
@@ -218,10 +219,7 @@ public final class NFKMLXPose: NSObject {
     /// available. Run inference off the render thread.
     @objc(backendWithWeightsURL:jointNames:error:)
     public static func backend(weightsURL: URL?, jointNames: [String]?) throws -> any NFKInferenceBackend {
-        let net = makeNet()
-        if let weightsURL {
-            try loadWeights(into: net, from: weightsURL)
-        }
+        let net = try loadedNet(.simpleBaseline, weightsURL: weightsURL, keypointCount: nil)
         return NFKMLXPoseBackend(net: net, identifier: modelName, jointNames: jointNames)
     }
 
@@ -290,9 +288,29 @@ public final class NFKMLXPose: NSObject {
     /// Loads a safetensors checkpoint into `net`, transposing 4-D convolution weights from the on-disk
     /// `[out, in, kH, kW]` to MLX's channels-last `[out, kH, kW, in]`.
     static func loadWeights(into net: NFKMLXPoseNet, from url: URL) throws {
-        let checkpoint = try NFKMLXWeights.materializedCheckpoint(url: url)
-        let raw = checkpoint.arrays
-        let mapped = raw.map { key, value -> (String, MLXArray) in
+        try NFKMLXWeights.apply(mapped(try NFKMLXWeights.materializedCheckpoint(url: url)), to: net)
+    }
+
+    /// Builds the network a checkpoint holds, whose last convolution says how many joints it finds. Another
+    /// `keypointCount` starts that convolution over.
+    static func loadedNet(_ configuration: NFKMLXPoseConfiguration, weightsURL: URL?,
+                          keypointCount: Int?) throws -> NFKMLXPoseNet {
+        var configuration = configuration
+        guard let weightsURL else {
+            configuration.keypointCount = keypointCount ?? configuration.keypointCount
+            return makeNet(configuration)
+        }
+        let arrays = mapped(try NFKMLXWeights.materializedCheckpoint(url: weightsURL))
+        let stored = arrays.first { $0.0 == "final.weight" }?.1.dim(0)
+        configuration.keypointCount = keypointCount ?? stored ?? configuration.keypointCount
+        let net = makeNet(configuration)
+        try NFKMLXWeights.apply(NFKPoseRecipe.retargeted(arrays, layer: "final", joints: configuration.keypointCount), to: net)
+        net.train(false)
+        return net
+    }
+
+    private static func mapped(_ checkpoint: NFKMLXWeights.Checkpoint) -> [(String, MLXArray)] {
+        checkpoint.arrays.map { key, value -> (String, MLXArray) in
             let name = remapReferenceKey(key)
             guard checkpoint.needsConvTranspose, value.ndim == 4 else { return (name, value) }
             // The deconvolution head's ConvTranspose weights are stored `[in, out, kH, kW]`; the
@@ -301,6 +319,5 @@ public final class NFKMLXPose: NSObject {
             let isRawTransposedConv = checkpoint.isNativeTorch && key.contains("deconv")
             return (name, isRawTransposedConv ? value.transposed(1, 2, 3, 0) : value.transposed(0, 2, 3, 1))
         }
-        try NFKMLXWeights.apply(mapped, to: net)
     }
 }

@@ -6655,6 +6655,55 @@ try NFKMLXWeights.save(net, to: tuned)
 let denoiser = try NFKMLXNAFNet.backend(variant: .sidd, weightsURL: tuned)  // Objective-C: backendWithVariant:weightsURL:error:
 ```
 
+### Teaching pose estimation your own joints
+
+ViTPose and SimpleBaseline train on pictures of one person, or one subject, with their joints. A joint is an
+`NFKKeypoint`: its `index` names the joint, its position is normalized to the picture from the top left, and a joint you
+leave out is not scored. A detector's box says where the person is.
+
+```swift
+let net = try NFKMLXVitPose.network(weightsURL: releasedWeights, keypointCount: 6)
+let paws = NFKMLXPoseSkeleton(flipPairs: [[2, 3], [4, 5]])
+try NFKMLXVitPose.fineTune(net, examples: { step in
+    try (0 ..< 8).map { slot in
+        let index = step * 8 + slot
+        return try NFKMLXVitPose.trainingExample(myPictures[index % myPictures.count], configuration: net.configuration,
+                                                 skeleton: paws, seed: UInt64(index))
+    }
+}, trainable: .head, learningRate: 1e-3, steps: 2000)
+try NFKMLXWeights.save(net, to: tuned)
+let pose = try NFKMLXVitPose.backend(weightsURL: tuned, jointNames: pawNames)
+```
+
+From Objective-C, one call reads the pictures, trains, and writes the file:
+
+<!-- objc-check: given NSURL *vitPoseWeights; NSURL *tunedPose; NSArray *labeled; CGImageRef dog = NULL; NFKDetection *dogBox; -->
+```objc
+NFKKeypoint *nose = [NFKKeypoint keypointWithName:@"nose" index:0 position:CGPointMake(0.4, 0.2) confidence:1];
+NFKMLXPoseTrainingPicture *picture = [[NFKMLXPoseTrainingPicture alloc] initWithImage:(__bridge id)dog
+                                                                                 pose:@[ nose ]
+                                                                               person:dogBox];
+NFKMLXPoseFineTuneOptions *options = [[NFKMLXPoseFineTuneOptions alloc] init];
+options.keypointCount = 6;
+options.skeleton = [[NFKMLXPoseSkeleton alloc] initWithFlipPairs:@[ @[ @2, @3 ], @[ @4, @5 ] ] upperBody:@[]];
+options.trainable = NFKMLXPoseTrainableHead;
+options.learningRate = 1e-3f;
+options.steps = 2000;
+NSArray<NSNumber *> *losses = [NFKMLXVitPose fineTuneWithVariant:NFKMLXVitPoseVariantBaseSimple
+                                                      weightsURL:vitPoseWeights
+                                                        pictures:[labeled arrayByAddingObject:picture]
+                                                         options:options
+                                                       outputURL:tunedPose
+                                                           error:&error];
+id<NFKInferenceBackend> pose = [NFKMLXVitPose backendWithWeightsURL:tunedPose jointNames:nil error:&error];
+```
+
+- Another number of joints starts the network's last convolution over. The same number keeps it.
+- `flipPairs` names the joints that trade places in a mirror. Without a skeleton, a picture of anything but COCO's 17 joints
+  is never mirrored.
+- The references train every weight on batches of 64 and 32. `.head` suits a small set.
+- `NFKMLXPose` takes the same calls without a variant.
+
 ### Teaching background removal your own subjects
 
 IS-Net and U²-Net train on pictures and their mattes. A matte is a grayscale image of its picture's size, white on the

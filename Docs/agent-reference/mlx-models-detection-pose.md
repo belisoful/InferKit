@@ -675,6 +675,31 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   through an affine transform and a whole-image caller has no box (the Swift backend resizes for the same
   reason), and it records the prepared pixels, the backbone feature map, the heatmaps, the integer peaks,
   the DARK-refined keypoints, and the scores.
+  A position is a cell over `width - 1`, as `transform_preds` maps it under unbiased data processing. SimpleBaseline's is a
+  cell over `width`.
+  `NFKMLXPoseTraining.swift` trains ViTPose and SimpleBaseline (ViTAE-Transformer/ViTPose c050ed2,
+  microsoft/human-pose-estimation.pytorch 49f3f44; `run_reference.py pose_loss`, `llm` env, `IK_POSE_SRC` with the
+  checkouts as `vitpose` and `simple`, `IK_PARITY_POSE_LOSS`). Both score the visibility-weighted mean square error of one
+  Gaussian per joint, two cells wide, and SimpleBaseline halves it. ViTPose runs AdamW 5e-4 with decay 0.1 and a clip at 1,
+  each layer at 0.75 of the next one's rate, stochastic depth to 0.3, and steps at 170 and 200 of 210 epochs.
+  SimpleBaseline runs Adam 1e-3 with steps at 90 and 120 of 140; its configuration names a weight decay that its
+  `get_optimizer` hands to SGD alone. ViTPose centers a Gaussian between cells and spans a crop by `size - 1`;
+  SimpleBaseline centers it on the nearest cell. The two references turn a positive angle opposite ways. The half-body
+  crop compares a normal draw with 0.5, so it keeps the upper body 69% of the time. The oracle solves OpenCV's
+  `getAffineTransform` itself, and the crop's pixels are not compared: `warpAffine` interpolates at 1/32 of a pixel and
+  this port at the exact position. The number of joints is read from the last convolution's weights.
+  One training step, against each reference in float32 (`run_reference.py pose_loss`):
+
+  | Network | Loss, ours and the reference's | Lowest gradient cosine |
+  | --- | --- | --- |
+  | `vitpose-base-simple` | 0.07020062, 0.07020062 | 0.9999999998 |
+  | `vitpose-base` | 0.06942715, 0.06942714 | 0.9999999999 |
+  | SimpleBaseline, one bottleneck a stage, random | 0.13010131, 0.1301013 | 0.9999999999 |
+
+  Every other gradient norm is within 1% of the reference's. The 24 key biases have no gradient, because the softmax takes
+  away what they add to every score: both sides hold rounding there. `pose_loss` reruns the
+  reference's step with every sum in the fixed summation orders, and ours stays within the farthest of those runs.
+  SimpleBaseline's own checkpoint is not in the validation store, so its step runs on random weights.
 
 ## Thresholds a request sets
 

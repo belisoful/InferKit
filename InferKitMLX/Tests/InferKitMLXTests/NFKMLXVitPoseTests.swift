@@ -94,8 +94,8 @@ final class NFKMLXVitPoseTests: XCTestCase {
         let keypoints = NFKVitPoseDecoding.keypoints(from: maps, jointNames: ["nose"])
         XCTAssertEqual(keypoints.count, 1)
         XCTAssertEqual(keypoints[0].name, "nose")
-        XCTAssertEqual(Double(keypoints[0].position.x), 5.0 / 8.0, accuracy: 0.15)
-        XCTAssertEqual(Double(keypoints[0].position.y), 3.0 / 8.0, accuracy: 0.15)
+        XCTAssertEqual(Double(keypoints[0].position.x), 5.0 / 7.0, accuracy: 0.001)
+        XCTAssertEqual(Double(keypoints[0].position.y), 3.0 / 7.0, accuracy: 0.001)
     }
 
     func testTheConfigurationReaderRefusesAMixtureRelease() throws {

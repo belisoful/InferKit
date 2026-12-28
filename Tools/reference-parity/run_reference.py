@@ -20914,6 +20914,212 @@ def run_vitpose(image, checkpoint):
     return heatmaps[0].permute(1, 2, 0).contiguous()                         # [h, w, K] NHWC
 
 
+def run_pose_loss(image, checkpoint):
+    """The training step of ViTPose (ViTAE-Transformer/ViTPose c050ed2) and of SimpleBaseline
+    (microsoft/human-pose-estimation.pytorch 49f3f44) from their own code, and what their loaders make of labeled joints.
+
+    `vit.` and `classic.` run transformers' `VitPoseForPoseEstimation` in training mode on the two releases
+    (`--checkpoint` is the simple decoder's directory, and `vitpose-base` is beside it) through ViTPose's
+    `JointsMSELoss`: the loss, the norm of every parameter's gradient, the gradients of at most 150,000 values, the
+    running statistics after the pass, and the rate's share and the weight decay `LayerDecayOptimizerConstructor` gives
+    each parameter. A key bias has no gradient, since a softmax takes away what it adds to every score: the float64 pass
+    checks that, and `idle::` holds the norm float32 leaves there in the step itself and then in each order of
+    `_TRIPOSG_TRAINING_RERUNS`, the sum over the tokens included. `simple.` runs a random `PoseResNet` of one bottleneck a
+    stage through SimpleBaseline's own loss.
+    `udp.` and `affine.` hold random joints and crops beside each loader's matrix, moved joints, heatmaps, and weights.
+    IK_POSE_SRC is a directory with the two checkouts as `vitpose` and `simple`. OpenCV is absent from the `llm`
+    environment, and its `getAffineTransform` is solved here. `image` unused.
+    """
+    import ast
+    import importlib.util
+    import math
+    import types
+
+    from transformers import VitPoseForPoseEstimation
+
+    source = os.environ["IK_POSE_SRC"]
+
+    def lifted(path, names, scope):
+        """The named classes and functions of a file whose imports the environment does not have."""
+        with open(os.path.join(source, path)) as handle:
+            tree = ast.parse(handle.read())
+        tree.body = [node for node in tree.body
+                     if isinstance(node, (ast.ClassDef, ast.FunctionDef)) and node.name in names]
+        for node in tree.body:
+            node.decorator_list = []
+        exec(compile(tree, path, "exec"), scope)
+        return scope
+
+    extra, summary = {}, []
+
+    def step(prefix, model, forward, criterion, joints, height, width, limit):
+        torch.manual_seed(103)
+        pixels = torch.randn(2, 3, height, width)
+        target = torch.rand(2, joints, height // 4, width // 4) ** 6
+        weights = torch.ones(2, joints, 1)
+        weights[0, 1] = 0
+        weights[1, joints - 1] = 0
+        model.train()
+        loss = criterion(forward(pixels), target, weights)
+        loss.backward()
+        extra[prefix + "pixels"] = pixels.permute(0, 2, 3, 1).contiguous()
+        extra[prefix + "target"] = target.permute(0, 2, 3, 1).contiguous()
+        extra[prefix + "weights"] = weights[..., 0].contiguous()
+        extra[prefix + "loss"] = loss.detach().reshape(1)
+        for name, parameter in model.named_parameters():
+            extra[f"{prefix}n::{name}"] = parameter.grad.double().norm().float().reshape(1)
+            if parameter.numel() <= limit:
+                extra[f"{prefix}g::{name}"] = parameter.grad.detach().clone().contiguous()
+        for name, value in model.named_buffers():
+            if "running" in name:
+                extra[f"{prefix}s::{name}"] = value.detach().clone().contiguous()
+        summary.append(f"{prefix[:-1]} {loss.item():.6f}")
+
+    def idle(prefix, model, criterion):
+        import copy
+        model = copy.deepcopy(model)
+        model.zero_grad(set_to_none=True)
+        biases = {name: value for name, value in model.named_parameters() if name.endswith("attention.key.bias")}
+        for name, value in model.named_parameters():
+            value.requires_grad_(name in biases)
+        captured = {}
+        for name, module in model.named_modules():
+            if name + ".bias" in biases:
+                module.register_full_backward_hook(
+                    lambda _, __, grads, key=name + ".bias": captured.__setitem__(key, grads[0].reshape(-1, grads[0].shape[-1])))
+
+        def norms(network, moments=None, kind=torch.float32):
+            captured.clear()
+            loss = criterion(network(extra[prefix + "pixels"].permute(0, 3, 1, 2).to(kind), return_dict=True).heatmaps,
+                             extra[prefix + "target"].permute(0, 3, 1, 2).to(kind), extra[prefix + "weights"][..., None].to(kind))
+            loss.backward()
+            assert set(captured) == set(biases)
+            return {key: (grad.sum(0) if moments is None else _row_sum(grad.T.contiguous(), moments)).double().norm().item()
+                    for key, grad in captured.items()}
+
+        _check_compiled_product()
+        runs = {"torch": {key: extra[f"{prefix}n::{key}"].item() for key in biases}}
+        try:
+            for name, spec in _TRIPOSG_TRAINING_RERUNS:
+                _set_training_orders(model, spec)
+                runs[name] = norms(model, spec[1])
+        finally:
+            _set_training_orders(model, None)
+        exact = norms(model.double(), kind=torch.float64)
+        for key in biases:
+            values = {name: run[key] for name, run in runs.items()}
+            assert exact[key] < 1e-6 * values["torch"], (key, exact[key], values["torch"])
+            extra[f"{prefix}idle::{key}"] = torch.tensor(list(values.values()), dtype=torch.float32)
+            widest = max(values, key=values.get)
+            print(f"  idle {prefix}{key}: torch {values['torch']:.4e}, {min(values.values()):.4e} to {values[widest]:.4e} "
+                  f"({widest}) over {len(values)} orders, float64 {exact[key]:.1e}", flush=True)
+
+    criterion = lifted("vitpose/mmpose/models/losses/mse_loss.py", ["JointsMSELoss"], {"nn": torch.nn})["JointsMSELoss"]
+    decay = lifted("vitpose/mmcv_custom/layer_decay_optimizer_constructor.py",
+                   ["get_num_layer_for_vit", "LayerDecayOptimizerConstructor"],
+                   {"DefaultOptimizerConstructor": object, "get_dist_info": lambda: (1, 2), "json": None,
+                    "print": lambda *_: None})["LayerDecayOptimizerConstructor"]
+
+    def reference_name(name):
+        for ours, theirs in [("backbone.embeddings.patch_embeddings.projection", "backbone.patch_embed.proj"),
+                             ("backbone.embeddings.position_embeddings", "backbone.pos_embed"),
+                             ("backbone.encoder.layer.", "backbone.blocks."), ("backbone.layernorm", "backbone.last_norm"),
+                             ("head.", "keypoint_head.")]:
+            if name.startswith(ours):
+                return theirs + name[len(ours):]
+        raise KeyError(name)
+
+    for prefix, directory in [("vit.", checkpoint),
+                              ("classic.", os.path.join(os.path.dirname(os.path.abspath(checkpoint)), "vitpose-base"))]:
+        model = VitPoseForPoseEstimation.from_pretrained(directory, dtype=torch.float32)
+        step(prefix, model, lambda x: model(x, return_dict=True).heatmaps, criterion(use_target_weight=True), 17, 256, 192,
+             150_000)
+        idle(prefix, model, criterion(use_target_weight=True))
+        if prefix == "vit.":
+            names = {reference_name(name): name for name, _ in model.named_parameters()}
+            constructor = decay()
+            constructor.paramwise_cfg = {"num_layers": 12, "layer_decay_rate": 0.75}
+            constructor.base_wd, constructor.base_lr = 0.1, 5e-4
+            groups = []
+            constructor.add_params(groups, types.SimpleNamespace(
+                named_parameters=lambda: [(reference_name(name), value) for name, value in model.named_parameters()]))
+            for group in groups:
+                for name in group["param_names"]:
+                    extra[f"vit.group::{names[name]}"] = torch.tensor([group["lr_scale"], group["weight_decay"]])
+
+    def load(name, path):
+        spec = importlib.util.spec_from_file_location(name, os.path.join(source, path))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    network = load("pose_resnet", "simple/lib/models/pose_resnet.py")
+    settings = types.SimpleNamespace(MODEL=types.SimpleNamespace(NUM_JOINTS=5, EXTRA=types.SimpleNamespace(
+        DECONV_WITH_BIAS=False, NUM_DECONV_LAYERS=3, NUM_DECONV_FILTERS=[16, 16, 16], NUM_DECONV_KERNELS=[4, 4, 4],
+        FINAL_CONV_KERNEL=1)))
+    torch.manual_seed(104)
+    model = network.PoseResNet(network.Bottleneck, [1, 1, 1, 1], settings)
+    for name, value in model.state_dict().items():
+        if "num_batches" not in name:
+            extra[f"simple.w::{name}"] = value.detach().clone().contiguous()
+    step("simple.", model, model, load("pose_loss", "simple/lib/core/loss.py").JointsMSELoss(use_target_weight=True), 5, 128,
+         96, 70_000)
+
+    # The loaders. The joints reach past every edge of the crop, and some are unlabeled.
+    def affine(origin, moved):
+        return np.linalg.solve(np.column_stack([origin, np.ones(3)]).astype(np.float64), moved.astype(np.float64)).T
+
+    shared = {"np": np, "math": math, "cv2": types.SimpleNamespace(getAffineTransform=affine)}
+    unbiased = lifted("vitpose/mmpose/core/post_processing/post_transforms.py", ["get_warp_matrix", "warp_affine_joints"],
+                      dict(shared))
+    udp = lifted("vitpose/mmpose/datasets/pipelines/top_down_transform.py", ["TopDownGenerateTarget"],
+                 dict(shared))["TopDownGenerateTarget"]
+    aligned = lifted("simple/lib/utils/transforms.py",
+                     ["get_affine_transform", "affine_transform", "get_3rd_point", "get_dir"], dict(shared))
+    dataset = lifted("simple/lib/dataset/JointsDataset.py", ["JointsDataset"],
+                     dict(shared, Dataset=object))["JointsDataset"]
+    generator = np.random.default_rng(11)
+    size, cells = np.array([192, 256]), np.array([48, 64])
+    crops, matrices, moved = {"udp": [], "affine": []}, {"udp": [], "affine": []}, {"udp": [], "affine": []}
+    maps, kept = {"udp": [], "affine": []}, {"udp": [], "affine": []}
+    joints = np.zeros((4, 17, 3), np.float32)
+    joints[..., 0], joints[..., 1] = generator.uniform(-40, 440, (4, 17)), generator.uniform(-40, 540, (4, 17))
+    visible = np.repeat((generator.random((4, 17, 1)) < 0.85).astype(np.float32), 3, axis=2)
+    for index in range(4):
+        center = np.array([200.0, 250.0]) + generator.uniform(-40, 40, 2)
+        scale = np.array([0.75, 1.0]) * generator.uniform(1.2, 2.6)
+        rotation = [0.0, 25.0, -70.0, 8.0][index]
+        region = [center[0], center[1], scale[0] * 200, scale[1] * 200, rotation]
+        for kind in ("udp", "affine"):
+            crops[kind].append(region)
+        matrix = unbiased["get_warp_matrix"](rotation, center * 2.0, size - 1.0, scale * 200.0)
+        placed = joints[index].copy()
+        placed[:, :2] = unbiased["warp_affine_joints"](placed[:, :2].copy(), matrix)
+        target, weight = udp._udp_generate_target(
+            None, {"num_joints": 17, "image_size": size, "heatmap_size": cells, "joint_weights": None,
+                   "use_different_joint_weights": False}, placed, visible[index], 2, "GaussianHeatmap")
+        matrices["udp"].append(matrix), moved["udp"].append(placed[:, :2])
+        maps["udp"].append(target), kept["udp"].append(weight[:, 0])
+        matrix = aligned["get_affine_transform"](center, scale, rotation, size)
+        placed = joints[index].copy()
+        for joint in range(17):
+            placed[joint, :2] = aligned["affine_transform"](placed[joint, :2], matrix)
+        loader = types.SimpleNamespace(num_joints=17, target_type="gaussian", heatmap_size=cells, image_size=size, sigma=2)
+        target, weight = dataset.generate_target(loader, placed, visible[index])
+        matrices["affine"].append(matrix), moved["affine"].append(placed[:, :2])
+        maps["affine"].append(target), kept["affine"].append(weight[:, 0])
+    extra["joints"], extra["visible"] = torch.from_numpy(joints[..., :2].copy()), torch.from_numpy(visible[..., 0].copy())
+    for kind in ("udp", "affine"):
+        extra[kind + ".region"] = torch.tensor(np.array(crops[kind]), dtype=torch.float32)
+        extra[kind + ".matrix"] = torch.tensor(np.array(matrices[kind]), dtype=torch.float32)
+        extra[kind + ".moved"] = torch.tensor(np.array(moved[kind]), dtype=torch.float32)
+        extra[kind + ".maps"] = torch.tensor(np.array(maps[kind]), dtype=torch.float32).permute(0, 2, 3, 1).contiguous()
+        extra[kind + ".weights"] = torch.tensor(np.array(kept[kind]), dtype=torch.float32)
+    globals()["_extra"] = extra
+    print("pose loss: " + ", ".join(summary))
+    return extra["vit.loss"].clone()
+
+
 def run_ddcolor(image, checkpoint):
     """DDColor on a RELEASED checkpoint, from the authors' own `DDColor` architecture.
 
@@ -30439,7 +30645,7 @@ CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run
                      "depth": run_depth, "depth_encoder": run_depth_encoder, "depth3": run_depth3,
                      "bisenetv2_loss": run_bisenetv2_loss, "modernbert_reranker_loss": run_modernbert_reranker_loss, "videosr": run_videosr, "yolo": run_yolo, "yolo_generation": run_yolo_generation, "nafnet": run_nafnet, "rife": run_rife, "rife_v4": run_rife_v4, "modnet": run_modnet, "bisenet": run_bisenet, "bisenetv2": run_bisenetv2, "siggraph17": run_siggraph17, "whisper": run_whisper, "lama": run_lama, "yolo_detections": run_yolo_detections, "codeformer": run_codeformer, "retinaface": run_retinaface, "qwen3": run_qwen3, "qwen3_adapters": run_qwen3_adapters, "gemma3_adapters": run_gemma3_adapters, "gemma4_adapters": run_gemma4_adapters, "gemma3n_adapters": run_gemma3n_adapters, "qwen3vl_adapters": run_qwen3vl_adapters, "pixtral_tiny_adapters": run_pixtral_tiny_adapters, "madlad_adapters": run_madlad_adapters, "generated_decoder_adapters": run_generated_decoder_adapters, "whisper_adapters": run_whisper_adapters, "flux_adapters": run_flux_adapters, "flux2_adapters": run_flux2_adapters, "zimage_adapters": run_zimage_adapters, "sd35_adapters": run_sd35_adapters, "ltxv_adapters": run_ltxv_adapters, "stable_audio_adapters": run_stable_audio_adapters, "qwen_image_adapters": run_qwen_image_adapters, "qwen3_embedding": run_qwen3_embedding, "embeddinggemma": run_embeddinggemma, "modernbert_reranker": run_modernbert_reranker, "smolvlm": run_smolvlm, "smolvlm_tokenizer": run_smolvlm_tokenizer, "qwen3vl": run_qwen3vl, "qwen3vl_embedding": run_qwen3vl_embedding, "qwen3vl_reranker": run_qwen3vl_reranker, "gguf": run_gguf, "gguf_lm": run_gguf_lm, "qwen3_moe": run_qwen3_moe, "mixtral": run_mixtral, "mamba2": run_mamba2, "mamba2_real": run_mamba2_real, "granite_hybrid": run_granite_hybrid, "granite_hybrid_moe": run_granite_hybrid_moe, "granite_hybrid_loss": run_granite_hybrid_loss, "granite_hybrid_real": run_granite_hybrid_real, "nemotron_h": run_nemotron_h, "nemotron_h_loss": run_nemotron_h_loss, "denoiser_training": run_denoiser_training, "frcrn_training": run_frcrn_training, "mossformer2_training": run_mossformer2_training, "retinaface_training": run_retinaface_training, "depth_anything_metric_training": run_depth_anything_metric_training, "siggraph17_training": run_siggraph17_training, "eccv16_training": run_eccv16_training, "rife_v4_training": run_rife_v4_training, "zero_dce_plus_training": run_zero_dce_plus_training, "nafnet_training": run_nafnet_training, "style_transfer_training": run_style_transfer_training, "adain_training": run_adain_training, "demucs_training": run_demucs_training, "htdemucs_training": run_htdemucs_training, "qwen3_loss": run_qwen3_loss, "qwen3_5_loss": run_qwen3_5_loss, "gemma3_loss": run_gemma3_loss, "nemotron_h_real": run_nemotron_h_real, "granite_speech": run_granite_speech, "granite_speech_real": run_granite_speech_real, "voxtral": run_voxtral, "voxtral_real": run_voxtral_real, "qwen2_moe": run_qwen2_moe, "gpt_oss": run_gpt_oss, "gemma4": run_gemma4, "gemma3": run_gemma3, "gemma3n": run_gemma3n, "gemma3n_conditional_real": run_gemma3n_conditional_real, "gemma3n_vision_real": run_gemma3n_vision_real, "gemma3n_audio_real": run_gemma3n_audio_real, "gemma3n_mel": run_gemma3n_mel, "gemma3_vision_real": run_gemma3_vision_real, "gemma3_conditional_real": run_gemma3_conditional_real, "shieldgemma2_real": run_shieldgemma2_real, "t5gemma2": run_t5gemma2, "t5gemma2_loss": run_t5gemma2_loss, "gemma4_moe": run_gemma4_moe, "gemma4_unified": run_gemma4_unified, "gemma4_vision": run_gemma4_vision, "gemma4_audio": run_gemma4_audio, "gemma4_mel": run_gemma4_mel, "gemma4_embedder": run_gemma4_embedder, "gemma4_audio_real": run_gemma4_audio_real, "gemma4_conditional_real": run_gemma4_conditional_real, "gemma4_vision_real": run_gemma4_vision_real, "gemma4_vision_padded_real": run_gemma4_vision_padded_real, "gemma4_conditional_budget_real": run_gemma4_conditional_budget_real, "gemma4_release_chat_real": run_gemma4_release_chat_real, "qwen3_5": run_qwen3_5, "qwen3_5_cached": run_qwen3_5_cached, "deepseek_v41_tokens": run_deepseek_v41_tokens, "deepseek_v41_quant": run_deepseek_v41_quant, "deepseek_quant": run_deepseek_quant, "gpt_oss_quant": run_gpt_oss_quant, "metricgan": run_metricgan, "cmgan": run_cmgan, "cmgan_segments": run_cmgan_segments, "sd_vae_tiled": run_sd_vae_tiled, "mpsenet_inference": run_mpsenet_inference, "frcrn": run_frcrn, "mossformer2_sr": run_mossformer2_sr, "nuwave2": run_nuwave2, "nuwave2_loss": run_nuwave2_loss, "apollo": run_apollo, "deepseek_v4": run_deepseek_v4, "hifigan": run_hifigan, "fastspeech2": run_fastspeech2, "music_vocoder": run_music_vocoder, "music_depth": run_music_depth, "music_condition": run_music_condition, "music_dit": run_music_dit, "music_ar": run_music_ar, "music_tokenizer": run_music_tokenizer,
                      "zero_dce": run_zero_dce, "style_transfer": run_style_transfer,
-                     "realesrgan": run_realesrgan, "colorizer": run_colorizer, "rtdetr_real": run_rtdetr_real, "rtdetr_v2_real": run_rtdetr_v2_real, "vitpose": run_vitpose, "ddcolor": run_ddcolor, "realesrgan_compact": run_realesrgan_compact, "zero_dce_plus": run_zero_dce_plus, "rf_detr_real": run_rf_detr_real, "ip_adapter_unet": run_ip_adapter_unet, "kokoro": run_kokoro, "parakeet": run_parakeet, "nemotron_asr_streaming": run_nemotron_asr_streaming, "nemotron_asr_tokenizer": run_nemotron_asr_tokenizer, "nemotron_asr_streaming_precision": run_nemotron_asr_streaming_precision, "canary": run_canary, "phi4mm": run_phi4mm, "phi4mm_bf16": run_phi4mm_bf16, "phi4mm_conversation": run_phi4mm_conversation,"table_transformer": run_table_transformer, "table_transformer_loss": run_table_transformer_loss, "vjepa2": run_vjepa2, "sa2va": run_sa2va, "cosmos_tokenizer": run_cosmos_tokenizer, "cosmos_tokenizer_loss": run_cosmos_tokenizer_loss,
+                     "realesrgan": run_realesrgan, "colorizer": run_colorizer, "rtdetr_real": run_rtdetr_real, "rtdetr_v2_real": run_rtdetr_v2_real, "vitpose": run_vitpose, "pose_loss": run_pose_loss, "ddcolor": run_ddcolor, "realesrgan_compact": run_realesrgan_compact, "zero_dce_plus": run_zero_dce_plus, "rf_detr_real": run_rf_detr_real, "ip_adapter_unet": run_ip_adapter_unet, "kokoro": run_kokoro, "parakeet": run_parakeet, "nemotron_asr_streaming": run_nemotron_asr_streaming, "nemotron_asr_tokenizer": run_nemotron_asr_tokenizer, "nemotron_asr_streaming_precision": run_nemotron_asr_streaming_precision, "canary": run_canary, "phi4mm": run_phi4mm, "phi4mm_bf16": run_phi4mm_bf16, "phi4mm_conversation": run_phi4mm_conversation,"table_transformer": run_table_transformer, "table_transformer_loss": run_table_transformer_loss, "vjepa2": run_vjepa2, "sa2va": run_sa2va, "cosmos_tokenizer": run_cosmos_tokenizer, "cosmos_tokenizer_loss": run_cosmos_tokenizer_loss,
                      "chatterbox_voice": run_chatterbox_voice,
                      "chatterbox_t3": run_chatterbox_t3,
                      "chatterbox_s3gen": run_chatterbox_s3gen,
@@ -37798,9 +38004,10 @@ def _set_training_orders(model, spec):
     `_OrderedLayerNorm` and every diffusers `RMSNorm` to `_OrderedRMSNorm` in the moments order, and
     `F.scaled_dot_product_attention` to `_OrderedFlashAttention` in both, for the rerun `spec` (products,
     moments, whole); `None` for either order leaves torch's own, `whole` false sets the linears alone, and `spec`
-    `None` restores every class's own `forward` and torch's attention."""
+    `None` restores every class's own `forward` and torch's attention. A model that holds a diffusers `RMSNorm` has
+    loaded its module, so an environment without diffusers runs the rest."""
     import torch.nn.functional as F
-    from diffusers.models.normalization import RMSNorm
+    RMSNorm = getattr(sys.modules.get("diffusers.models.normalization"), "RMSNorm", ())
     products, moments, whole = spec or (None, None, False)
     for module in model.modules():
         module.__dict__.pop("forward", None)
@@ -37823,7 +38030,7 @@ def _set_training_orders(model, spec):
         return
 
     def attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False):
-        if (attn_mask is not None or dropout_p or is_causal or scale is not None or enable_gqa
+        if (attn_mask is not None or dropout_p or is_causal or scale not in (None, query.shape[-1] ** -0.5) or enable_gqa
                 or query.dtype != torch.float32):
             raise ValueError("the ordered training attention covers an unmasked float32 attention only")
         return _OrderedFlashAttention.apply(query, key, value, products, moments)

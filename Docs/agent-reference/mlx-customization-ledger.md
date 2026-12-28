@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 103 |
-| `trainable`, no recipe yet | 23 |
+| `ships` | 105 |
+| `trainable`, no recipe yet | 21 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 21 |
@@ -88,7 +88,7 @@ The model entries become 190 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-One hundred three rows ship a recipe and 23 models are trainable with none written. That is the size of
+One hundred five rows ship a recipe and 21 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -140,8 +140,8 @@ ship.
 | `NFKMLXRTDetr` | ships | full | public | The original repository's criterion, denoising queries, and each release's configuration (freezing, AdamW groups, v2's warm-up), all eight releases matched; the class retarget transfers shapes alike. The v1 releases are at support level 3: their released-weight tests skip by default, and v2's released-weight tests, the loss, the training forward, and all eight training setups keep running. |
 | `NFKMLXRFDetr` | trainable | head-retarget | partial | roboflow/rf-detr publishes its own criterion, matcher, parameter groups, and augmentation. transformers' `LwDetrForObjectDetectionLoss` computes the same IoU-aware class loss. |
 | `NFKMLXRFDetrSegmentationNet` | trainable | head-retarget | public | roboflow/rf-detr's criterion with its mask terms, which transformers' `RfDetrForSegmentationLoss` also publishes. The point-sampled mask terms reduce to gathers MLX has. |
-| `NFKMLXPose` | trainable | head-retarget | internal | Heatmap MSE, from microsoft/human-pose-estimation.pytorch, with a 0.5 factor that mmpose's loss omits. The released weights are mmpose's. |
-| `NFKMLXVitPose` | trainable | head-retarget | internal | transformers states its loss is unsupported and points at `ViTAE-Transformer/ViTPose`. |
+| `NFKMLXPose` | ships | full, head-retarget | public | microsoft/human-pose-estimation.pytorch at 49f3f44: half the visibility-weighted heatmap MSE, Adam at 1e-3, steps at 90 and 120 of 140 epochs. One step on a small random network measured by `run_reference.py pose_loss`. The factor of 0.5 is this repository's; the released weights are mmpose's, whose loss omits it. |
+| `NFKMLXVitPose` | ships | full, head-retarget | public | ViTAE-Transformer/ViTPose at c050ed2: the visibility-weighted heatmap MSE, AdamW at 5e-4 with a layer decay of 0.75, stochastic depth to 0.3, and a clip at 1. One step on both releases measured by the same record. |
 | `NFKMLXRetinaFace` | ships | full | public | biubug6/Pytorch_Retinaface's `MultiBoxLoss` over `match`, every prior's label equal and the terms within 3e-7, with `train.py`'s SGD at 1e-3 and its step schedule. facexlib ships the same network. |
 
 ## Image restoration

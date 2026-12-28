@@ -2395,6 +2395,36 @@
 	XCTAssertNotNil(error);
 }
 
+// Docs/examples.md: Teaching pose estimation your own joints. The labels, the settings, and both entries; a run reads a
+// release, which the Swift tests cover.
+- (void)testPoseFineTuneReachesObjectiveC
+{
+	NFKKeypoint *nose = [NFKKeypoint keypointWithName:@"nose" index:0 position:CGPointMake(0.4, 0.2) confidence:1];
+	NFKMLXPoseTrainingPicture *picture = [[NFKMLXPoseTrainingPicture alloc] initWithImage:NSNull.null pose:@[ nose ] person:nil];
+	XCTAssertEqual(picture.pose.count, 1u);
+	NSArray *pairs = @[ @[ @2, @3 ] ];
+	NFKMLXPoseSkeleton *skeleton = [[NFKMLXPoseSkeleton alloc] initWithFlipPairs:pairs upperBody:@[]];
+	XCTAssertEqualObjects(skeleton.flipPairs, pairs);
+	XCTAssertEqual(NFKMLXPoseSkeleton.cocoSkeleton.flipPairs.count, 8u);
+
+	NFKMLXPoseFineTuneOptions *options = [[NFKMLXPoseFineTuneOptions alloc] init];
+	XCTAssertEqual(options.trainable, NFKMLXPoseTrainableEverything);
+	XCTAssertEqual(options.batchSize, 8);
+	XCTAssertTrue(options.augments);
+	options.skeleton = skeleton;
+	options.keypointCount = 6;
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/vitpose.safetensors"];
+	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXVitPose fineTuneWithVariant:NFKMLXVitPoseVariantBase weightsURL:absent pictures:@[] options:options
+	                                      outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+	error = nil;
+	XCTAssertNil([NFKMLXPose fineTuneWithWeightsURL:absent pictures:@[] options:options outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+}
+
 // Docs/examples.md: Teaching background removal your own subjects. The settings and both entries; a run reads a
 // release, which the Swift tests cover.
 - (void)testBackgroundRemovalFineTuneReachesObjectiveC

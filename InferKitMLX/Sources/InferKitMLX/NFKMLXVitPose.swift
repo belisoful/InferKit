@@ -238,9 +238,10 @@ final class NFKVitPoseLayer: Module {
         _normAfter.wrappedValue = LayerNorm(dimensions: c.hiddenSize, eps: c.layerNormEps)
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray {
-        let attended = attention(normBefore(x)) + x
-        return mlp(normAfter(attended)) + attended
+    /// `dropPath` skips each branch of an example at `share` of its rate while training.
+    func callAsFunction(_ x: MLXArray, dropPath: NFKFlorence2DropPath, share: Float) -> MLXArray {
+        let attended = dropPath.apply(attention(normBefore(x)), share: share, active: training) + x
+        return dropPath.apply(mlp(normAfter(attended)), share: share, active: training) + attended
     }
 }
 
@@ -251,9 +252,12 @@ final class NFKVitPoseEncoder: Module {
         _layer.wrappedValue = (0 ..< c.layerCount).map { _ in NFKVitPoseLayer(c) }
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray {
+    func callAsFunction(_ x: MLXArray, dropPath: NFKFlorence2DropPath) -> MLXArray {
         var tokens = x
-        for block in layer { tokens = block(tokens) }
+        let last = Float(max(layer.count - 1, 1))
+        for (index, block) in layer.enumerated() {
+            tokens = block(tokens, dropPath: dropPath, share: Float(index) / last)
+        }
         return tokens
     }
 }
@@ -265,6 +269,8 @@ final class NFKVitPoseBackbone: Module {
     @ModuleInfo(key: "encoder") var encoder: NFKVitPoseEncoder
     @ModuleInfo(key: "layernorm") var layernorm: LayerNorm
 
+    /// The stochastic depth a fine-tune sets. Inference reads none of it.
+    let dropPath = NFKFlorence2DropPath()
     private let configuration: NFKMLXVitPoseConfiguration
 
     init(_ c: NFKMLXVitPoseConfiguration) {
@@ -277,7 +283,7 @@ final class NFKVitPoseBackbone: Module {
     /// - Parameter image: `[1, inputHeight, inputWidth, 3]`.
     /// - Returns: `[1, gridHeight, gridWidth, hidden]`.
     func callAsFunction(_ image: MLXArray) -> MLXArray {
-        let tokens = layernorm(encoder(embeddings(image)))
+        let tokens = layernorm(encoder(embeddings(image), dropPath: dropPath))
         return tokens.reshaped([tokens.shape[0], configuration.gridHeight, configuration.gridWidth,
                                 configuration.hiddenSize])
     }
@@ -317,10 +323,10 @@ final class NFKVitPoseClassicDecoder: Module {
     init(_ c: NFKMLXVitPoseConfiguration) {
         _deconv1.wrappedValue = ConvTransposed2d(inputChannels: c.hiddenSize, outputChannels: c.decoderChannels,
                                                  kernelSize: 4, stride: 2, padding: 1, bias: false)
-        _batchnorm1.wrappedValue = BatchNorm(featureCount: c.decoderChannels)
+        _batchnorm1.wrappedValue = NFKTorchBatchNorm(featureCount: c.decoderChannels)
         _deconv2.wrappedValue = ConvTransposed2d(inputChannels: c.decoderChannels, outputChannels: c.decoderChannels,
                                                  kernelSize: 4, stride: 2, padding: 1, bias: false)
-        _batchnorm2.wrappedValue = BatchNorm(featureCount: c.decoderChannels)
+        _batchnorm2.wrappedValue = NFKTorchBatchNorm(featureCount: c.decoderChannels)
         _conv.wrappedValue = Conv2d(inputChannels: c.decoderChannels, outputChannels: c.keypointCount, kernelSize: 1)
     }
 
@@ -333,12 +339,13 @@ final class NFKVitPoseClassicDecoder: Module {
 
 // MARK: - Model
 
-/// The whole model: `backbone` + `head`.
-final class NFKMLXVitPoseNet: Module {
+/// The whole model: `backbone` + `head`. ``NFKMLXVitPose/network(variant:weightsURL:keypointCount:)`` builds one to
+/// fine-tune.
+public final class NFKMLXVitPoseNet: Module {
     @ModuleInfo(key: "backbone") var backbone: NFKVitPoseBackbone
     @ModuleInfo(key: "head") var head: Module
 
-    let configuration: NFKMLXVitPoseConfiguration
+    public let configuration: NFKMLXVitPoseConfiguration
 
     init(_ c: NFKMLXVitPoseConfiguration) {
         configuration = c
@@ -346,8 +353,8 @@ final class NFKMLXVitPoseNet: Module {
         _head.wrappedValue = c.decoder == .simple ? NFKVitPoseSimpleDecoder(c) : NFKVitPoseClassicDecoder(c)
     }
 
-    /// The heatmaps for a prepared `[1, inputHeight, inputWidth, 3]` image: `[1, h, w, keypoints]`.
-    func heatmaps(_ image: MLXArray) -> MLXArray {
+    /// The heatmaps for prepared `[N, inputHeight, inputWidth, 3]` images: `[N, h, w, keypoints]`.
+    public func heatmaps(_ image: MLXArray) -> MLXArray {
         let features = backbone(image)
         if let simple = head as? NFKVitPoseSimpleDecoder { return simple(features) }
         return (head as! NFKVitPoseClassicDecoder)(features)
@@ -528,8 +535,10 @@ enum NFKVitPoseDecoding {
                 shiftY = 0
             }
 
-            let position = CGPoint(x: (CGFloat(bestColumn) + CGFloat(shiftX)) / CGFloat(width),
-                                   y: (CGFloat(bestRow) + CGFloat(shiftY)) / CGFloat(height))
+            // `transform_preds` under unbiased data processing: the first and the last cell are the picture's edges, so
+            // `width` cells span `width - 1`.
+            let position = CGPoint(x: (CGFloat(bestColumn) + CGFloat(shiftX)) / CGFloat(max(width - 1, 1)),
+                                   y: (CGFloat(bestRow) + CGFloat(shiftY)) / CGFloat(max(height - 1, 1)))
             let name = jointNames.flatMap { joint < $0.count ? $0[joint] : nil }
             keypoints.append(NFKKeypoint(name: name, index: joint, position: position,
                                          confidence: Double(Swift.min(Swift.max(best, 0), 1))))
@@ -644,11 +653,7 @@ public final class NFKMLXVitPose: NSObject {
     public static func backend(variant: NFKMLXVitPoseVariant, weightsURL: URL?,
                                jointNames: [String]?) throws -> any NFKInferenceBackend {
         let spec = specs(for: variant)
-        let net = makeNet(spec.configuration)
-        if let weightsURL {
-            try loadWeights(into: net, from: weightsURL)
-            net.train(false)
-        }
+        let net = try loadedNet(spec.configuration, weightsURL: weightsURL, keypointCount: nil)
         return NFKMLXVitPoseBackend(net: net, identifier: spec.name, jointNames: jointNames)
     }
 
@@ -657,9 +662,8 @@ public final class NFKMLXVitPose: NSObject {
     public static func backend(directoryURL: URL, jointNames: [String]?) throws -> any NFKInferenceBackend {
         let configuration = try NFKMLXVitPoseConfiguration.configuration(
             fromHuggingFace: directoryURL.appendingPathComponent("config.json"))
-        let net = makeNet(configuration)
-        try loadWeights(into: net, from: directoryURL.appendingPathComponent("model.safetensors"))
-        net.train(false)
+        let net = try loadedNet(configuration, weightsURL: directoryURL.appendingPathComponent("model.safetensors"),
+                                keypointCount: nil)
         return NFKMLXVitPoseBackend(net: net, identifier: modelName, jointNames: jointNames)
     }
 
@@ -720,7 +724,28 @@ public final class NFKMLXVitPose: NSObject {
     /// layouts move: a forward convolution to `[out, kH, kW, in]` and a transposed one to
     /// `[out, kH, kW, in]` from PyTorch's `[in, out, kH, kW]`, a different axis order.
     static func loadWeights(into net: NFKMLXVitPoseNet, from url: URL) throws {
-        let checkpoint = try NFKMLXWeights.materializedCheckpoint(url: url)
+        try NFKMLXWeights.apply(mapped(try NFKMLXWeights.materializedCheckpoint(url: url)), to: net)
+    }
+
+    /// Builds the network a checkpoint holds, whose last convolution says how many joints it finds. Another
+    /// `keypointCount` starts that convolution over.
+    static func loadedNet(_ configuration: NFKMLXVitPoseConfiguration, weightsURL: URL?,
+                          keypointCount: Int?) throws -> NFKMLXVitPoseNet {
+        var configuration = configuration
+        guard let weightsURL else {
+            configuration.keypointCount = keypointCount ?? configuration.keypointCount
+            return makeNet(configuration)
+        }
+        let arrays = mapped(try NFKMLXWeights.materializedCheckpoint(url: weightsURL))
+        let stored = arrays.first { $0.0 == "head.conv.weight" }?.1.dim(0)
+        configuration.keypointCount = keypointCount ?? stored ?? configuration.keypointCount
+        let net = makeNet(configuration)
+        try NFKMLXWeights.apply(NFKPoseRecipe.retargeted(arrays, layer: "head.conv", joints: configuration.keypointCount), to: net)
+        net.train(false)
+        return net
+    }
+
+    private static func mapped(_ checkpoint: NFKMLXWeights.Checkpoint) -> [(String, MLXArray)] {
         var mapped = [(String, MLXArray)]()
         for (key, value) in checkpoint.arrays {
             guard !key.hasSuffix("num_batches_tracked") else { continue }
@@ -732,6 +757,6 @@ public final class NFKMLXVitPose: NSObject {
             }
             mapped.append((key, array))
         }
-        try NFKMLXWeights.apply(mapped, to: net)
+        return mapped
     }
 }

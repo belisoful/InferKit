@@ -3420,15 +3420,15 @@ final class NFKMLXReferenceParityTests: XCTestCase {
             XCTAssertGreaterThan(heatmapSimilarity, 0.9999, "\(name): the heatmaps match the reference")
 
             // The DARK decode: the integer peak, then the Newton refinement. The reference reports its
-            // keypoints in heatmap cells, so the normalized positions scale back by the map's size.
+            // keypoints in heatmap cells, so the normalized positions scale back by the map's last cell.
             let keypoints = NFKVitPoseDecoding.keypoints(from: heatmaps, jointNames: nil)
             let refined = try XCTUnwrap(arrays["refined"]).asArray(Float.self)
             let peaks = try XCTUnwrap(arrays["coords"]).asArray(Float.self)
             let (mapHeight, mapWidth) = (heatmaps.shape[1], heatmaps.shape[2])
             var worstPeak = 0.0, worstRefined = 0.0
             for (index, keypoint) in keypoints.enumerated() {
-                let x = Double(keypoint.position.x) * Double(mapWidth)
-                let y = Double(keypoint.position.y) * Double(mapHeight)
+                let x = Double(keypoint.position.x) * Double(mapWidth - 1)
+                let y = Double(keypoint.position.y) * Double(mapHeight - 1)
                 worstRefined = max(worstRefined, abs(x - Double(refined[index * 2])))
                 worstRefined = max(worstRefined, abs(y - Double(refined[index * 2 + 1])))
             }

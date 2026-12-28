@@ -617,12 +617,14 @@ models.
 - **`NFKMLXPose`** — real top-down pose estimation (SimpleBaseline): a residual backbone and a
   deconvolution head produce joint heatmaps, decoded to `NFKKeypoint`s (name, normalized position,
   confidence) under `NFKOutputPose`. Build with joint names via the `backendWith…jointNames:` factory.
+  `fineTune` trains it on your own labeled joints, any number of them, at its authors' objective.
 - **`NFKMLXVitPose`** — real top-down pose estimation (ViTPose, Apache-2.0): a plain ViT backbone and a
   small decoding head produce joint heatmaps, refined by the DARK distribution-aware decode into
   `NFKKeypoint`s under `NFKOutputPose`. Both released decoders are built (`.baseSimple` upsamples and
   convolves once; `.base` carries SimpleBaseline's transposed-convolution head), at reference parity
   against transformers' `VitPoseForPoseEstimation`. Build with joint names via the
-  `backendWith…jointNames:` factory, or from a release directory, which reads its own `config.json`.
+  `backendWith…jointNames:` factory, or from a release directory, which reads its own `config.json`. It
+  trains on your own labeled joints the same way SimpleBaseline does.
 - **`NFKMLXDeepLab`** — real semantic segmentation (DeepLabV3): a residual backbone and an ASPP head,
   run through the module backend, emitting a grayscale class-label map (a CNN counterpart to SegFormer).
 - **`NFKMLXConvTasNet`** — real time-domain speech separation: a convolutional encoder, a masking
@@ -1281,7 +1283,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred three models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred five models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

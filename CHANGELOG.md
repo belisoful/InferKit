@@ -639,6 +639,19 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Pose estimation learns your own joints
+
+- `NFKMLXVitPose.fineTune` and `NFKMLXPose.fineTune` train ViTPose and SimpleBaseline on labeled people at their authors'
+  objective, optimizer, and schedule. A label is the `NFKKeypoint` the backends return.
+- `trainingExample(_:configuration:skeleton:seed:)` crops a person and draws their joints' heatmaps as each reference's
+  loader does, with its augmentation under a seed.
+- `network(weightsURL:keypointCount:)` retargets a release to another number of joints, and
+  `NFKMLXPoseTrainable.head` trains the head alone. The backends read the number of joints from the weights.
+- Objective-C runs the sequence through `fineTuneWithVariant:weightsURL:pictures:options:outputURL:error:`,
+  `fineTuneWithWeightsURL:pictures:options:outputURL:error:`, and `NFKMLXPoseFineTuneOptions`.
+- Fixed: ViTPose's joint positions divided a heatmap's cells by its width. Its unbiased processing spans one cell less, so
+  positions leaned toward the top left, by 2% of the width and 1.6% of the height at the far edges.
+
 #### Marigold and the ×4 upscaler fine-tune on your own pictures
 
 - `NFKMLXMarigold.fineTune` trains on pictures and their depth maps at the objective of Marigold's own trainer:

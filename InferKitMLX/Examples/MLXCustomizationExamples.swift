@@ -1541,6 +1541,33 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertEqual(denoiser.backendIdentifier, NFKMLXNAFNet.modelName)
     }
 
+    // Docs/examples.md: Teaching pose estimation your own joints
+    func testExampleTeachingPoseEstimationYourOwnJoints() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        let tuned = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pose-\(UUID().uuidString).safetensors")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+
+        // A real run loads a release and takes thousands of steps; the untrained network stands in.
+        let net = try NFKMLXVitPose.network(weightsURL: nil, keypointCount: 6)
+        let paws = NFKMLXPoseSkeleton(flipPairs: [[2, 3], [4, 5]])
+        let picture = NFKMLXPoseTrainingPicture(
+            image: Self.gray(96, level: 200),
+            pose: [NFKKeypoint(name: "nose", index: 0, position: CGPoint(x: 0.5, y: 0.4), confidence: 1)],
+            person: NFKDetection(label: "dog", classIndex: 0, confidence: 1,
+                                 boundingBox: CGRect(x: 0.2, y: 0.2, width: 0.6, height: 0.6)))
+        let history = try NFKMLXVitPose.fineTune(net, examples: { step in
+            [try NFKMLXVitPose.trainingExample(picture, configuration: net.configuration, skeleton: paws, seed: UInt64(step))]
+        }, trainable: .head, learningRate: 1e-3, steps: 2)
+        XCTAssertEqual(history.count, 2)
+
+        try NFKMLXWeights.save(net, to: tuned)
+        let pose = try NFKMLXVitPose.backend(weightsURL: tuned, jointNames: nil)
+        let result = try pose.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: Self.gray(96, level: 200)]))
+        XCTAssertEqual((result.output(forKey: NFKOutputPose) as? [NFKKeypoint])?.count, 6)
+    }
+
     // Docs/examples.md: Teaching background removal your own subjects
     func testExampleTeachingBackgroundRemovalYourOwnSubjects() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

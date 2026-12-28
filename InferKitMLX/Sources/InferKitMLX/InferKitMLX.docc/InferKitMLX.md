@@ -277,6 +277,14 @@ The figures have three limits:
 - ``NFKMLXVitPoseBackend``
 - ``NFKMLXVitPoseVariant``
 - ``NFKMLXVitPoseDecoder``
+- ``NFKMLXVitPoseNet``
+- ``NFKMLXPoseNet``
+- ``NFKMLXPoseTrainingPicture``
+- ``NFKMLXPoseTrainingExample``
+- ``NFKMLXPoseSkeleton``
+- ``NFKMLXPoseTrainable``
+- ``NFKMLXHeatmapObjective``
+- ``NFKMLXPoseFineTuneOptions``
 
 ### Embeddings & reranking
 
