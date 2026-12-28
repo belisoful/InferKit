@@ -19,6 +19,10 @@ import MLXRandom
 protocol NFKMLXTrainingRunner: Sendable {
     var recipe: NFKTrainingRecipe { get }
 
+    /// What the sides of a training image divide by, for a recipe that scales its images with
+    /// ``NFKMLXTrainingImageFit``.
+    var imageSideMultiple: Int? { get }
+
     /// The memory a run with these settings needs at its peak.
     func memoryEstimate(for request: NFKTrainingRequest, settings: NFKMLXTrainingSettings) -> NFKTrainingMemoryEstimate
 
@@ -31,6 +35,8 @@ protocol NFKMLXTrainingRunner: Sendable {
 }
 
 extension NFKMLXTrainingRunner {
+    var imageSideMultiple: Int? { nil }
+
     func memoryEstimate(for request: NFKTrainingRequest, settings: NFKMLXTrainingSettings) -> NFKTrainingMemoryEstimate {
         .unknown()
     }
@@ -44,6 +50,7 @@ struct NFKMLXTrainingSettings {
 
     func integer(_ key: String) -> Int { (values[key] as? NSNumber)?.intValue ?? 0 }
     func number(_ key: String) -> Float { (values[key] as? NSNumber)?.floatValue ?? 0 }
+    func boolean(_ key: String) -> Bool { (values[key] as? NSNumber)?.boolValue ?? false }
     var steps: Int { integer(NFKTrainingSettingSteps) }
     var seed: UInt64 { UInt64(bitPattern: Int64(integer(NFKTrainingSettingSeed))) }
 }
@@ -87,6 +94,56 @@ struct NFKMLXTrainingOrder {
             z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
             return z ^ (z >> 31)
         }
+    }
+}
+
+/// The order of a run whose batches hold items of one group, such as images of one size.
+///
+/// @discussion An epoch reads every item once: each group is shuffled and cut into batches, the last of which
+/// holds what is left, and the batches of all groups are shuffled together. The seed and the batch's index decide
+/// it, as in ``NFKMLXTrainingOrder``.
+struct NFKMLXTrainingGroupedOrder {
+    private let groups: [[Int]]
+    private let batchSize: Int
+    private let batchesPerEpoch: Int
+    private let seed: UInt64
+    private var epoch = -1
+    private var batches = [[Int]]()
+
+    /// - Parameter groups: the group of each item, in the items' order.
+    init<Group: Hashable>(groups: [Group], batchSize: Int, seed: UInt64) {
+        let size = max(batchSize, 1)
+        var places = [Group: Int]()
+        var members = [[Int]]()
+        for (item, group) in groups.enumerated() {
+            if let place = places[group] {
+                members[place].append(item)
+            } else {
+                places[group] = members.count
+                members.append([item])
+            }
+        }
+        self.groups = members
+        self.batchSize = size
+        self.seed = seed
+        batchesPerEpoch = members.reduce(0) { $0 + ($1.count + size - 1) / size }
+    }
+
+    /// The items of batch `index`.
+    mutating func batch(at index: Int) -> [Int] {
+        if index / batchesPerEpoch != epoch {
+            epoch = index / batchesPerEpoch
+            var generator = NFKMLXSplitMix64(seed: seed ^ (UInt64(epoch) &* 0x9E37_79B9_7F4A_7C15))
+            batches = []
+            for group in groups {
+                let shuffled = group.shuffled(using: &generator)
+                for start in stride(from: 0, to: shuffled.count, by: batchSize) {
+                    batches.append(Array(shuffled[start ..< min(start + batchSize, shuffled.count)]))
+                }
+            }
+            batches.shuffle(using: &generator)
+        }
+        return batches[index % batchesPerEpoch]
     }
 }
 

@@ -64,6 +64,11 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - `NFKTrainingCheckpoint` is a directory that takes its name once it is complete. It holds the adapter or the
   weights as of its step, with the options that load them.
 
+#### An adapter report reads the base model diffusers states
+
+- `NFKModelAdapterReport.baseModelName` reads the base model from the metadata diffusers writes into an adapter file, for a
+  file without an `adapter_config.json` beside it.
+
 #### An input that cannot be read has its own error code
 
 - `kNFKError_InferenceUnreadableInput` (9) reports an input that is present and cannot be read: a file that is
@@ -747,8 +752,13 @@ Runtime:
 
 - `NFKMLXTrainingEngine` adopts the core's `NFKTrainingEngine`: it runs one request at a time on a thread of its
   own, reads each item once, writes checkpoints, and resumes from one. A resumed run continues the item order,
-  the random draws, and the optimizer's state, so it ends where an uninterrupted run ends. It ships with no
-  recipe yet.
+  the random draws, and the optimizer's state, so it ends where an uninterrupted run ends.
+- `stable-diffusion-v1-5/lora` is its first recipe. It trains on images of mixed proportions: each is scaled to the
+  resolution's area, and a batch holds images of one size. `NFKMLXTrainingImageFit` states an image's training size and
+  the strip it loses, and `imageFitForRequest:imageWidth:imageHeight:` answers it before a run.
+- The engine keeps MLX's buffer cache off from the first item. Reading images filled it before: at 768 pixels a Stable
+  Diffusion run's process peaks at 5.6 GB, where it peaked at 14.0 GB.
+- `NFKMLXTrainingSettingKey` names the recipe's Min-SNR, noise offset, and half-precision settings.
 - `NFKMLXTrainingStep` reports the learning rate, the gradient norm before the clip, and the step's duration.
 - `NFKMLXTrainer.train(arrays:)`, `NFKMLXFineTune.run(arrays:)`, and `NFKMLXFlux3.fineTune(examples:)` take a
   closure that can throw, and an error it throws ends the run.

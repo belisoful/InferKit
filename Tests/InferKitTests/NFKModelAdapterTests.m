@@ -222,6 +222,17 @@
 
 #pragma mark Refusals
 
+- (void)testADiffusersAdapterStatesItsBaseModelInItsMetadata
+{
+	NSString *stated = @"{\"unet.base_model_name_or_path\": \"someone/a-release\", \"unet.r\": 4}";
+	NFKModelAdapterReport *report = [self inspect:@"diffusers.safetensors" tensors:[self.class kohyaSD1Tensors]
+										 metadata:@{ @"lora_adapter_metadata": stated } identifier:nil];
+	XCTAssertEqualObjects(report.baseModelName, @"someone/a-release");
+	report = [self inspect:@"broken.safetensors" tensors:[self.class kohyaSD1Tensors]
+				  metadata:@{ @"lora_adapter_metadata": @"{\"unet.base_model_name_or_path\": 3}" } identifier:nil];
+	XCTAssertNil(report.baseModelName);
+}
+
 - (void)testALoHaAdapterIsAnUnknownLayout
 {
 	NSDictionary *tensors = @{ @"lora_unet_down_blocks_0_attentions_0_proj_in.hada_w1_a": @[ @320, @4 ],

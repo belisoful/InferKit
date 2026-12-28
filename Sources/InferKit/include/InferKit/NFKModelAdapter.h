@@ -80,7 +80,8 @@ typedef NS_ERROR_ENUM(NFKModelAdapterErrorDomain, NFKModelAdapterError) {
 /*! The base model, an NFKModelAdapterBase* string, or the base model's name an adapter_config.json or
 	the metadata states for a base InferKit does not list; nil when unknown. */
 @property (nonatomic, readonly, copy, nullable) NSString *base;
-/*! The base_model_name_or_path of the adapter_config.json beside the file, or nil. */
+/*! The base_model_name_or_path of the adapter_config.json beside the file, else of the adapter metadata
+	diffusers writes into it, or nil. */
 @property (nonatomic, readonly, copy, nullable) NSString *baseModelName;
 /*! The most common rank of the adapter's low-rank pairs; 0 when unknown. */
 @property (nonatomic, readonly) NSInteger rank;

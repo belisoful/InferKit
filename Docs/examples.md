@@ -3455,6 +3455,44 @@ id<NFKInferenceBackend> tuned = [NFKMLXTextToImage backendWithModel:NFKMLXStable
   the whole picture, scaled to sides that are multiples of 64. The pictures of one batch share a size.
 - SDXL and the few-step distillations have no recipe, and `network` refuses them.
 
+### Training from an app
+
+`NFKMLXTrainingEngine` runs a recipe as a job that reports its steps, writes checkpoints, and resumes from one. An
+app lists the recipes and their settings, so it needs no code of its own per model. Stable Diffusion 1.5's LoRA is
+the first recipe.
+
+<!-- objc-check: given NSURL *diffusionDirectory; CGImageRef picture = NULL; NSURL *loraDirectory; -->
+```objc
+NFKMLXTrainingEngine *engine = NFKMLXTrainingEngine.sharedEngine;
+NFKTrainingItem *item = [[NFKTrainingItem alloc] initWithInputs:@{ NFKInputPrompt: @"rain over a bridge, my style" }
+                                                        outputs:@{ NFKOutputImage: (__bridge id)picture }];
+NFKTrainingRequest *training =
+    [[NFKTrainingRequest alloc] initWithRecipeIdentifier:@"stable-diffusion-v1-5/lora"
+                                                modelURL:diffusionDirectory
+                                                   items:[[NFKTrainingItemList alloc] initWithItems:@[ item ]]
+                                               outputURL:[loraDirectory URLByAppendingPathComponent:@"style.safetensors"]];
+training.settings = @{ NFKTrainingSettingSteps: @500, NFKTrainingSettingBatchSize: @2 };
+training.checkpointDirectoryURL = [loraDirectory URLByAppendingPathComponent:@"checkpoints"];
+training.checkpointInterval = 100;
+NFKMLXTrainingImageFit *fit = [engine imageFitForRequest:training
+                                              imageWidth:CGImageGetWidth(picture)
+                                             imageHeight:CGImageGetHeight(picture)];
+NSLog(@"trains at %ld x %ld, cutting %.1f%%", (long)fit.width, (long)fit.height, fit.trimmedFraction * 100);
+NFKTrainingJob *job = [engine startTrainingWithRequest:training error:&error];
+job.completionHandler = ^(NFKTrainingJob *finished) {
+    NSLog(@"%@", finished.result.outputURL ?: finished.error);
+};
+```
+
+- An image is scaled to the area of `NFKTrainingSettingResolution`, a square's side, at its own proportions. The
+  sides are multiples of 64. An image between two such sizes loses an equal strip from both ends of one axis,
+  which `NFKMLXTrainingImageFit` states. No image is stretched. These sizes are the engine's own: diffusers'
+  trainer cuts every image to a square.
+- A batch holds images of one size. The last batch of a size can be smaller, and an epoch reads every image once.
+- `NFKMLXTrainingSettingKey.halfPrecision` takes less memory, 3.9 GB in place of 5.2 GB at the default settings. Each
+  step takes 1.4 to 1.5 times as long on an M1 Max. `memoryEstimateForRequest:` answers for a request's settings.
+- `resumeCheckpointURL` continues a stopped run. It ends where an uninterrupted run ends.
+
 ### ControlNet and LCM — without reimplementing Stable Diffusion
 
 ControlNet and LCM plug into the existing diffusion seam; neither needs a from-scratch SD UNet+VAE.

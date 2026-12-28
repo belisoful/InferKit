@@ -2862,4 +2862,82 @@
 	XCTAssertEqual(error.code, NFKTrainingErrorInvalidRequest);
 }
 
+// Docs/examples.md: Training from an app. The recipe an app lists, the fit it shows for a picture, and a run on
+// the released weights whose adapter draws a picture.
+- (void)testAnImageLoRATrainsFromObjectiveC
+{
+	NFKMLXTrainingEngine *engine = NFKMLXTrainingEngine.sharedEngine;
+	NFKTrainingRecipe *recipe = [engine recipesForModelIdentifier:@"stable-diffusion-v1-5"].firstObject;
+	XCTAssertEqualObjects(recipe.identifier, @"stable-diffusion-v1-5/lora");
+	XCTAssertEqualObjects(recipe.outputKind, NFKTrainingOutputKindAdapter);
+	XCTAssertNotNil([recipe settingWithKey:NFKMLXTrainingSettingKey.halfPrecision]);
+
+	NSURL *folder = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]
+							   isDirectory:YES];
+	XCTAssertTrue([NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil
+															   error:NULL]);
+	[self addTeardownBlock:^{
+		[NSFileManager.defaultManager removeItemAtURL:folder error:NULL];
+	}];
+	CGImageRef picture = [self examplePlate];
+	NFKTrainingItem *item = [[NFKTrainingItem alloc] initWithInputs:@{ NFKInputPrompt: @"a flat blue square" }
+															outputs:@{ NFKOutputImage: (__bridge id)picture }];
+	CGImageRelease(picture);
+	NSString *release = [self validationPathForKey:@"IK_VAL_SD15_DIR"];
+	NFKTrainingRequest *request =
+		[[NFKTrainingRequest alloc] initWithRecipeIdentifier:recipe.identifier
+													modelURL:release != nil ? [NSURL fileURLWithPath:release] : folder
+													   items:[[NFKTrainingItemList alloc] initWithItems:@[ item ]]
+												   outputURL:[folder URLByAppendingPathComponent:@"style.safetensors"]];
+	request.settings = @{ NFKTrainingSettingSteps: @2, NFKTrainingSettingResolution: @256 };
+	NFKMLXTrainingImageFit *fit = [engine imageFitForRequest:request imageWidth:1600 imageHeight:900];
+	XCTAssertEqual(fit.width % 64, 0);
+	XCTAssertGreaterThan(fit.trimmedFraction, 0);
+	if (release == nil) {
+		XCTAssertEqualObjects([engine problemsWithRequest:request].firstObject.code, NFKTrainingProblemMissingModel);
+		return;
+	}
+	if (NFKMLXGPU.metalLibraryURL == nil) {
+		return;
+	}
+	XCTAssertEqual([engine problemsWithRequest:request].count, 0);
+	NSError *error = nil;
+	NFKTrainingJob *job = [engine startTrainingWithRequest:request error:&error];
+	XCTAssertNotNil(job, @"%@", error);
+	XCTestExpectation *ended = [self expectationWithDescription:@"ended"];
+	job.completionHandler = ^(NFKTrainingJob *finished) {
+		[ended fulfill];
+	};
+	[self waitForExpectations:@[ ended ] timeout:900];
+	XCTAssertNil(job.error);
+	XCTAssertEqual(job.stepReports.count, 2);
+
+	NSArray<NSURL *> *adapters = @[ job.result.outputURL ];
+	NSArray<NSNumber *> *strengths = @[ @1 ];
+	id<NFKInferenceBackend> painter = [NFKMLXTextToImage backendWithModel:NFKMLXStableDiffusionModelStableDiffusion15
+															 directoryURL:request.modelURL
+															  adapterURLs:adapters
+																strengths:strengths
+																	error:&error];
+	XCTAssertNotNil(painter, @"%@", error);
+	NFKInferenceRequest *drawing = [[NFKInferenceRequest alloc]
+		initWithInputs:@{ NFKInputPrompt: @"a flat blue square" }
+			parameters:@{ NFKParameterSteps: @2, NFKParameterWidth: @256, NFKParameterHeight: @256 }];
+	NFKInferenceResult *result = [painter runInferenceForRequest:drawing error:&error];
+	XCTAssertNotNil([result outputForKey:NFKOutputImage], @"%@", error);
+}
+
+/// A released checkpoint's place: the environment's, else the one ~/.inferkit-validation.json names.
+- (nullable NSString *)validationPathForKey:(NSString *)key
+{
+	NSString *path = NSProcessInfo.processInfo.environment[key];
+	if (path == nil) {
+		NSString *file = [NSHomeDirectory() stringByAppendingPathComponent:@".inferkit-validation.json"];
+		NSData *data = [NSData dataWithContentsOfFile:file];
+		id stated = data != nil ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+		path = [stated isKindOfClass:NSDictionary.class] ? stated[key] : nil;
+	}
+	return path != nil && [NSFileManager.defaultManager fileExistsAtPath:path] ? path : nil;
+}
+
 @end

@@ -821,6 +821,8 @@ The figures have three limits:
 ### Customizing a model
 
 - ``NFKMLXTrainingEngine``
+- ``NFKMLXTrainingImageFit``
+- ``NFKMLXTrainingSettingKey``
 - ``NFKMLXFineTune``
 - ``NFKMLXTrainer``
 - ``NFKMLXTrainingCheckpoint``

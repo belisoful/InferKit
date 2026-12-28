@@ -34,10 +34,29 @@ What the engine owns, so that no recipe repeats it:
   neither a loss scale nor a partly accumulated gradient, so the trainer refuses it with float16 or a grouping
   rule. A recipe that needs either adds that state first.
 - **One run at a time.** The cache policy is the process's own setting, so every engine shares one queue.
+- **The buffer cache.** The engine holds it at zero for the whole run. The trainer's own policy covers its steps
+  alone, and Stable Diffusion's autoencoder filled the cache while it read the images: at 768 pixels the process
+  peaked at 13.99 GB, and at 5.61 GB with the cache off.
+- **Memory estimates.** Take the kernel's `ledger_phys_footprint_peak`, since a footprint sampled once a second
+  misses short peaks, and MLX's `peakMemory`, and state the greater. The footprint came out below MLX's peak in all
+  four Stable Diffusion runs. `NFKMLXTrainingMemoryRecord` holds two recorded resolutions, answers `approximate`
+  between them, and nothing past the larger.
 - **The thread.** mlx differentiates recursively, and a dispatch thread's stack is 512 KB. A run gets a thread
   with 16 MB.
 - **A failed evaluation.** Its loss reads as zero. The observer reads `NFKMLXErrorScope.hasFailed` before it
   reports a step or allows a checkpoint.
+- **Images.** `NFKMLXTrainingImageFit` picks an image's size from the resolution's area and the recipe's
+  `imageSideMultiple`, and cuts a stated strip rather than stretching. `NFKMLXTrainingGroupedOrder` batches one
+  size at a time; its last batch of a size is smaller, so no image is read twice in an epoch. An image recipe
+  answers `imageSideMultiple`, and the engine's `imageFit` then tells an app the same fit the run uses. The sizes
+  and the batches by size are the engine's own. diffusers' Stable Diffusion trainer cuts squares, and the recipe's
+  measured parity covers its training step on given latents, not the choice of sizes.
+- **Half precision.** The trainer converts a float32 network for the run and keeps the float32 weights to
+  restore, so its start holds two and a half times the frozen weights: 8.60 GB on Stable Diffusion 1.5 at 512
+  pixels, where a float32 run peaks at 5.21 GB. A runner that writes adapters alone converts the frozen network
+  itself, one layer at a time (`NFKMLXStableDiffusionTrainingRunner.halve`), and trains the same numbers:
+  3.90 GB at 512 pixels. Its steps take 1.4 to 1.5 times as long as float32's on an M1 Max (2.1 s and 1.5 s at 512
+  pixels, 8.5 s and 5.7 s at 768). The cause is not known.
 - **Items.** The encoded items sit in the temporary directory, one file each, and go when the run ends.
 
 ## Customization is part of parity

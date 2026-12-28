@@ -74,7 +74,9 @@ extern NSString * const NFKTrainingMemoryBasisUnknown;
 NS_SWIFT_SENDABLE
 @interface NFKTrainingMemoryEstimate : NSObject <NSCopying>
 
-/*! The peak in bytes, or nil when basis is NFKTrainingMemoryBasisUnknown. */
+/*! The most memory the run needs in bytes, beside what the process holds without it: the greater of the
+	process's footprint and the engine's active memory, which can exceed it. nil when basis is
+	NFKTrainingMemoryBasisUnknown. */
 @property (nonatomic, readonly, copy, nullable) NSNumber *peakByteCount;
 /*! Where the figure comes from, an NFKTrainingMemoryBasis* string. */
 @property (nonatomic, readonly, copy) NSString *basis;

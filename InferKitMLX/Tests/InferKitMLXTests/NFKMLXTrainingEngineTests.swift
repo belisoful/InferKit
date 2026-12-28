@@ -175,6 +175,19 @@ final class NFKMLXTrainingEngineTests: XCTestCase {
         XCTAssertEqual(try weights(rest.outputURL), try weights(directory.appendingPathComponent("whole.safetensors")))
     }
 
+    func testTheBufferCacheIsOffFromTheFirstItemAndBackAfterTheRun() throws {
+        try requireMLXRuntime()
+        NFKMLXGPU.synchronize()
+        let limit = NFKMLXGPU.cacheLimit
+        try XCTSkipIf(limit == 0, "the process already runs without a buffer cache")
+        let request = request(steps: 2)
+        let source = CacheReadingSource(request.items)
+        request.items = source
+        XCTAssertNil(finish(try NFKMLXTrainingEngine(runners: [TinyRunner()]).startTraining(request)).error)
+        XCTAssertEqual(source.limits, [0, 0, 0, 0, 0])
+        XCTAssertEqual(NFKMLXGPU.cacheLimit, limit)
+    }
+
     func testAFinishedRunExtendsToWhatALongerRunGives() throws {
         try requireMLXRuntime()
         let engine = NFKMLXTrainingEngine(runners: [TinyRunner()])
@@ -283,6 +296,21 @@ final class NFKMLXTrainingEngineTests: XCTestCase {
         var direct = NFKMLXStepKeys(seed: 11, count: 3)
         XCTAssertEqual(direct.keys(at: 4).map { $0.asArray(UInt32.self) }, keys[4])
         XCTAssertEqual(direct.keys(at: 1).map { $0.asArray(UInt32.self) }, keys[1])
+    }
+}
+
+/// Records MLX's buffer-cache limit as a run reads each item, on the run's own thread.
+private final class CacheReadingSource: NSObject, NFKTrainingItemSource, @unchecked Sendable {
+    private let items: NFKTrainingItemSource
+    private(set) var limits = [Int]()
+
+    init(_ items: NFKTrainingItemSource) { self.items = items }
+
+    var trainingItemCount: UInt { items.trainingItemCount }
+
+    func trainingItem(at index: UInt) throws -> NFKTrainingItem {
+        limits.append(NFKMLXGPU.cacheLimit)
+        return try items.trainingItem(at: index)
     }
 }
 

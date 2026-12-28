@@ -39,7 +39,10 @@ public final class NFKMLXTrainingEngine: NSObject, NFKTrainingEngine, Sendable {
     /// The engine an app uses.
     @objc(sharedEngine) public static let shared = NFKMLXTrainingEngine()
 
-    private static let runners: [any NFKMLXTrainingRunner] = []
+    private static let runners: [any NFKMLXTrainingRunner] = [
+        NFKMLXStableDiffusionTrainingRunner(model: .stableDiffusion15, displayName: "Stable Diffusion 1.5",
+                                            memory: .stableDiffusion15),
+    ]
 
     /// Every run of the process, one after another: the cache policy a run sets is the process's own.
     private static let runs = DispatchQueue(label: "InferKit.training.runs", qos: .userInitiated)
@@ -86,6 +89,20 @@ public final class NFKMLXTrainingEngine: NSObject, NFKTrainingEngine, Sendable {
         return runner.memoryEstimate(for: request, settings: settings)
     }
 
+    /// The size an image of the request's items trains at, and what it loses, or nil for a recipe that does not
+    /// scale images by area or a setting the recipe refuses. The run uses the same fit.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    @objc(imageFitForRequest:imageWidth:imageHeight:)
+    public func imageFit(for request: NFKTrainingRequest, imageWidth: Int, imageHeight: Int) -> NFKMLXTrainingImageFit? {
+        guard imageWidth > 0, imageHeight > 0, let runner = runner(request.recipeIdentifier),
+              let multiple = runner.imageSideMultiple, let settings = settings(of: request, for: runner) else {
+            return nil
+        }
+        return NFKMLXTrainingImageFit(imageWidth: imageWidth, imageHeight: imageHeight,
+                                      resolution: settings.integer(NFKTrainingSettingResolution), sideMultiple: multiple)
+    }
+
     public func startTraining(_ request: NFKTrainingRequest) throws -> NFKTrainingJob {
         // The caller's later changes to its request do not reach the run.
         guard let request = request.copy() as? NFKTrainingRequest else {
@@ -116,7 +133,7 @@ public final class NFKMLXTrainingEngine: NSObject, NFKTrainingEngine, Sendable {
         let ended = DispatchSemaphore(value: 0)
         let thread = Thread {
             finish(run, with: Result {
-                try autoreleasepool { try NFKMLXErrorScope.run { try runner.run(run) } }
+                try withoutBufferCache { try autoreleasepool { try NFKMLXErrorScope.run { try runner.run(run) } } }
             })
             ended.signal()
         }
@@ -125,6 +142,21 @@ public final class NFKMLXTrainingEngine: NSObject, NFKTrainingEngine, Sendable {
         thread.stackSize = stackByteCount
         thread.start()
         ended.wait()
+    }
+
+    /// Runs `body` with MLX's buffer cache held at zero on the GPU. The trainer holds it for its steps alone, and
+    /// an encoder that reads images of several sizes would fill it before the first one.
+    private static func withoutBufferCache(_ body: () throws -> Void) throws {
+        guard NFKMLXGPU.metalLibraryURL != nil, NFKMLXDevice.currentType == .gpu else { return try body() }
+        // Changing the limit trims the cache, which must not happen under work the GPU still reads.
+        NFKMLXGPU.synchronize()
+        let limit = NFKMLXGPU.cacheLimit
+        NFKMLXGPU.setCacheLimit(0)
+        defer {
+            NFKMLXGPU.synchronize()
+            NFKMLXGPU.setCacheLimit(limit)
+        }
+        try body()
     }
 
     private static func finish(_ run: NFKMLXTrainingRun, with outcome: Result<Void, Error>) {

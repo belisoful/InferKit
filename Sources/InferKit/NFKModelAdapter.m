@@ -397,14 +397,31 @@ static NSString * _Nullable NFKModelAdapterBaseOfCrossAttentionWidth(NSInteger w
 	return self;
 }
 
+// diffusers keeps each component's adapter_config.json under the metadata's lora_adapter_metadata, every key
+// behind the component's name ("unet.base_model_name_or_path").
+- (nullable NSString *)baseModelName
+{
+	static NSString * const key = @"base_model_name_or_path";
+	id name = self.configuration[key];
+	NSData *stated = [self.metadata[@"lora_adapter_metadata"] dataUsingEncoding:NSUTF8StringEncoding];
+	if (name == nil && stated != nil) {
+		id components = [NSJSONSerialization JSONObjectWithData:stated options:0 error:NULL];
+		if ([components isKindOfClass:NSDictionary.class]) {
+			for (NSString *component in @[ @"unet", @"transformer", @"text_encoder" ]) {
+				name = name ?: components[[NSString stringWithFormat:@"%@.%@", component, key]];
+			}
+		}
+	}
+	return [name isKindOfClass:NSString.class] && [name length] > 0 ? name : nil;
+}
+
 - (NFKModelAdapterReport *)report
 {
 	NFKModelAdapterReport *report = [[NFKModelAdapterReport alloc] initWithFileName:self.fileName];
 	report.metadata = self.metadata;
 	report.tensorByteCount = [self tensorByteCount];
 	report.triggerWords = [self triggerWords];
-	id baseModelName = self.configuration[@"base_model_name_or_path"];
-	report.baseModelName = [baseModelName isKindOfClass:NSString.class] && [baseModelName length] > 0 ? baseModelName : nil;
+	report.baseModelName = [self baseModelName];
 	NSString *unread = [self unreadLayoutDescription];
 	if (unread != nil) {
 		report.error = NFKModelAdapterMakeError(NFKModelAdapterErrorUnknownLayout,
