@@ -259,7 +259,7 @@ struct NFKMLXStableDiffusionTrainingRunner: NFKMLXTrainingRunner {
     /// Converts the frozen network to bfloat16, one layer at a time.
     ///
     /// @discussion The trainer converts a float32 network for the run and keeps the float32 weights to restore,
-    /// two and a half times the weights at its start. This run writes the adapters alone, so nothing is restored.
+    /// one and a half times the weights. This run writes the adapters alone, so nothing is restored.
     static func halve(_ unet: NFKMLXSDUNet) {
         for (_, layer) in unet.leafModules().flattened() {
             layer.apply { $0.dtype == .float32 ? $0.asType(.bfloat16) : $0 }

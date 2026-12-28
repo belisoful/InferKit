@@ -639,6 +639,11 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### A half-precision fine-tune starts in less memory
+
+- A run in bfloat16 or float16 over float32 weights held the frozen weights twice while it began, 2.5 times their size with the
+  half-precision copy. It holds them once now, 1.5 times.
+
 #### SwinIR and HAT learn your own pictures
 
 - `NFKMLXSwinIR.fineTune` and `NFKMLXHAT.fineTune` train the upscalers at their authors' objective: mean absolute error, Adam,

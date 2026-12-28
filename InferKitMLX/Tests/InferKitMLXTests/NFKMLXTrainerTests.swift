@@ -268,6 +268,25 @@ final class NFKMLXTrainerTests: XCTestCase {
         XCTAssertEqual(written["body.weight"]?.asArray(Float.self), frozenBefore)
     }
 
+    func testAHalfPrecisionRunHoldsTheFrozenWeightsOnce() throws {
+        try requireMLXRuntime()
+        let model = Linear(weight: MLXRandom.normal([1_024, 4_096], key: MLXRandom.key(3)), bias: nil)
+        model.freeze()
+        eval(model)
+        let before = model.weight.asArray(Float.self), size = 4 * before.count
+        let held = NFKMLXGPU.activeMemory
+        NFKMLXGPU.resetPeakMemory()
+        let frozen = NFKMLXHalfFrozenParameters(of: model, dtype: .bfloat16)
+        XCTAssertEqual(model.weight.dtype, .bfloat16)
+        XCTAssertLessThan(NFKMLXGPU.peakMemory - held, size * 5 / 8, "the bfloat16 weights alone are added")
+        frozen.restore()
+        XCTAssertEqual(model.weight.asArray(Float.self), before)
+        frozen.apply()
+        XCTAssertEqual(model.weight.dtype, .bfloat16)
+        frozen.restore()
+        XCTAssertEqual(model.weight.asArray(Float.self), before, "the second restore returns the same values")
+    }
+
     func testAFloat16RunSkipsAnOverflowingUpdateAndHalvesTheScale() throws {
         try requireMLXRuntime()
         let model = Linear(weight: MLXArray([Float(0.5), 0.25, -0.5, 1], [2, 2]), bias: MLXArray.zeros([2]))

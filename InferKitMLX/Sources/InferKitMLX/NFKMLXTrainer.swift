@@ -294,10 +294,11 @@ final class NFKMLXHalfFrozenParameters {
         self.model = model
         let trainable = Set(model.trainableParameters().flattened().map(\.0))
         // `update(parameters:)` repoints the model's own array objects in place, so the originals are
-        // held as copies that no later update can reach.
+        // held through objects of their own, which no later update can reach. `stopGradient` makes one
+        // on the same buffer, where a copy would hold the frozen weights twice.
         originals = model.parameters().flattened()
             .filter { !trainable.contains($0.0) && $0.1.dtype == .float32 }
-            .map { ($0.0, $0.1 * 1) }
+            .map { ($0.0, stopGradient($0.1)) }
         halves = originals.map { ($0.0, $0.1.asType(dtype)) }
         eval(originals.map(\.1) + halves.map(\.1))
         apply()

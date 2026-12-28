@@ -52,7 +52,7 @@ What the engine owns, so that no recipe repeats it:
   and the batches by size are the engine's own. diffusers' Stable Diffusion trainer cuts squares, and the recipe's
   measured parity covers its training step on given latents, not the choice of sizes.
 - **Half precision.** The trainer converts a float32 network for the run and keeps the float32 weights to
-  restore, so its start holds two and a half times the frozen weights: 8.60 GB on Stable Diffusion 1.5 at 512
+  restore, so its run holds one and a half times the frozen weights: 7.07 GB on Stable Diffusion 1.5 at 512
   pixels, where a float32 run peaks at 5.21 GB. A runner that writes adapters alone converts the frozen network
   itself, one layer at a time (`NFKMLXStableDiffusionTrainingRunner.halve`), and trains the same numbers:
   3.90 GB at 512 pixels. Its steps take 1.4 to 1.5 times as long as float32's on an M1 Max (2.1 s and 1.5 s at 512
@@ -620,6 +620,9 @@ counts below are the ledger's, over its 190 rows.
     halved, the scale doubled after 2,000 clean updates. `valueAndGrad` over an array closure
     differentiates its first argument alone unless `argumentNumbers` names the rest, which is how a
     first version trained the bias only (`testABFloat16RunComputesInHalfAndKeepsFloat32Masters`).
+    A run holds the frozen float32 weights once beside their half-precision copy, 1.5 times their size
+    (`testAHalfPrecisionRunHoldsTheFrozenWeightsOnce`). A base loaded at half precision is held once,
+    at half the size, so an adapter run saves memory by loading it that way.
   - **An update averages `accumulationSteps` batches.** Update `s` reads batches
     `s · accumulationSteps + k` for `k` in `0 ..< accumulationSteps` and averages their gradients, as
     transformers' `gradient_accumulation_steps` and mmengine's `accumulative_counts` do. `steps` counts
