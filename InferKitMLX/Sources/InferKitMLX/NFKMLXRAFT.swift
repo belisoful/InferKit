@@ -39,7 +39,7 @@ enum NFKRAFTNormKind {
         case .instance:
             return InstanceNorm(dimensions: channels, affine: false)
         case .batch:
-            return BatchNorm(featureCount: channels)
+            return NFKRAFTContextNorm(featureCount: channels)
         }
     }
 }
@@ -361,12 +361,15 @@ final class NFKRAFTUpdateBlock: Module {
 }
 
 /// The RAFT network. Two frames `[1, H, W, 3]` in, a dense flow field `[H, W, 2]` out (`flow`).
-final class NFKMLXRAFTNet: Module {
+///
+/// ``NFKMLXRAFT/network(weightsURL:iterations:)`` builds one to fine-tune.
+public final class NFKMLXRAFTNet: Module {
     @ModuleInfo(key: "fnet") var fnet: NFKRAFTEncoder
     @ModuleInfo(key: "cnet") var cnet: NFKRAFTEncoder
     @ModuleInfo(key: "update") var update: NFKRAFTUpdateBlock
 
-    let iterations: Int
+    /// How many recurrent updates ``flow(_:_:)`` runs.
+    public let iterations: Int
 
     init(iterations: Int = 6) {
         self.iterations = iterations
@@ -375,7 +378,7 @@ final class NFKMLXRAFTNet: Module {
         _update.wrappedValue = NFKRAFTUpdateBlock()
     }
 
-    private static func coordinateGrid(height h: Int, width w: Int) -> MLXArray {
+    static func coordinateGrid(height h: Int, width w: Int) -> MLXArray {
         var values = [Float](repeating: 0, count: h * w * 2)
         for y in 0 ..< h {
             for x in 0 ..< w {
@@ -395,7 +398,7 @@ final class NFKMLXRAFTNet: Module {
 
     /// Estimates flow at full resolution. `frame0`, `frame1` are `[1, H, W, 3]` in `0...1` (the image
     /// bridge's range); returns `[H, W, 2]`.
-    func flow(_ frame0: MLXArray, _ frame1: MLXArray) -> MLXArray {
+    public func flow(_ frame0: MLXArray, _ frame1: MLXArray) -> MLXArray {
         let unbatched = frame0.ndim == 3
         let (h, w) = (frame0.shape[unbatched ? 0 : 1], frame0.shape[unbatched ? 1 : 2])
         let (flow, mask) = estimate(frame0, frame1)

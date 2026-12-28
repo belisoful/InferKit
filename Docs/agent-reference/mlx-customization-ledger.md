@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 97 |
-| `trainable`, no recipe yet | 29 |
+| `ships` | 98 |
+| `trainable`, no recipe yet | 28 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 21 |
@@ -88,7 +88,7 @@ The model entries become 190 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-Ninety-seven rows ship a recipe and 29 models are trainable with none written. That is the size of
+Ninety-eight rows ship a recipe and 28 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -168,7 +168,7 @@ ship.
 | `NFKMLXVJEPA2` | ships | probe | public | `evals/video_classification_frozen` freezes the encoder and trains the attentive pooler and classifier. |
 | `NFKMLXCosmosTokenizer` | ships | full | public | cosmos-predict1's post-training objective, with `.everything` and `.decoder` policies. |
 | `NFKMLXRIFE` | untrainable | — | internal | hzwer/ECCV2022-RIFE at 5d8adbd trains the paper's network and names HDv3 only in its inference scripts, with no HDv3 network or trainer. `NFKMLXRIFEv4`'s recipe covers frame interpolation. The release is at support level 3 (`rife`): its released-weight tests skip by default, and `IK_TEST_RETIRED=1` runs them. |
-| `NFKMLXRAFT` | trainable | full | internal | 5.3M parameters. The sequence loss needs ground-truth flow, and the correlation volume bounds the crop size. |
+| `NFKMLXRAFT` | ships | full | public | princeton-vl/RAFT at 2888e15, `train.py`: `sequence_loss` over every update, and the four stages of `train_standard.sh`. It needs frame pairs with a known motion, and the correlation volume bounds the crop size. The two augmentors draw the resizing, the jitter, the gray patches, and a sparse field's own resizing at the Sintel stage's ranges. |
 | `NFKMLXVideoSR` | trainable | full | internal | BasicVSR's mmediting configuration supplies the loss and the reduced SPyNet rate. Memory scales with clip length. |
 | `NFKMLXWanAnimate` | ships | LoRA | public | DiffSynth-Studio's Animate 2 recipe: LoRA on the blocks' self-attention query, key, and value, both passes in one forward with the reference image's latent noised in the loss, its sampler and AdamW, over a float or packed base (QLoRA); objective and gradients held to DiffSynth's own model (`wan_animate_lora_diffsynth`, its flex attention evaluated densely). The adapters save in DiffSynth's layout and load through `NFKMLXWanLoRA`. Each block's reference and generation passes are recomputed in the backward as the recipe's `--use_gradient_checkpointing` does: at the release's geometry over a 13-frame 640 × 352 clip a recomputed block adds 1.258 GB to a step and a plain one 15.825 GB; the 40-block release's step is unmeasured. |
 | `NFKMLXWanFunGenerator` | ships | LoRA | public | The six Wan 2.2 Fun releases. A14B experts train as DiffSynth-Studio's Fun scripts do (`diffSynthPreset(expert:)`: its shift-5 table on the expert's side of 0.358, `q,k,v,o,ffn.0,ffn.2`); the 5B releases as VideoX-Fun's `train_control_lora` does (`NFKMLXWanTrainingPreset.videoXFun`: a uniform index over the scheduler's table, errors past 50 dropped, `q,k,v,ffn.0,ffn.2` at rank 64 alpha 32, the 5B latent-mask blend and per-token timesteps). The example carries the release's conditions (control, mask, masked latents, reference latent, camera), built by the generator's own encoders; prediction, loss, and gradients held to each trainer's own code (`wan_fun_lora_diffsynth`, `wan_fun_lora_videoxfun`); train, save, and reload through the factory for both. A 14B expert trains over a packed base (QLoRA); a step's activation memory at the released geometry is unmeasured. |

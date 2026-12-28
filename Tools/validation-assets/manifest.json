@@ -7250,7 +7250,8 @@
         "qwen3tts_release",
         "qwen3tts_codec",
         "chronos_loss",
-        "fastspeech2_loss"
+        "fastspeech2_loss",
+        "raft_loss"
       ]
     },
     "voicerestore": {
@@ -9418,6 +9419,9 @@
     {"key": "IK_PARITY_BISENETV2_LOSS", "record": "records/bisenetv2-loss.safetensors", "environment": "llm", "command": "bisenetv2_loss --checkpoint $IK_VAL_BISENETV2 (IK_BISENETV2_SRC a checkout of CoinCheung/BiSeNet at c6d7405, the last commit whose pixel-shuffle heads the release fits: the five OHEM losses, every gradient norm, the running statistics, the optimizer groups, and the color steps)"},
     {"key": "IK_PARITY_SIDE_MAP_LOSS", "record": "records/side-map-loss.safetensors", "environment": "llm", "command": "side_map_loss --checkpoint $IK_VAL_ISNET (IK_SIDE_MAP_SRC a directory with xuebinqin/DIS at b6764e2 as dis and xuebinqin/U-2-Net at ac7e1c8 as u2net: IK_VAL_U2NETP from the config, IK_SIDE_MAP_PORTRAIT inputs/face960.jpg: IS-Net's released training step, a random and the released U2NETP's, and the arrays both loaders read from one picture)"},
     {"key": "IK_PARITY_DEEPFILTERNET_LOSS", "record": "records/deepfilternet-loss.safetensors", "environment": "deepfilternet", "command": "deepfilternet_loss --checkpoint <the DeepFilterNet3 model directory> (two half-second mixtures through the package's features, the network in training mode, and df.loss.Loss: both terms, every gradient norm, the gradients of at most 5,000 values, the running statistics, the schedules, and four AdamW steps)"},
-    {"key": "IK_PARITY_FASTSPEECH2_LOSS", "record": "records/fastspeech2-loss.safetensors", "environment": "llm", "command": "fastspeech2_loss --checkpoint \"$(dirname $IK_VOCAB_FASTSPEECH2)\" (IK_ESPNET_SRC = espnet/espnet f47519e)"}
+    {"key": "IK_PARITY_FASTSPEECH2_LOSS", "record": "records/fastspeech2-loss.safetensors", "environment": "llm", "command": "fastspeech2_loss --checkpoint \"$(dirname $IK_VOCAB_FASTSPEECH2)\" (IK_ESPNET_SRC = espnet/espnet f47519e)"},
+    {"key": "IK_PARITY_RAFT_LOSS", "record": "records/raft-loss.safetensors", "environment": "llm", "command": "raft_loss (IK_RAFT_SRC at princeton-vl/RAFT 2888e15, --checkpoint raft-things.pth: the training step on the released weights in float64 with the running statistics held and moving, every gradient's norm, each stage's settings, and the one-cycle schedule)"},
+    {"key": "IK_PARITY_PILLOW_CHANGES", "record": "records/pillow-changes.safetensors", "environment": "llm", "command": "pillow_changes (weight-free: ImageEnhance, torchvision's adjust_hue and affine, and Image.rotate over an 8-bit crop of the plate, with the doubles each took)"},
+    {"key": "IK_PARITY_RAFT_SPARSE", "record": "records/raft-sparse.safetensors", "environment": "llm", "command": "raft_sparse (IK_RAFT_SRC at princeton-vl/RAFT 2888e15; weight-free: SparseFlowAugmentor.resize_sparse_flow_map over a field of 40 by 50 vectors under five scales)"}
   ]
 }

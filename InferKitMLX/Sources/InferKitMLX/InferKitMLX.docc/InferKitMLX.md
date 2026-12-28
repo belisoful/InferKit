@@ -480,6 +480,12 @@ The figures have three limits:
 - ``NFKMLXRIFE``
 - ``NFKMLXRIFEv4``
 - ``NFKMLXRAFT``
+- ``NFKMLXRAFTNet``
+- ``NFKMLXRAFTStage``
+- ``NFKMLXRAFTTrainable``
+- ``NFKMLXRAFTFineTuneOptions``
+- ``NFKMLXFlowField``
+- ``NFKMLXFlowTrainingExample``
 - ``NFKMLXVideoSR``
 - ``NFKMLXVJEPA2``
 - ``NFKMLXVJEPA2Configuration``

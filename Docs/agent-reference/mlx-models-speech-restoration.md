@@ -285,7 +285,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     the 66 tensors of at most 5,000 values, of the 84 the reference trains. The norms of 79 are held to 1%; the other five, a GRU's second bias each, are
     among the 66. The running statistics, the rates, the decays, and the optimizer's steps match too.
   - 80 steps on tones the release removes as noise take the error of a held-out mixture, as a share of the clean energy, from
-    0.992 to 0.0063.
+    0.992 to between 0.0087 and 0.0097 over four runs, since a GPU gradient does not repeat to the last bit.
   - `freezeHeldState` holds the running statistics itself, so a gradient taken without the trainer covers what the recipe trains.
 
   **It streams** (`openLiveStream(parameters:)`, 2026-11-10), as libdf's real-time loop runs it: the

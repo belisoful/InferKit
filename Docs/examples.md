@@ -7049,6 +7049,44 @@ backend does when the release's `preprocessor_config.json` names it. The optimiz
 (Adam with decoupled weight decay 1e-4 at 2e-5, a 500-update warm-up, then an inverse-square-root
 decay); `trainable: .decoder` freezes the image encoder for a lighter run.
 
+### Teaching optical flow the motion in your own footage
+
+RAFT trains on frame pairs whose motion is known: rendered footage, where the renderer writes it, or a recording measured by
+other means. `NFKMLXFlowField` holds the motion of each pixel of the first frame, and reads `.flo` files and KITTI's flow
+pictures:
+
+```swift
+let net = try NFKMLXRAFT.network(weightsURL: releasedWeights, iterations: 12)
+try NFKMLXRAFT.fineTune(net, examples: { step in
+    let pair = myPairs[step % myPairs.count]
+    return [try NFKMLXRAFT.trainingExample(frame0: pair.first, frame1: pair.second,
+                                           flow: NFKMLXFlowField(contentsOf: pair.motion), seed: UInt64(step))]
+}, stage: .sintel, steps: 1000)
+try NFKMLXWeights.save(net, to: tuned)
+let estimator = try NFKMLXRAFT.backend(weightsURL: tuned)
+```
+
+From Objective-C:
+
+<!-- objc-check: given NSURL *raftWeights; NSURL *tunedRAFT; NSArray *firstFrames; NSArray *secondFrames; NSArray<NFKMLXFlowField *> *motions; -->
+```objc
+NFKMLXRAFTFineTuneOptions *flowOptions = [[NFKMLXRAFTFineTuneOptions alloc] init];
+flowOptions.steps = 1000;
+flowOptions.stage = NFKMLXRAFTStageSintel;
+[NFKMLXRAFT fineTuneWithWeightsURL:raftWeights
+                       firstFrames:firstFrames
+                      secondFrames:secondFrames
+                             flows:motions
+                           options:flowOptions
+                         outputURL:tunedRAFT
+                             error:&error];
+id<NFKInferenceBackend> flowEstimator = [NFKMLXRAFT backendWithWeightsURL:tunedRAFT error:&error];
+```
+
+- `.sintel` suits motion known at every pixel, and `.kitti` motion measured at some of them.
+- A crop's sides are multiples of 8, 128 or more. Memory grows with the square of the crop's area.
+- `trainable: .update` keeps the encoders as released and trains the recurrent part alone.
+
 ### Training a video classifier on your own clips
 
 V-JEPA 2's authors classify video by training an attentive probe on the frozen encoder: a few attention

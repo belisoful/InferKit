@@ -3403,6 +3403,122 @@ def run_hat(image, checkpoint):
     return upscaled[0].permute(1, 2, 0).contiguous()
 
 
+def run_raft_loss(image, checkpoint):
+    """One training step of princeton-vl/RAFT (2888e15) from its own `core/` and `train.py`, on the released weights in
+    float64.
+
+    `train.sequence_loss` and `train.fetch_optimizer` are lifted from the script, which opens its data sets. `sintel` runs 12
+    updates with `freeze_bn`, as every stage after the first does; `chairs` runs 4 with the context encoder's normalizations
+    in training mode. Each holds the loss, the last flow, and the gradient's norm for every parameter; `sintel` the gradients
+    of at most 100,000 values, and `chairs` the running statistics after the pass. The flow has pixels marked invalid and
+    pixels past the 400-pixel limit. `stage.` holds each stage's rate, decay, and gamma from `train_standard.sh`, and `rates`
+    the first 100 rates of the one-cycle schedule over 100 updates. IK_RAFT_SRC is the repository's root, and `--checkpoint`
+    is `raft-things.pth`.
+    """
+    import ast
+    import re
+    import types
+
+    source = os.environ["IK_RAFT_SRC"]
+    sys.path.insert(0, os.path.join(source, "core"))
+    from raft import RAFT
+
+    with open(os.path.join(source, "train.py")) as handle:
+        tree = ast.parse(handle.read())
+    lifted = ("sequence_loss", "fetch_optimizer")
+    tree.body = [node for node in tree.body if (isinstance(node, ast.FunctionDef) and node.name in lifted)
+                 or (isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "MAX_FLOW")]
+    script = {"torch": torch, "optim": torch.optim}
+    exec(compile(tree, "train.py", "exec"), script)
+
+    class Arguments(types.SimpleNamespace):
+        def __contains__(self, name):
+            return hasattr(self, name)
+
+    extra, stages = {}, {}
+    with open(os.path.join(source, "train_standard.sh")) as handle:
+        for line in handle:
+            stage = re.search(r"--stage (\w+)", line)
+            if not stage:
+                continue
+            def value(name, default=None):
+                found = re.search(rf"--{name}[ =]([\d.]+)", line)
+                return float(found.group(1)) if found else default
+            # The script leaves gamma to its default, 0.8, in the first two stages.
+            stages[stage.group(1)] = [value("lr"), value("wdecay"), value("gamma", 0.8)]
+    assert list(stages) == ["chairs", "things", "sintel", "kitti"]
+    for name, row in stages.items():
+        extra[f"stage.{name}"] = torch.tensor(row, dtype=torch.float64)
+
+    # Two crops of the picture against copies moved a few pixels, and a flow that follows the motion with a ripple on it.
+    height, width = 128, 160
+    rolls = ((3, -4), (-2, 6))
+    plate = np.round(np.asarray(image, dtype=np.float64) * 255)
+    first, second = [], []
+    for index, (down, across) in enumerate(rolls):
+        top, left = 40 + 50 * index, 10 + 40 * index
+        moved = np.roll(plate, (down, across), axis=(0, 1))
+        first.append(plate[top:top + height, left:left + width])
+        second.append(moved[top:top + height, left:left + width])
+    frames = [torch.from_numpy(np.ascontiguousarray(np.stack(part))) for part in (first, second)]
+    assert frames[0].shape == (2, height, width, 3)
+    rows, columns = torch.meshgrid(torch.arange(height, dtype=torch.float64), torch.arange(width, dtype=torch.float64),
+                                   indexing="ij")
+    ripple = torch.stack([torch.sin(rows / 9) * 1.7, torch.cos(columns / 11) * 1.3], dim=-1)
+    flow = torch.stack([ripple + torch.tensor([across, down], dtype=torch.float64) for down, across in rolls])
+    flow[0, 30:50, 20:60] = 390.0
+    valid = torch.ones(2, height, width, dtype=torch.float64)
+    valid[1, 64:100, 10:90] = 0
+    extra["frame0"], extra["frame1"] = frames[0] / 255, frames[1] / 255
+    extra["flow"], extra["valid"] = flow, valid[..., None].contiguous()
+
+    state = {name.replace("module.", "", 1): value
+             for name, value in torch.load(checkpoint, map_location="cpu", weights_only=True).items()}
+    single, summary = torch.Tensor.float, []
+    torch.set_default_dtype(torch.float64)
+    # The network casts its features and its grid to float32 by name.
+    torch.Tensor.float = torch.Tensor.double
+    try:
+        for name, updates in (("sintel", 12), ("chairs", 4)):
+            model = RAFT(Arguments(small=False, dropout=0, alternate_corr=False, mixed_precision=False))
+            model.load_state_dict(state, strict=True)
+            model.double().train()
+            if name != "chairs":
+                model.freeze_bn()
+            predictions = model(*[frame.permute(0, 3, 1, 2) for frame in frames], iters=updates)
+            loss, _ = script["sequence_loss"](predictions, flow.permute(0, 3, 1, 2), valid, stages[name][2])
+            loss.backward()
+            extra[f"{name}.loss"] = loss.detach().reshape(1)
+            extra[f"{name}.flow"] = predictions[-1].detach().permute(0, 2, 3, 1).contiguous()
+            summary.append(f"{name} {loss.item():.6f}")
+            count = 0
+            for key, parameter in model.named_parameters():
+                count += 1
+                extra[f"{name}.n::{key}"] = parameter.grad.norm().reshape(1)
+                if name == "sintel" and parameter.numel() <= 100_000:
+                    extra[f"g::{key}"] = parameter.grad.detach().clone().contiguous()
+            if name == "chairs":
+                for key, value in model.named_buffers():
+                    # The projection's normalization is registered under two names.
+                    if "running" in key and "downsample" not in key:
+                        extra[f"s::{key}"] = value.detach().clone().contiguous()
+        rate = stages["sintel"][0]
+        optimizer, schedule = script["fetch_optimizer"](
+            types.SimpleNamespace(lr=rate, wdecay=stages["sintel"][1], epsilon=1e-8, num_steps=100), model)
+        rates = []
+        for _ in range(100):
+            rates.append(schedule.get_last_lr()[0] / rate)
+            optimizer.step()
+            schedule.step()
+        extra["rates"] = torch.tensor(rates, dtype=torch.float64)
+    finally:
+        torch.Tensor.float = single
+        torch.set_default_dtype(torch.float32)
+    print("raft loss: " + ", ".join(summary) + f", over {count} tensors")
+    globals()["_extra"] = extra
+    return extra["sintel.flow"].clone()
+
+
 def run_raft(image, checkpoint):
     """RAFT optical flow between a plate and a shifted copy of it, from princeton-vl's own `core/`.
 
@@ -29645,7 +29761,7 @@ CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run
                      "swinir": run_swinir,
                      "sd_unet": run_sd_unet, "sd_vae": run_sd_vae, "sd_text_encoder": run_sd_text_encoder, "sd_text_to_image": run_sd_text_to_image, "convtasnet": run_convtasnet, "demucs": run_demucs, "htdemucs": run_htdemucs, "htdemucs_bag": run_htdemucs_bag, "denoiser": run_denoiser,
                      "side_map_loss": run_side_map_loss, "vad": run_vad, "vad_training": run_vad_training, "deeplab": run_deeplab, "u2net": run_u2net, "isnet": run_isnet, "adain": run_adain, "hat": run_hat, "pose": run_pose,
-                     "fastspeech2_loss": run_fastspeech2_loss, "audio_tagger": run_audio_tagger, "raft": run_raft, "rvm": run_rvm, "chronos_loss": run_chronos_loss,
+                     "raft_loss": run_raft_loss, "fastspeech2_loss": run_fastspeech2_loss, "audio_tagger": run_audio_tagger, "raft": run_raft, "rvm": run_rvm, "chronos_loss": run_chronos_loss,
                      "depth": run_depth, "depth_encoder": run_depth_encoder, "depth3": run_depth3,
                      "bisenetv2_loss": run_bisenetv2_loss, "modernbert_reranker_loss": run_modernbert_reranker_loss, "videosr": run_videosr, "yolo": run_yolo, "yolo_generation": run_yolo_generation, "nafnet": run_nafnet, "rife": run_rife, "rife_v4": run_rife_v4, "modnet": run_modnet, "bisenet": run_bisenet, "bisenetv2": run_bisenetv2, "siggraph17": run_siggraph17, "whisper": run_whisper, "lama": run_lama, "yolo_detections": run_yolo_detections, "codeformer": run_codeformer, "retinaface": run_retinaface, "qwen3": run_qwen3, "qwen3_adapters": run_qwen3_adapters, "gemma3_adapters": run_gemma3_adapters, "gemma4_adapters": run_gemma4_adapters, "gemma3n_adapters": run_gemma3n_adapters, "qwen3vl_adapters": run_qwen3vl_adapters, "pixtral_tiny_adapters": run_pixtral_tiny_adapters, "madlad_adapters": run_madlad_adapters, "generated_decoder_adapters": run_generated_decoder_adapters, "whisper_adapters": run_whisper_adapters, "flux_adapters": run_flux_adapters, "flux2_adapters": run_flux2_adapters, "zimage_adapters": run_zimage_adapters, "sd35_adapters": run_sd35_adapters, "ltxv_adapters": run_ltxv_adapters, "stable_audio_adapters": run_stable_audio_adapters, "qwen_image_adapters": run_qwen_image_adapters, "qwen3_embedding": run_qwen3_embedding, "embeddinggemma": run_embeddinggemma, "modernbert_reranker": run_modernbert_reranker, "smolvlm": run_smolvlm, "smolvlm_tokenizer": run_smolvlm_tokenizer, "qwen3vl": run_qwen3vl, "qwen3vl_embedding": run_qwen3vl_embedding, "qwen3vl_reranker": run_qwen3vl_reranker, "gguf": run_gguf, "gguf_lm": run_gguf_lm, "qwen3_moe": run_qwen3_moe, "mixtral": run_mixtral, "mamba2": run_mamba2, "mamba2_real": run_mamba2_real, "granite_hybrid": run_granite_hybrid, "granite_hybrid_moe": run_granite_hybrid_moe, "granite_hybrid_loss": run_granite_hybrid_loss, "granite_hybrid_real": run_granite_hybrid_real, "nemotron_h": run_nemotron_h, "nemotron_h_loss": run_nemotron_h_loss, "denoiser_training": run_denoiser_training, "frcrn_training": run_frcrn_training, "mossformer2_training": run_mossformer2_training, "retinaface_training": run_retinaface_training, "depth_anything_metric_training": run_depth_anything_metric_training, "siggraph17_training": run_siggraph17_training, "eccv16_training": run_eccv16_training, "rife_v4_training": run_rife_v4_training, "zero_dce_plus_training": run_zero_dce_plus_training, "nafnet_training": run_nafnet_training, "style_transfer_training": run_style_transfer_training, "adain_training": run_adain_training, "demucs_training": run_demucs_training, "htdemucs_training": run_htdemucs_training, "qwen3_loss": run_qwen3_loss, "qwen3_5_loss": run_qwen3_5_loss, "gemma3_loss": run_gemma3_loss, "nemotron_h_real": run_nemotron_h_real, "granite_speech": run_granite_speech, "granite_speech_real": run_granite_speech_real, "voxtral": run_voxtral, "voxtral_real": run_voxtral_real, "qwen2_moe": run_qwen2_moe, "gpt_oss": run_gpt_oss, "gemma4": run_gemma4, "gemma3": run_gemma3, "gemma3n": run_gemma3n, "gemma3n_conditional_real": run_gemma3n_conditional_real, "gemma3n_vision_real": run_gemma3n_vision_real, "gemma3n_audio_real": run_gemma3n_audio_real, "gemma3n_mel": run_gemma3n_mel, "gemma3_vision_real": run_gemma3_vision_real, "gemma3_conditional_real": run_gemma3_conditional_real, "shieldgemma2_real": run_shieldgemma2_real, "t5gemma2": run_t5gemma2, "t5gemma2_loss": run_t5gemma2_loss, "gemma4_moe": run_gemma4_moe, "gemma4_unified": run_gemma4_unified, "gemma4_vision": run_gemma4_vision, "gemma4_audio": run_gemma4_audio, "gemma4_mel": run_gemma4_mel, "gemma4_embedder": run_gemma4_embedder, "gemma4_audio_real": run_gemma4_audio_real, "gemma4_conditional_real": run_gemma4_conditional_real, "gemma4_vision_real": run_gemma4_vision_real, "gemma4_vision_padded_real": run_gemma4_vision_padded_real, "gemma4_conditional_budget_real": run_gemma4_conditional_budget_real, "gemma4_release_chat_real": run_gemma4_release_chat_real, "qwen3_5": run_qwen3_5, "qwen3_5_cached": run_qwen3_5_cached, "deepseek_v41_tokens": run_deepseek_v41_tokens, "deepseek_v41_quant": run_deepseek_v41_quant, "deepseek_quant": run_deepseek_quant, "gpt_oss_quant": run_gpt_oss_quant, "metricgan": run_metricgan, "cmgan": run_cmgan, "cmgan_segments": run_cmgan_segments, "sd_vae_tiled": run_sd_vae_tiled, "mpsenet_inference": run_mpsenet_inference, "frcrn": run_frcrn, "mossformer2_sr": run_mossformer2_sr, "nuwave2": run_nuwave2, "nuwave2_loss": run_nuwave2_loss, "apollo": run_apollo, "deepseek_v4": run_deepseek_v4, "hifigan": run_hifigan, "fastspeech2": run_fastspeech2, "music_vocoder": run_music_vocoder, "music_depth": run_music_depth, "music_condition": run_music_condition, "music_dit": run_music_dit, "music_ar": run_music_ar, "music_tokenizer": run_music_tokenizer,
                      "zero_dce": run_zero_dce, "style_transfer": run_style_transfer,
@@ -44213,6 +44329,84 @@ def run_grounded_sam_bilinear(image):
 
 
 MODELS["grounded_sam_bilinear"] = run_grounded_sam_bilinear
+
+
+def run_pillow_changes(image):
+    """The 8-bit picture changes the reference trainers' data sets make, from Pillow and torchvision themselves.
+
+    `picture` is a uint8 crop of the plate, [48, 64, 3], and `gray` its lightness. `brightness`, `contrast`, `saturation`,
+    and `sharpness` stack `ImageEnhance`'s result at each of `factors`, `hue` torchvision's `adjust_hue` at each of `turns`,
+    `rotated` and `rotated.gray` `Image.rotate` with the bicubic filter at each of `degrees`, and `moved` and `moved.gray`
+    torchvision's `affine` with the bilinear one under each row of `moves`: an angle, a shift, a scale, and two shears.
+    Those four hold doubles as their int64 bit patterns, since MLX reads no float64 file. Weight-free."""
+    from PIL import Image, ImageEnhance
+    from torchvision.transforms import functional as F
+
+    pixels = np.round(np.asarray(image, dtype=np.float64) * 255).astype(np.uint8)[40:88, 30:94].copy()
+    # The extremes, and a patch without color, which the crop may lack.
+    pixels[:4, :8], pixels[:4, 8:16], pixels[4:8, :8] = 0, 255, 97
+    plate = Image.fromarray(pixels)
+    gray = plate.convert("L")
+    factors = [0.0, 0.5, 0.6, 0.93, 1.0, 1.1, 1.4, 1.5, 2.0, 3.0]
+    turns = [-0.5, -0.159, -0.05, -0.001, 0.0, 0.004, 0.0955, 0.159, 0.5]
+    degrees = [-15, -7, -1, 0, 1, 8, 14]
+    moves = [(0, 0, 0, 1, 0, 0), (0, 3, -5, 1, 0, 0), (7.5, 2, 1, 0.6, 3, -4), (-10, -6, 4, 1.4, -5, 5), (3.25, 0.4, -1.7, 1.03, 0, 2)]
+
+    extra = {}
+    def put(name, pictures):
+        extra[name] = torch.from_numpy(np.stack([np.asarray(one) for one in pictures]).copy()).contiguous()
+    extra["picture"] = torch.from_numpy(pixels).contiguous()
+    put("gray", [gray])
+    for name, enhancer in (("brightness", ImageEnhance.Brightness), ("contrast", ImageEnhance.Contrast),
+                           ("saturation", ImageEnhance.Color), ("sharpness", ImageEnhance.Sharpness)):
+        put(name, [enhancer(plate).enhance(factor) for factor in factors])
+    put("hue", [F.adjust_hue(plate, turn) for turn in turns])
+    def moved(picture, move):
+        angle, right, down, scale, shear_x, shear_y = move
+        return F.affine(picture, angle, (right, down), scale, (shear_x, shear_y), F.InterpolationMode.BILINEAR)
+    for suffix, picture in (("", plate), (".gray", gray)):
+        put(f"rotated{suffix}", [picture.rotate(angle, Image.BICUBIC) for angle in degrees])
+        put(f"moved{suffix}", [moved(picture, move) for move in moves])
+    for name, values in (("factors", factors), ("turns", turns), ("degrees", degrees), ("moves", moves)):
+        extra[name] = torch.tensor(values, dtype=torch.float64).view(torch.int64)
+    globals()["_extra"] = extra
+    return torch.zeros(1)
+
+
+MODELS["pillow_changes"] = run_pillow_changes
+
+
+def run_raft_sparse(image):
+    """RAFT's `SparseFlowAugmentor.resize_sparse_flow_map` (princeton-vl/RAFT 2888e15, `core/utils/augmentor.py`) over a
+    field of 40 by 50 vectors, six in ten of them measured: `flow` and `valid`, and `flow.K` and `valid.K` under row K of
+    `factors`, the scale across and down, doubles as their int64 bit patterns. IK_RAFT_SRC is the repository's root. The
+    method runs on NumPy alone, so an empty module stands in for a missing OpenCV, which the file imports. Weight-free;
+    `image` is unused."""
+    import importlib.util
+    import types
+
+    if importlib.util.find_spec("cv2") is None:
+        sys.modules["cv2"] = types.SimpleNamespace(setNumThreads=lambda count: None,
+                                                   ocl=types.SimpleNamespace(setUseOpenCL=lambda flag: None))
+    sys.path.insert(0, os.path.join(os.environ["IK_RAFT_SRC"], "core"))
+    from utils.augmentor import SparseFlowAugmentor
+
+    draws = np.random.default_rng(20261227)
+    flow = draws.normal(0, 20, (40, 50, 2)).astype(np.float32)
+    valid = (draws.random((40, 50)) < 0.6).astype(np.float32)
+    factors = [(1.0, 1.0), (0.8705505632961241, 0.8705505632961241), (1.5, 1.5), (1.31, 0.77), (0.5, 0.5)]
+    extra = {"flow": torch.from_numpy(flow), "valid": torch.from_numpy(valid),
+             "factors": torch.tensor(factors, dtype=torch.float64).view(torch.int64)}
+    augmentor = SparseFlowAugmentor(crop_size=(8, 8))
+    for index, (across, down) in enumerate(factors):
+        moved, known = augmentor.resize_sparse_flow_map(flow, valid, fx=across, fy=down)
+        extra[f"flow.{index}"] = torch.from_numpy(moved).contiguous()
+        extra[f"valid.{index}"] = torch.from_numpy(known.astype(np.float32)).contiguous()
+    globals()["_extra"] = extra
+    return torch.zeros(1)
+
+
+MODELS["raft_sparse"] = run_raft_sparse
 
 
 if __name__ == "__main__":

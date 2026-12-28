@@ -527,7 +527,8 @@ models.
   under `NFKMLXRIFEv4.timestepKey`, from 0 to 1. Each has a clip backend (`rife-clip`, `rife-v4-clip`) that
   doubles a clip's frame rate.
 - **`NFKMLXRAFT`** — real optical flow: the RAFT correlation-and-ConvGRU pipeline in MLXNN, run through
-  the tensor backend (two frames → a dense flow field) for motion vectors, warping, retiming.
+  the tensor backend (two frames → a dense flow field) for motion vectors, warping, retiming. `fineTune` trains it on your own
+  frame pairs whose motion is known.
 - **`NFKMLXLaMa`** — a real single-forward inpainter: the LaMa FFC-ResNet generator in MLXNN, with an
   FFT spectral branch (via MLXFFT), run through the matting backend (plate + mask → inpainted image).
 - **`NFKMLXTextToImage`** — Stable Diffusion text-to-image, on the diffusion backend: a CLIP text
@@ -1275,7 +1276,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. Ninety-seven models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. Ninety-eight models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

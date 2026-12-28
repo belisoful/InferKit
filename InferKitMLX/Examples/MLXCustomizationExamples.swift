@@ -1330,6 +1330,29 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertEqual(net.generate(MLXArray([13, 5, 77] as [Int32], [1, 3])).mel.dim(2), 80)
     }
 
+    // Docs/examples.md: Teaching optical flow the motion in your own footage
+    func testExampleTeachingOpticalFlowTheMotionInYourOwnFootage() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        let tuned = FileManager.default.temporaryDirectory
+            .appendingPathComponent("raft-\(UUID().uuidString).safetensors")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+
+        // A real run loads the release and pairs with motion in them; a still pair stands in.
+        let still = Self.gray(128, level: 128)
+        let motion = try NFKMLXFlowField(width: 128, height: 128, vectors: Data(count: 128 * 128 * 8), validity: nil)
+        let net = try NFKMLXRAFT.network(weightsURL: nil, iterations: 2)
+        let history = try NFKMLXRAFT.fineTune(net, examples: { step in
+            [try NFKMLXRAFT.trainingExample(frame0: still, frame1: still, flow: motion, width: 128, height: 128,
+                                            seed: UInt64(step))]
+        }, stage: .sintel, iterations: 2, steps: 2)
+        XCTAssertEqual(history.count, 2)
+
+        try NFKMLXWeights.save(net, to: tuned)
+        let estimator = try NFKMLXRAFT.backend(weightsURL: tuned)
+        XCTAssertEqual(estimator.backendIdentifier, NFKMLXRAFT.modelName)
+    }
+
     // Docs/examples.md: Fine-tuning Zero-DCE++
     func testExampleFineTuningZeroDCEPlus() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

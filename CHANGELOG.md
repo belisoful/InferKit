@@ -634,6 +634,19 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### RAFT learns the motion in your own footage
+
+- `NFKMLXRAFT.fineTune` trains the optical-flow estimator on frame pairs whose motion is known, at its authors' objective:
+  every update's flow scored against the truth. `NFKMLXRAFTStage` carries the rate, the decay, and the weights of each of the
+  authors' four training stages.
+- `NFKMLXFlowField` holds the known motion. It reads Middlebury `.flo` files and KITTI's 16-bit pictures.
+- `NFKMLXRAFTNet` and `NFKMLXRAFT.network(weightsURL:iterations:)` are public, so Swift reads the flow in pixels, without the
+  flow map's 32-pixel limit.
+- `NFKMLXLearningRateSchedule.linearOneCycle` is torch's one-cycle schedule in its linear shape.
+- Objective-C trains through `fineTuneWithWeightsURL:firstFrames:secondFrames:flows:options:outputURL:error:`.
+- `trainingExample` draws the authors' augmentation: resizing, mirroring, cropping, color changes, and patches that hide parts of
+  the second frame. A field with gaps keeps its measured vectors, each moved to its nearest pixel.
+
 #### The FastSpeech2 voice learns your own recordings
 
 - `NFKMLXFastSpeech2.fineTune` trains the acoustic model on aligned recordings at ESPnet's objective and fine-tuning settings.

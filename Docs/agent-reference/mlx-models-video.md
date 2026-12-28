@@ -121,6 +121,25 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   neighborhood lies. A silent fallback to the gathers would fail nothing and make the model unusable, so
   `testTheDispatchChoosesTheFusedPathOnTheGPU` compares the dispatched result to the fused one exactly
   rather than timing anything.
+  `NFKMLXRAFTTraining.swift` ports the step of `train.py` at 2888e15 (`run_reference.py raft_loss`, `llm` env,
+  `IK_RAFT_SRC`, `--checkpoint raft-things.pth`, `IK_PARITY_RAFT_LOSS`, the released weights in float64). The loss is the
+  mean absolute difference of each of 12 updates' upsampled flow, weighted 0.8 or 0.85 per update back from the last. The mean
+  is over every pixel, so an unknown one, or one that moves 400 pixels, dilutes it. The coordinates are detached before each
+  update. `NFKMLXRAFTStage` holds `train_standard.sh`'s four stages: AdamW at a peak of 4e-4, 1.25e-4, 1.25e-4, and 1e-4,
+  a one-cycle over the run plus 100 updates that rises for its first twentieth, and a gradient norm of 1. Every stage but the
+  first holds the context encoder's running statistics while its weights and biases train (`freeze_bn`), which
+  `NFKRAFTContextNorm` does. The fused kernel has no gradient, so a training pass reads the volume with one `takeAlong` for
+  each level. A crop is at least 128 pixels a side: below that the fourth level is one pixel wide, and the reference's
+  sampler divides by zero. `trainingExample` draws the reference's two augmentors at the Sintel stage's resizing: the dense
+  one for a `.flo` field, and `SparseFlowAugmentor` for a field with its own validity, whose vectors
+  `NFKMLXFlowField.moved` carries to the nearest pixel (`run_reference.py raft_sparse`, `IK_PARITY_RAFT_SPARSE`). The colors
+  change under Pillow's 8-bit arithmetic (`NFKPillowPicture`, `run_reference.py pillow_changes`, `IK_PARITY_PILLOW_CHANGES`).
+  Measured on the released weights: the Sintel stage's loss 4.9087625 vs 4.908762 over 12 updates, the last flow within 1.9e-5
+  pixels, each gradient's norm within 0.016%, and the lowest cosine 0.9999997 among those of at most 100,000 values;
+  the first stage's loss 2.5227137 vs 2.5227137 over 4 updates, each norm within 0.06%, its running statistics within 1e-4. 45 of the two stages'
+  gradients are zero in float64 (a bias that a normalization takes away) and stay under 1e-5 of the largest. The release reads
+  a synthetic motion to 0.094 pixels, and 12 steps on such motions leave it at 0.049. 36 steps on labels at twice the motion
+  take the error against those labels from 7.30 pixels to 1.92.
 - `NFKMLXVideoBackend` / `NFKMLXVideoFile` — the first backend that produces video, and the AVFoundation
   decode/encode layer under it (the video counterpart of `NFKMLXWaveFile`). `NFKModalityVideo` and the
   `NFKInputVideo` / `NFKOutputVideo` keys were in the core's vocabulary with nothing emitting a clip.

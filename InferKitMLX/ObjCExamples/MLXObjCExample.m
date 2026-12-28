@@ -1022,6 +1022,31 @@
 	XCTAssertNotNil(error);
 }
 
+// Docs/examples.md: Teaching optical flow the motion in your own footage. The motion, the settings, and the entry; a run
+// reads a release, which the Swift tests cover.
+- (void)testRAFTFineTuneReachesObjectiveC
+{
+	float vectors[8] = { 1, 0, 1, 0, 1, 0, 1, 0 };
+	NSData *bytes = [NSData dataWithBytes:vectors length:sizeof(vectors)];
+	NSError *error = nil;
+	NFKMLXFlowField *motion = [[NFKMLXFlowField alloc] initWithWidth:2 height:2 vectors:bytes validity:nil error:&error];
+	XCTAssertEqual(motion.width, 2);
+	XCTAssertEqualObjects(motion.vectors, bytes);
+	XCTAssertNil([[NFKMLXFlowField alloc] initWithWidth:3 height:2 vectors:bytes validity:nil error:&error]);
+	XCTAssertNotNil(error);
+
+	NFKMLXRAFTFineTuneOptions *options = [[NFKMLXRAFTFineTuneOptions alloc] init];
+	XCTAssertEqual(options.stage, NFKMLXRAFTStageSintel);
+	XCTAssertEqual(options.trainable, NFKMLXRAFTTrainableEverything);
+	XCTAssertEqual(options.width % 8, 0);
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/raft.safetensors"];
+	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	error = nil;
+	XCTAssertNil([NFKMLXRAFT fineTuneWithWeightsURL:absent firstFrames:@[] secondFrames:@[] flows:@[] options:options outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+}
+
 // Docs/examples.md: Text embeddings from Objective-C. The directory factory builds Qwen3-Embedding
 // from a release; a tiny release written on the fly runs the whole path with no download. The prompt
 // embeds to one L2-normalized vector under NFKOutputEmbedding, and outputDimensions truncates it.
