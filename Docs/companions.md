@@ -1165,6 +1165,7 @@ models.
   with its paired HiFi-GAN vocoder, exposed through `makeSpeechBackend(phonemize:)`. The package's own
   Whisper transcribes its output as "hello, world." `NFKMLXTTS` chains a phonemizer
   (`NFKMLXNeuralG2P`, or a system espeak-ng), an acoustic model, and a vocoder by hand.
+  `NFKMLXFastSpeech2.fineTune` trains the acoustic model on your own aligned recordings.
   `NFKMLXNeuralG2P` has no published checkpoint: `fineTune` trains it on a pronunciation lexicon in CMUdict's format, and
   `NFKMLXWeights.save` writes a file its factory loads.
 - **`NFKMLXKokoro`** — Kokoro-82M (StyleTTS2 / iSTFTNet), a second text-to-speech voice: a PL-BERT
@@ -1274,7 +1275,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. Ninety-six models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. Ninety-seven models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

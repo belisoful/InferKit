@@ -1002,6 +1002,26 @@
 	XCTAssertNotNil(error);
 }
 
+// Docs/examples.md: Teaching the FastSpeech2 voice your own recordings. The settings and the entry; a run reads a release,
+// which the Swift tests cover.
+- (void)testFastSpeech2FineTuneReachesObjectiveC
+{
+	NFKMLXFastSpeech2FineTuneOptions *options = [[NFKMLXFastSpeech2FineTuneOptions alloc] init];
+	XCTAssertEqual(options.accumulationSteps, 8);
+	XCTAssertEqual(options.trainable, NFKMLXFastSpeech2TrainableEverything);
+	XCTAssertEqual([NFKMLXFastSpeech2 frameCountForSampleCount:2560], 11);
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/voice"];
+	NFKAudioAsset *clip = [[NFKAudioAsset alloc] initWithFileURL:absent durationSeconds:1 sampleRate:22050 channelCount:1];
+	NFKMLXFastSpeech2Recording *recording = [[NFKMLXFastSpeech2Recording alloc] initWithClip:clip phonemes:@[ @"HH" ]
+																				   durations:@[ @86, @1 ] pitch:@[ @140 ]];
+	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXFastSpeech2 fineTuneWithAcousticURL:absent vocabularyURL:absent statisticsDirectoryURL:absent
+												 recordings:@[ recording ] options:options outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+}
+
 // Docs/examples.md: Text embeddings from Objective-C. The directory factory builds Qwen3-Embedding
 // from a release; a tiny release written on the fly runs the whole path with no download. The prompt
 // embeds to one L2-normalized vector under NFKOutputEmbedding, and outputDimensions truncates it.

@@ -285,6 +285,28 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   so a catalog download alone did not build. Tests:
   `NFKMLXVoiceBackendTests.testAReleaseWithoutAG2PCheckpointSpeaksItsPhonemeSymbols`,
   `testAReleaseWithAG2PCheckpointPhonemizesText`.
+  `NFKMLXFastSpeech2Training.swift` fine-tunes the acoustic model (`run_reference.py fastspeech2_loss`, `llm` env,
+  `IK_ESPNET_SRC` = espnet/espnet f47519e, `--checkpoint` the release's directory, `IK_PARITY_FASTSPEECH2_LOSS`, float64).
+  The record runs transformers' network on the released weights in training mode under ESPnet's `FastSpeech2Loss`, `NoamLR`,
+  `LogMelFbank`, `Energy`, and `GlobalMVN`. The loss is the mean absolute error of the mel before and after the postnet, the
+  squared error of `log(duration + 1)`, and the squared errors of the pitch and the energy, each a mean over the batch's own
+  tokens or frames. The mel decodes from the recording's durations, pitch, and energy, and the pitch predictor's gradient stops
+  at the encoder. The settings are `egs2/jvs/tts1/conf/tuning/finetune_fastspeech2.yaml`: Adam at 0.1 under Noam's schedule
+  for a width of 384 and a warm-up of 4,000 updates, 8 batches an update, and a gradient norm of 1. A padded row still reaches
+  the convolutions and the batch normalizations, as in the reference, so a batch of unequal recordings differs from the same
+  recordings alone. The recipe needs three things the package does not make: durations from a forced aligner, a pitch track (the
+  reference's is WORLD's DIO, 80 to 400 Hz), and the statistics the targets are normalized with. The transformers release drops
+  those statistics. `espnet/kan-bayashi_ljspeech_conformer_fastspeech2` has them as `feats_stats.npz`, `pitch_stats.npz`, and
+  `energy_stats.npz` under its Tacotron 2 teacher's `stats/train`, and `NFKMLXFastSpeech2Statistics` reads those archives. The
+  paired vocoder reads mels in that normalization.
+  Measured on the released weights over two padded utterances: mel 2.2926044, duration 1.146622, pitch 0.90494, and energy
+  1.25907, each within 1e-6 of float64; every output at cosine 0.999999999998 or higher; the norm of every
+  gradient within 0.0008%, and the lowest cosine 0.9999999997 among those of at most 100,000 values; 13 tensors after two of the recipe's updates at cosine 0.99998 or higher; the
+  mel features within 1.4e-5. 20 steps on three synthesized recordings take the release's loss from 8.28 to 0.58.
+  **The released postnet is dead.** All five of its batch normalizations scale by exactly zero, so nothing passes them and no
+  gradient comes back. Fine-tuning the release leaves its convolutions and scales as they are, in ESPnet as here, and moves only
+  the last normalization's bias there. The oracle replaces those five normalizations with recorded live ones (`p::`), which both
+  tests load, so that the postnet's gradients are compared too.
 - `NFKMLXKokoro` / `NFKMLXKokoroNet` (`@objc`) — **Kokoro-82M**, a StyleTTS2 / iSTFTNet text-to-speech
   voice (hexgrad, Apache-2.0), a second TTS beside FastSpeech2 and the most popular on-device one. The
   pipeline: a **PL-BERT (Albert)** phoneme encoder (12 parameter-shared layers over a factorized 128-wide

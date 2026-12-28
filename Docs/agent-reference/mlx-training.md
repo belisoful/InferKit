@@ -364,6 +364,7 @@ transfer, AdaIN) lists nothing for it.
 | PANNs tagger | audioset_tagging_cnn d2f4b8c `pytorch/main.py` and `finetune_template.py`: Adam 1e-3 with AMSGrad, no decay, no clip, a constant rate | mixup over pairs in the batch of 32; the frozen base's BatchNorm statistics, which the template's training mode updates and the recipe holds; the template's `fc_transfer` reads the embedding after its final dropout, where the retargeted `fc_audioset` reads it before |
 | All-In-One | mir-aidj/all-in-one `training/`: timm's `RAdam` at 0.005, decay 0.00025 outside biases and one-dimensional parameters, clip 0.5 (`gradient_clip`) | the plateau schedule, which needs a validation set; the recipe holds the rate |
 | MarbleNet VAD | the release's `model_config.yaml` under NeMo 3.0: SGD 0.01, momentum 0.9, decay 0.001 added to the gradient, no clip; `PolynomialHoldDecayAnnealing` (5% warm-up, 15% hold, power 2) | — |
+| FastSpeech2 | espnet/espnet f47519e `egs2/jvs/tts1/conf/tuning/finetune_fastspeech2.yaml`: Adam at 0.1 under Noam's schedule for a width of 384 and a warm-up of 4,000 updates, 8 batches an update, clip 1 | the forced aligner and WORLD's pitch tracker, whose output the caller brings; the release's dropout, off until `net.dropout` is set |
 | GTCRN | none published; a bias-corrected Adam at 1e-3, no clip, a constant rate, each this package's choice | — |
 | NU-Wave 2 | `hparameter.yaml`: Adam 2e-4, betas 0.9 / 0.99, epsilon 1e-9, no clip, a constant rate | the random Chebyshev type I pre-filter on the narrow-band copy; `trainingPair` band-limits with the package's windowed-sinc resampler |
 | Conv-TasNet | asteroid's Libri2Mix recipe: Adam 1e-3, clip 5 | the halve-on-plateau schedule and early stopping, which need a validation set; the recipe holds the rate |
@@ -389,8 +390,8 @@ counts below are the ledger's, over its 190 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 96 |
-| `trainable`, no recipe yet | 30 |
+| `ships` | 97 |
+| `trainable`, no recipe yet | 29 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 21 |

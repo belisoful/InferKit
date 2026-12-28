@@ -634,6 +634,18 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### The FastSpeech2 voice learns your own recordings
+
+- `NFKMLXFastSpeech2.fineTune` trains the acoustic model on aligned recordings at ESPnet's objective and fine-tuning settings.
+  The caller brings each phoneme's duration, from a forced aligner, and a pitch track.
+- `NFKMLXFastSpeech2.utterance` makes the network's targets from a recording: the mel, and the pitch and energy of each phoneme.
+  `NFKMLXFastSpeech2Statistics` reads the statistics the release normalizes them with from ESPnet's own archives.
+- `NFKMLXFastSpeech2Net.dropout` carries the release's dropout. It is off until a caller sets it, and a run's
+  `seed` fixes what it drops.
+- The released postnet scales its signal by zero, so its convolutions stay as released through a fine-tune.
+- Objective-C trains through
+  `fineTuneWithAcousticURL:vocabularyURL:statisticsDirectoryURL:recordings:options:outputURL:error:`.
+
 #### DeepFilterNet3 learns your own speech and noise
 
 - `NFKMLXDeepFilterNetFactory.fineTune` trains the 48 kHz denoiser at its authors' objective: the multi-resolution spectral loss,

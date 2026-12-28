@@ -1305,6 +1305,31 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertNoThrow(try NFKMLXNeuralG2P.g2p(weightsURL: tuned, phonemeSymbols: symbols))
     }
 
+    // Docs/examples.md: Teaching the FastSpeech2 voice your own recordings
+    func testExampleTeachingTheFastSpeech2VoiceYourOwnRecordings() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A real run loads the release and its statistics; a small untrained network and plain ones stand in.
+        var small = NFKMLXFastSpeech2Configuration()
+        small.hiddenSize = 32
+        small.encoderLayers = 1
+        small.decoderLayers = 1
+        small.linearUnits = 64
+        let net = NFKMLXFastSpeech2.makeNet(small)
+        net.dropout = .reference
+        let statistics = NFKMLXFastSpeech2Statistics(
+            melMean: [Float](repeating: -3, count: 80), melDeviation: [Float](repeating: 1, count: 80),
+            pitchMean: 5, pitchDeviation: 0.3, energyMean: 2, energyDeviation: 1)
+        let samples = (0 ..< 2560).map { 0.2 * sinf(Float($0) * 0.04) }
+        XCTAssertEqual(NFKMLXFastSpeech2.frameCount(sampleCount: samples.count), 11)
+        let utterance = try NFKMLXFastSpeech2.utterance(tokens: [13, 5, 77], durations: [4, 6, 1], samples: samples,
+                                                        pitch: [Float](repeating: 140, count: 11), statistics: statistics)
+        let history = try NFKMLXFastSpeech2.fineTune(net, utterances: { _ in [utterance] }, warmupSteps: 2, steps: 2,
+                                                     accumulationSteps: 1)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertEqual(net.generate(MLXArray([13, 5, 77] as [Int32], [1, 3])).mel.dim(2), 80)
+    }
+
     // Docs/examples.md: Fine-tuning Zero-DCE++
     func testExampleFineTuningZeroDCEPlus() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

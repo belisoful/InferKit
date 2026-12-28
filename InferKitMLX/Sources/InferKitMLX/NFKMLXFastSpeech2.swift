@@ -79,9 +79,11 @@ final class NFKFS2Attention: Module {
 
     let heads: Int
     let headDimensions: Int
+    let rates: NFKFS2DropoutRates
 
-    init(hiddenSize: Int, heads: Int) {
+    init(hiddenSize: Int, heads: Int, rates: NFKFS2DropoutRates) {
         self.heads = heads
+        self.rates = rates
         headDimensions = hiddenSize / heads
         _linearQ.wrappedValue = NFKTrainingLinear(hiddenSize, hiddenSize)
         _linearK.wrappedValue = NFKTrainingLinear(hiddenSize, hiddenSize)
@@ -104,7 +106,8 @@ final class NFKFS2Attention: Module {
                                                                               0 ..< (width / 2 + 1)]
     }
 
-    func callAsFunction(_ x: MLXArray, positions: MLXArray) -> MLXArray {
+    /// `mask` is `[batch, 1, 1, length]`, true where a position holds a phoneme or a frame.
+    func callAsFunction(_ x: MLXArray, positions: MLXArray, mask: MLXArray? = nil) -> MLXArray {
         let (batch, length) = (x.shape[0], x.shape[1])
         let queries = linearQ(x).reshaped([batch, length, heads, headDimensions])
         let keys = linearK(x).reshaped([batch, length, heads, headDimensions])
@@ -115,9 +118,12 @@ final class NFKFS2Attention: Module {
         let withV = (queries + posBiasV).transposed(0, 2, 1, 3)
         let content = matmul(withU, keys.transposed(0, 2, 3, 1))
         let position = shifted(matmul(withV, encoded.transposed(0, 2, 3, 1)))
-        let scores = (content + position) / sqrt(Float(headDimensions))
-
-        let attended = matmul(softmax(scores, axis: -1), values.transposed(0, 2, 1, 3))
+        var scores = (content + position) / sqrt(Float(headDimensions))
+        if let mask {
+            scores = MLX.where(mask, scores, MLXArray(-Float.greatestFiniteMagnitude))
+        }
+        let weights = NFKDropout.apply(softmax(scores, axis: -1), rate: rates.values.attention, active: training)
+        let attended = matmul(weights, values.transposed(0, 2, 1, 3))
         return linearOut(attended.transposed(0, 2, 1, 3).reshaped([batch, length, heads * headDimensions]))
     }
 }
@@ -126,7 +132,7 @@ final class NFKFS2Attention: Module {
 final class NFKFS2ConvModule: Module {
     @ModuleInfo(key: "pointwise_conv1") var pointwise1: Conv1d
     @ModuleInfo(key: "depthwise_conv") var depthwise: Conv1d
-    @ModuleInfo(key: "norm") var norm: BatchNorm
+    @ModuleInfo(key: "norm") var norm: NFKTorchBatchNorm
     @ModuleInfo(key: "pointwise_conv2") var pointwise2: Conv1d
 
     init(channels: Int, kernel: Int) {
@@ -135,7 +141,7 @@ final class NFKFS2ConvModule: Module {
         _depthwise.wrappedValue = Conv1d(inputChannels: channels, outputChannels: channels,
                                          kernelSize: kernel, padding: (kernel - 1) / 2,
                                          groups: channels)
-        _norm.wrappedValue = BatchNorm(featureCount: channels)
+        _norm.wrappedValue = NFKTorchBatchNorm(featureCount: channels)
         _pointwise2.wrappedValue = Conv1d(inputChannels: channels, outputChannels: channels,
                                           kernelSize: 1)
         super.init()
@@ -154,7 +160,10 @@ final class NFKFS2FeedForward: Module {
     @ModuleInfo(key: "conv1") var conv1: Conv1d
     @ModuleInfo(key: "conv2") var conv2: Conv1d
 
-    init(channels: Int, hidden: Int, kernel: Int) {
+    let rates: NFKFS2DropoutRates
+
+    init(channels: Int, hidden: Int, kernel: Int, rates: NFKFS2DropoutRates) {
+        self.rates = rates
         _conv1.wrappedValue = Conv1d(inputChannels: channels, outputChannels: hidden,
                                      kernelSize: kernel, padding: (kernel - 1) / 2)
         _conv2.wrappedValue = Conv1d(inputChannels: hidden, outputChannels: channels,
@@ -162,7 +171,9 @@ final class NFKFS2FeedForward: Module {
         super.init()
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray { conv2(relu(conv1(x))) }
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        conv2(NFKDropout.apply(relu(conv1(x)), rate: rates.values.conformer, active: training))
+    }
 }
 
 /// One conformer layer in the released POST-norm arrangement (`normalize_before: false`): each
@@ -178,12 +189,15 @@ final class NFKFS2ConformerLayer: Module {
     @ModuleInfo(key: "conv_layer_norm") var convolutionNorm: LayerNorm
     @ModuleInfo(key: "final_layer_norm") var finalNorm: LayerNorm
 
-    init(_ c: NFKMLXFastSpeech2Configuration, convKernel: Int) {
-        _attention.wrappedValue = NFKFS2Attention(hiddenSize: c.hiddenSize, heads: c.headCount)
+    let rates: NFKFS2DropoutRates
+
+    init(_ c: NFKMLXFastSpeech2Configuration, convKernel: Int, rates: NFKFS2DropoutRates) {
+        self.rates = rates
+        _attention.wrappedValue = NFKFS2Attention(hiddenSize: c.hiddenSize, heads: c.headCount, rates: rates)
         _feedForward.wrappedValue = NFKFS2FeedForward(channels: c.hiddenSize, hidden: c.linearUnits,
-                                                      kernel: c.positionwiseKernel)
+                                                      kernel: c.positionwiseKernel, rates: rates)
         _macaron.wrappedValue = NFKFS2FeedForward(channels: c.hiddenSize, hidden: c.linearUnits,
-                                                  kernel: c.positionwiseKernel)
+                                                  kernel: c.positionwiseKernel, rates: rates)
         _convolution.wrappedValue = NFKFS2ConvModule(channels: c.hiddenSize, kernel: convKernel)
         _attentionNorm.wrappedValue = LayerNorm(dimensions: c.hiddenSize)
         _feedForwardNorm.wrappedValue = LayerNorm(dimensions: c.hiddenSize)
@@ -193,11 +207,12 @@ final class NFKFS2ConformerLayer: Module {
         super.init()
     }
 
-    func callAsFunction(_ x: MLXArray, positions: MLXArray) -> MLXArray {
-        var hidden = macaronNorm(x + 0.5 * macaron(x))
-        hidden = attentionNorm(hidden + attention(hidden, positions: positions))
-        hidden = convolutionNorm(hidden + convolution(hidden))
-        hidden = feedForwardNorm(hidden + 0.5 * feedForward(hidden))
+    func callAsFunction(_ x: MLXArray, positions: MLXArray, mask: MLXArray? = nil) -> MLXArray {
+        func dropped(_ x: MLXArray) -> MLXArray { NFKDropout.apply(x, rate: rates.values.conformer, active: training) }
+        var hidden = macaronNorm(x + 0.5 * dropped(macaron(x)))
+        hidden = attentionNorm(hidden + dropped(attention(hidden, positions: positions, mask: mask)))
+        hidden = convolutionNorm(hidden + dropped(convolution(hidden)))
+        hidden = feedForwardNorm(hidden + 0.5 * dropped(feedForward(hidden)))
         return finalNorm(hidden)
     }
 }
@@ -207,14 +222,19 @@ final class NFKFS2PredictorLayer: Module {
     @ModuleInfo(key: "conv") var conv: Conv1d
     @ModuleInfo(key: "layer_norm") var norm: LayerNorm
 
-    init(input: Int, channels: Int, kernel: Int) {
+    let rate: () -> Float
+
+    init(input: Int, channels: Int, kernel: Int, rate: @escaping () -> Float) {
+        self.rate = rate
         _conv.wrappedValue = Conv1d(inputChannels: input, outputChannels: channels,
                                     kernelSize: kernel, padding: (kernel - 1) / 2)
         _norm.wrappedValue = LayerNorm(dimensions: channels)
         super.init()
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray { norm(relu(conv(x))) }
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        NFKDropout.apply(norm(relu(conv(x))), rate: rate(), active: training)
+    }
 }
 
 /// Duration, pitch, and energy share this shape: predictor layers into a one-wide linear.
@@ -222,9 +242,9 @@ final class NFKFS2VariancePredictor: Module {
     @ModuleInfo(key: "conv_layers") var layers: [NFKFS2PredictorLayer]
     @ModuleInfo(key: "linear") var linear: Linear
 
-    init(input: Int, channels: Int, kernel: Int, count: Int) {
+    init(input: Int, channels: Int, kernel: Int, count: Int, rate: @escaping () -> Float) {
         _layers.wrappedValue = (0 ..< count).map {
-            NFKFS2PredictorLayer(input: $0 == 0 ? input : channels, channels: channels, kernel: kernel)
+            NFKFS2PredictorLayer(input: $0 == 0 ? input : channels, channels: channels, kernel: kernel, rate: rate)
         }
         _linear.wrappedValue = NFKTrainingLinear(channels, 1)
         super.init()
@@ -253,20 +273,23 @@ final class NFKFS2VarianceEmbedding: Module {
 /// One postnet stage: bias-free convolution → BatchNorm → tanh (except the last stage).
 final class NFKFS2PostnetLayer: Module {
     @ModuleInfo(key: "conv") var conv: Conv1d
-    @ModuleInfo(key: "batch_norm") var norm: BatchNorm
+    @ModuleInfo(key: "batch_norm") var norm: NFKTorchBatchNorm
     let activates: Bool
 
-    init(input: Int, output: Int, kernel: Int, activates: Bool) {
+    let rates: NFKFS2DropoutRates
+
+    init(input: Int, output: Int, kernel: Int, activates: Bool, rates: NFKFS2DropoutRates) {
+        self.rates = rates
         _conv.wrappedValue = Conv1d(inputChannels: input, outputChannels: output,
                                     kernelSize: kernel, padding: (kernel - 1) / 2, bias: false)
-        _norm.wrappedValue = BatchNorm(featureCount: output)
+        _norm.wrappedValue = NFKTorchBatchNorm(featureCount: output)
         self.activates = activates
         super.init()
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
         let normalized = norm(conv(x))
-        return activates ? tanh(normalized) : normalized
+        return NFKDropout.apply(activates ? tanh(normalized) : normalized, rate: rates.values.postnet, active: training)
     }
 }
 
@@ -275,13 +298,13 @@ final class NFKFS2Postnet: Module {
     @ModuleInfo(key: "feat_out") var featOut: Linear
     @ModuleInfo(key: "layers") var layers: [NFKFS2PostnetLayer]
 
-    init(_ c: NFKMLXFastSpeech2Configuration) {
+    init(_ c: NFKMLXFastSpeech2Configuration, rates: NFKFS2DropoutRates) {
         _featOut.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.melBins)
         _layers.wrappedValue = (0 ..< c.postnetLayers).map { index in
             NFKFS2PostnetLayer(input: index == 0 ? c.melBins : c.postnetChannels,
                                output: index == c.postnetLayers - 1 ? c.melBins : c.postnetChannels,
                                kernel: c.postnetKernel,
-                               activates: index < c.postnetLayers - 1)
+                               activates: index < c.postnetLayers - 1, rates: rates)
         }
         super.init()
     }
@@ -300,23 +323,37 @@ final class NFKFS2Stack: Module {
     @ModuleInfo(key: "embed") var embed: Embedding?
     @ModuleInfo(key: "conformer_layers") var layers: [NFKFS2ConformerLayer]
     let positional: NFKFS2RelPositionalEncoding
+    let rates: NFKFS2DropoutRates
 
-    init(_ c: NFKMLXFastSpeech2Configuration, layerCount: Int, convKernel: Int, embeds: Bool) {
+    init(_ c: NFKMLXFastSpeech2Configuration, layerCount: Int, convKernel: Int, embeds: Bool, rates: NFKFS2DropoutRates) {
+        self.rates = rates
         _embed.wrappedValue = embeds
             ? Embedding(embeddingCount: c.vocabularySize, dimensions: c.hiddenSize) : nil
         _layers.wrappedValue = (0 ..< layerCount).map { _ in
-            NFKFS2ConformerLayer(c, convKernel: convKernel)
+            NFKFS2ConformerLayer(c, convKernel: convKernel, rates: rates)
         }
         positional = NFKFS2RelPositionalEncoding(dimensions: c.hiddenSize)
         super.init()
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray {
-        var hidden = embed.map { $0(x) } ?? x
-        let (scaled, positions) = positional(hidden)
-        hidden = scaled
-        for layer in layers { hidden = layer(hidden, positions: positions) }
+    /// `x` is phoneme ids where the stack embeds, else features. `mask` is `[batch, length]`, true where a row holds one.
+    func callAsFunction(_ x: MLXArray, mask: MLXArray? = nil) -> MLXArray {
+        func dropped(_ x: MLXArray) -> MLXArray { NFKDropout.apply(x, rate: rates.values.positional, active: training) }
+        let (scaled, table) = positional(embed.map { embedded(x, by: $0) } ?? x)
+        let positions = dropped(table)
+        let attended = mask?.expandedDimensions(axes: [1, 2])
+        var hidden = dropped(scaled)
+        for layer in layers { hidden = layer(hidden, positions: positions, mask: attended) }
         return hidden
+    }
+
+    /// The reference's embedding pads with id 0, whose row it never trains.
+    private func embedded(_ ids: MLXArray, by embed: Embedding) -> MLXArray {
+        guard training else {
+            return embed(ids)
+        }
+        let rows = embed(ids)
+        return MLX.where((ids .== 0).expandedDimensions(axis: -1), stopGradient(rows), rows)
     }
 }
 
@@ -332,27 +369,37 @@ public final class NFKMLXFastSpeech2Net: Module {
     @ModuleInfo(key: "speech_decoder_postnet") var postnet: NFKFS2Postnet
 
     let configuration: NFKMLXFastSpeech2Configuration
+    private let rates: NFKFS2DropoutRates
+
+    /// The dropout the network applies while it trains; none by default. The release trains at
+    /// ``NFKMLXFastSpeech2Dropout/reference``. Introduced in InferKit 0.4.0.
+    public var dropout: NFKMLXFastSpeech2Dropout {
+        get { rates.values }
+        set { rates.values = newValue }
+    }
 
     init(_ c: NFKMLXFastSpeech2Configuration) {
         configuration = c
+        let rates = NFKFS2DropoutRates()
+        self.rates = rates
         _encoder.wrappedValue = NFKFS2Stack(c, layerCount: c.encoderLayers,
-                                            convKernel: c.encoderConvKernel, embeds: true)
+                                            convKernel: c.encoderConvKernel, embeds: true, rates: rates)
         _decoder.wrappedValue = NFKFS2Stack(c, layerCount: c.decoderLayers,
-                                            convKernel: c.decoderConvKernel, embeds: false)
+                                            convKernel: c.decoderConvKernel, embeds: false, rates: rates)
         _durationPredictor.wrappedValue = NFKFS2VariancePredictor(
             input: c.hiddenSize, channels: c.durationChannels, kernel: c.durationKernel,
-            count: c.durationLayers)
+            count: c.durationLayers, rate: { rates.values.duration })
         _pitchPredictor.wrappedValue = NFKFS2VariancePredictor(
             input: c.hiddenSize, channels: c.pitchChannels, kernel: c.pitchKernel,
-            count: c.pitchLayers)
+            count: c.pitchLayers, rate: { rates.values.variance })
         _energyPredictor.wrappedValue = NFKFS2VariancePredictor(
             input: c.hiddenSize, channels: c.energyChannels, kernel: c.energyKernel,
-            count: c.energyLayers)
+            count: c.energyLayers, rate: { rates.values.variance })
         _pitchEmbed.wrappedValue = NFKFS2VarianceEmbedding(channels: c.hiddenSize,
                                                            kernel: c.varianceEmbedKernel)
         _energyEmbed.wrappedValue = NFKFS2VarianceEmbedding(channels: c.hiddenSize,
                                                             kernel: c.varianceEmbedKernel)
-        _postnet.wrappedValue = NFKFS2Postnet(c)
+        _postnet.wrappedValue = NFKFS2Postnet(c, rates: rates)
         super.init()
     }
 

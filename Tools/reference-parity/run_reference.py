@@ -16509,6 +16509,223 @@ def run_segformer_loss(image):
     return loss.reshape(1).contiguous()
 
 
+def run_fastspeech2_loss(image, checkpoint):
+    """Training steps of the FastSpeech2 conformer: transformers' own network on the released LJSpeech weights in training mode
+    and float64, under ESPnet's loss, features, and schedule (espnet/espnet f47519e, IK_ESPNET_SRC), which the release comes
+    from. `--checkpoint` is the release's directory. Dropout is off.
+
+    The first batch holds two utterances of different lengths, one with a silent phoneme, and the second holds one. The record
+    has the first batch's loss terms, its predictions, every gradient's norm, and the gradients of at most 100,000 values, then
+    how far two updates move a few weights and statistics. Each update accumulates both batches, clips their gradient at 1, and
+    follows `finetune_fastspeech2.yaml` (Adam at 0.1 under Noam's schedule for a width of 384), with a warm-up of 4 updates in
+    place of 4,000 so that an update is large enough to compare. `idle::` names each gradient that is zero in float64, with the
+    norm a float32 pass leaves there. `p::` holds the postnet's normalizations, whose released scales are all zero: nothing passes
+    them, and the layers around them get no gradient. Both sides train from the recorded ones.
+
+    The `f::` entries are a synthesized recording, a pitch track, and durations, with the features ESPnet makes of them; its
+    pitch extractor (WORLD's DIO) is replaced by the recorded track. `image` unused.
+    """
+    import copy
+    import math
+    import os
+    import tempfile
+    import types
+
+    import numpy as np
+
+    source = os.environ["IK_ESPNET_SRC"]
+    sys.path.insert(0, source)
+    # Type checks, a size parser, complex tensors for older torch versions, and a parser of yes and no that Python 3.12 dropped:
+    # no arithmetic. The packages whose __init__ imports whole model families are entered without it.
+    stub = types.ModuleType("typeguard")
+    stub.typechecked = lambda function: function
+    sys.modules["typeguard"] = stub
+    for name, attributes in (("distutils", ()), ("distutils.util", ("strtobool",)), ("humanfriendly", ()),
+                             ("torch_complex", ()), ("torch_complex.tensor", ("ComplexTensor",)),
+                             ("espnet2.enh", ()), ("espnet2.enh.layers", ()), ("espnet2.enh.layers.complex_utils", ("to_complex",))):
+        stub = types.ModuleType(name)
+        stub.__path__ = []
+        for attribute in attributes:
+            setattr(stub, attribute, type(attribute, (), {}))
+        sys.modules[name] = stub
+    package = types.ModuleType("espnet2")
+    package.__path__ = [os.path.join(source, "espnet2")]
+    sys.modules["espnet2"] = package
+    package = types.ModuleType("espnet2.tts.fastspeech2")
+    package.__path__ = [os.path.join(source, "espnet2", "tts", "fastspeech2")]
+    sys.modules["espnet2.tts.fastspeech2"] = package
+
+    from espnet2.layers.global_mvn import GlobalMVN
+    from espnet2.schedulers.noam_lr import NoamLR
+    from espnet2.tts.fastspeech2.loss import FastSpeech2Loss
+    from espnet2.tts.feats_extract.dio import Dio
+    from espnet2.tts.feats_extract.energy import Energy
+    from espnet2.tts.feats_extract.log_mel_fbank import LogMelFbank
+    from transformers import FastSpeech2ConformerModel
+    from transformers.models.fastspeech2_conformer import modeling_fastspeech2_conformer as modeling
+
+    extra = {}
+    generator = torch.Generator().manual_seed(20261222)
+
+    # The features of one recording.
+    seconds = torch.arange(24_000, dtype=torch.float64) / 22_050
+    recording = 0.3 * torch.sin(2 * math.pi * (140 + 40 * seconds) * seconds) + 0.1 * torch.sin(2 * math.pi * 900 * seconds)
+    recording = (recording * (1 - seconds) + 0.01 * torch.randn(24_000, generator=generator, dtype=torch.float64)).float()
+    lengths = torch.tensor([24_000])
+    mel, frames = LogMelFbank(fs=22050, n_fft=1024, hop_length=256)(recording[None], lengths)
+    count = int(frames)
+    durations = torch.tensor([[17, 0, 23, 30, count - 70]])
+    track = np.where((np.arange(count) % 31 < 6) | (np.arange(count) < 20), 0.0, 150 + 30 * np.sin(np.arange(count) / 9))
+    dio = Dio.__new__(Dio)
+    torch.nn.Module.__init__(dio)
+    dio.reduction_factor = 1
+    continuous = dio._convert_to_continuous_f0(track.copy())
+    pitch = dio._average_by_duration(torch.tensor(np.log(continuous), dtype=torch.float32), durations[0])[None, :, None]
+    energy, _ = Energy(fs=22050, n_fft=1024, hop_length=256, reduction_factor=1)(
+        recording[None], lengths, feats_lengths=frames, durations=durations, durations_lengths=torch.tensor([5]))
+    extra |= {"f::samples": recording, "f::durations": durations[0].to(torch.int32),
+              "f::pitch_hz": torch.tensor(track, dtype=torch.float32)}
+    with tempfile.TemporaryDirectory() as directory:
+        for name, value, width in (("feats", mel, 80), ("pitch", pitch, 1), ("energy", energy, 1)):
+            sums = 1000 * (torch.arange(width, dtype=torch.float64) / width + {"feats": -3.0, "pitch": 5.0, "energy": 2.0}[name])
+            squares = sums ** 2 / 1000 + 1000 * (0.4 + torch.arange(width, dtype=torch.float64) / width)
+            path = os.path.join(directory, f"{name}_stats.npz")
+            np.savez(path, count=1000, sum=sums.numpy(), sum_square=squares.numpy())
+            normalized, _ = GlobalMVN(path)(value.clone(), torch.tensor([value.shape[1]]))
+            extra |= {f"f::{name}_sum": sums, f"f::{name}_sum_square": squares, f"f::{name}": normalized[0].contiguous()}
+
+    # The network.
+    rates = {"duration_predictor_dropout_rate": 0.0, "energy_predictor_dropout": 0.0, "pitch_predictor_dropout": 0.0,
+             "speech_decoder_postnet_dropout": 0.0}
+    model = FastSpeech2ConformerModel.from_pretrained(checkpoint, torch_dtype=torch.float32, **rates).double()
+    for module in model.modules():
+        if isinstance(module, torch.nn.Dropout):
+            module.p = 0.0
+    draws = torch.Generator().manual_seed(20261225)
+    with torch.no_grad():
+        for index, layer in enumerate(model.speech_decoder_postnet.layers):
+            norm = layer.batch_norm
+            assert not norm.weight.any()
+            norm.weight.copy_(0.8 + 0.4 * torch.rand(norm.weight.shape, generator=draws, dtype=torch.float32))
+            norm.bias.copy_(0.1 * torch.randn(norm.bias.shape, generator=draws, dtype=torch.float32))
+            norm.running_mean.zero_()
+            norm.running_var.fill_(1)
+            for key in ("weight", "bias", "running_mean", "running_var"):
+                extra[f"p::speech_decoder_postnet.layers.{index}.batch_norm.{key}"] = getattr(norm, key).detach().clone()
+    model.train()
+    # The network's regulator always answers in float32, so the same rows are gathered here in the encoder's precision.
+    regulator = modeling.length_regulator
+
+    def regulated(states, counts, speed=1.0):
+        rows = [torch.repeat_interleave(state, count, dim=0) for state, count in zip(states, counts)]
+        output = torch.nn.utils.rnn.pad_sequence(rows, batch_first=True)
+        assert torch.equal(output.detach().float(), regulator(states.detach(), counts, speed))
+        return output
+
+    modeling.length_regulator = regulated
+
+    def batch(utterances):
+        """Tokens, durations, and the targets of each utterance, padded with zeros."""
+        token_count = max(len(tokens) for tokens, _ in utterances)
+        frame_count = max(sum(counts) for _, counts in utterances)
+        tokens = torch.zeros(len(utterances), token_count, dtype=torch.long)
+        counts = torch.zeros_like(tokens)
+        targets = torch.zeros(len(utterances), frame_count, 80, dtype=torch.float64)
+        tones, powers = (torch.zeros(len(utterances), token_count, 1, dtype=torch.float64) for _ in range(2))
+        for row, (written, spoken) in enumerate(utterances):
+            size, total = len(written), sum(spoken)
+            tokens[row, :size], counts[row, :size] = torch.tensor(written), torch.tensor(spoken)
+            targets[row, :total] = torch.randn(total, 80, generator=generator, dtype=torch.float64)
+            tones[row, :size] = torch.randn(size, 1, generator=generator, dtype=torch.float64)
+            powers[row, :size] = torch.randn(size, 1, generator=generator, dtype=torch.float64)
+        return {"tokens": tokens, "durations": counts, "mel": targets, "pitch": tones, "energy": powers,
+                "token_counts": torch.tensor([len(tokens) for tokens, _ in utterances]),
+                "frame_counts": torch.tensor([sum(counts) for _, counts in utterances])}
+
+    batches = [batch([([13, 5, 30, 22, 17, 41, 9, 25, 33, 77], [4, 7, 3, 0, 6, 5, 9, 4, 8, 6]),
+                      ([21, 8, 44, 12, 6, 77], [5, 6, 2, 7, 4, 3])]),
+               batch([([7, 19, 28, 35, 3, 11, 77], [6, 3, 8, 5, 4, 7, 2])])]
+    criterion = FastSpeech2Loss()
+    # The durations' logarithm is float32 in ESPnet, and torch's backward pass takes a target of the prediction's own type.
+    criterion.duration_criterion.criterion.register_forward_pre_hook(
+        lambda module, inputs: (inputs[0], inputs[1].to(inputs[0].dtype)))
+
+    def score(values, model=model):
+        size = values["tokens"].shape[1]
+        mask = (torch.arange(size)[None] < values["token_counts"][:, None]).long()
+        # A padded frame is marked for the network by -100, and the loss below reads the lengths.
+        frames = torch.arange(values["mel"].shape[1])[None] < values["frame_counts"][:, None]
+        held = {}
+        hook = model.speech_decoder_postnet.register_forward_hook(lambda module, inputs, output: held.update(output=output))
+        output = model(input_ids=values["tokens"], attention_mask=mask, return_dict=True,
+                       spectrogram_labels=values["mel"].masked_fill(~frames[..., None], -100.0),
+                       duration_labels=values["durations"], pitch_labels=values["pitch"], energy_labels=values["energy"])
+        hook.remove()
+        before, after = held["output"]
+        terms = criterion(after, before, output.duration_outputs, output.pitch_outputs, output.energy_outputs, values["mel"],
+                          values["durations"], values["pitch"], values["energy"], values["token_counts"], values["frame_counts"])
+        # transformers computes the same objective.
+        close = 1e-6 if output.loss.dtype == torch.float64 else 1e-5
+        assert abs(sum(terms).item() - output.loss.item()) < close * output.loss.item()
+        return terms, before, after, output
+
+    for index, values in enumerate(batches):
+        extra |= {f"b{index}::{key}": value.to(torch.int32) if value.dtype == torch.int64 else value
+                  for key, value in values.items()}
+    statistics = {key: value.clone() for key, value in model.named_buffers()}
+    single = copy.deepcopy(model).float()
+    sum(score({key: value.float() if value.is_floating_point() else value for key, value in batches[0].items()},
+              single)[0]).backward()
+    single = dict(single.named_parameters())
+    terms, before, after, output = score(batches[0])
+    sum(terms).backward()
+    extra |= {"terms": torch.stack([term.detach() for term in terms]), "before": before.detach().contiguous(),
+              "after": after.detach().contiguous(), "durations": output.duration_outputs.detach().contiguous(),
+              "pitch": output.pitch_outputs.detach().contiguous(), "energy": output.energy_outputs.detach().contiguous()}
+    parameters = dict(model.named_parameters())
+    for key, parameter in parameters.items():
+        assert parameter.grad is not None, key
+        extra[f"n::{key}"] = parameter.grad.norm().reshape(1)
+        if parameter.grad.norm() < 1e-12:
+            extra[f"idle::{key}"] = single[key].grad.double().norm().reshape(1)
+        if parameter.numel() <= 100_000:
+            extra[f"g::{key}"] = parameter.grad.detach().clone().contiguous()
+
+    # Two updates, from the released statistics.
+    with torch.no_grad():
+        for key, value in model.named_buffers():
+            value.copy_(statistics[key])
+    model.zero_grad()
+    followed = ["encoder.embed.weight", "encoder.conformer_layers.0.self_attn.pos_bias_u", "pitch_predictor.linear.weight",
+                "encoder.conformer_layers.3.final_layer_norm.weight", "duration_predictor.linear.weight",
+                "energy_embed.conv.weight", "decoder.conformer_layers.0.conv_module.depthwise_conv.weight",
+                "decoder.conformer_layers.3.conv_module.norm.weight", "speech_decoder_postnet.feat_out.bias",
+                "speech_decoder_postnet.layers.4.conv.weight", "encoder.conformer_layers.0.conv_module.norm.running_mean",
+                "decoder.conformer_layers.2.conv_module.norm.running_var", "speech_decoder_postnet.layers.0.batch_norm.running_var"]
+    state = model.state_dict()
+    initial = {key: state[key].detach().clone() for key in followed}
+    optimizer = torch.optim.Adam(model.parameters(), lr=0.1)
+    schedule = NoamLR(optimizer, model_size=384, warmup_steps=4)
+    rates = []
+    for _ in range(2):
+        for values in batches:
+            (sum(score(values)[0]) / 2).backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        rates.append(optimizer.param_groups[0]["lr"])
+        optimizer.step()
+        schedule.step()
+        optimizer.zero_grad()
+    extra["rates"] = torch.tensor(rates, dtype=torch.float64)
+    state = model.state_dict()
+    for key in followed:
+        extra[f"trained::{key}"] = (state[key].detach() - initial[key]).contiguous()
+    names = ("mel", "duration", "pitch", "energy")
+    print("fastspeech2 loss: " + ", ".join(f"{name} {term.item():.6f}" for name, term in zip(names, terms))
+          + f" over {len(parameters)} tensors, {count} frames of features")
+    globals()["_extra"] = extra
+    return extra["terms"].clone()
+
+
 def run_fastspeech2(image, checkpoint):
     """The FastSpeech2 conformer acoustic model, from transformers' own implementation, on the
     released espnet/fastspeech2_conformer LJSpeech weights.
@@ -29428,7 +29645,7 @@ CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run
                      "swinir": run_swinir,
                      "sd_unet": run_sd_unet, "sd_vae": run_sd_vae, "sd_text_encoder": run_sd_text_encoder, "sd_text_to_image": run_sd_text_to_image, "convtasnet": run_convtasnet, "demucs": run_demucs, "htdemucs": run_htdemucs, "htdemucs_bag": run_htdemucs_bag, "denoiser": run_denoiser,
                      "side_map_loss": run_side_map_loss, "vad": run_vad, "vad_training": run_vad_training, "deeplab": run_deeplab, "u2net": run_u2net, "isnet": run_isnet, "adain": run_adain, "hat": run_hat, "pose": run_pose,
-                     "audio_tagger": run_audio_tagger, "raft": run_raft, "rvm": run_rvm, "chronos_loss": run_chronos_loss,
+                     "fastspeech2_loss": run_fastspeech2_loss, "audio_tagger": run_audio_tagger, "raft": run_raft, "rvm": run_rvm, "chronos_loss": run_chronos_loss,
                      "depth": run_depth, "depth_encoder": run_depth_encoder, "depth3": run_depth3,
                      "bisenetv2_loss": run_bisenetv2_loss, "modernbert_reranker_loss": run_modernbert_reranker_loss, "videosr": run_videosr, "yolo": run_yolo, "yolo_generation": run_yolo_generation, "nafnet": run_nafnet, "rife": run_rife, "rife_v4": run_rife_v4, "modnet": run_modnet, "bisenet": run_bisenet, "bisenetv2": run_bisenetv2, "siggraph17": run_siggraph17, "whisper": run_whisper, "lama": run_lama, "yolo_detections": run_yolo_detections, "codeformer": run_codeformer, "retinaface": run_retinaface, "qwen3": run_qwen3, "qwen3_adapters": run_qwen3_adapters, "gemma3_adapters": run_gemma3_adapters, "gemma4_adapters": run_gemma4_adapters, "gemma3n_adapters": run_gemma3n_adapters, "qwen3vl_adapters": run_qwen3vl_adapters, "pixtral_tiny_adapters": run_pixtral_tiny_adapters, "madlad_adapters": run_madlad_adapters, "generated_decoder_adapters": run_generated_decoder_adapters, "whisper_adapters": run_whisper_adapters, "flux_adapters": run_flux_adapters, "flux2_adapters": run_flux2_adapters, "zimage_adapters": run_zimage_adapters, "sd35_adapters": run_sd35_adapters, "ltxv_adapters": run_ltxv_adapters, "stable_audio_adapters": run_stable_audio_adapters, "qwen_image_adapters": run_qwen_image_adapters, "qwen3_embedding": run_qwen3_embedding, "embeddinggemma": run_embeddinggemma, "modernbert_reranker": run_modernbert_reranker, "smolvlm": run_smolvlm, "smolvlm_tokenizer": run_smolvlm_tokenizer, "qwen3vl": run_qwen3vl, "qwen3vl_embedding": run_qwen3vl_embedding, "qwen3vl_reranker": run_qwen3vl_reranker, "gguf": run_gguf, "gguf_lm": run_gguf_lm, "qwen3_moe": run_qwen3_moe, "mixtral": run_mixtral, "mamba2": run_mamba2, "mamba2_real": run_mamba2_real, "granite_hybrid": run_granite_hybrid, "granite_hybrid_moe": run_granite_hybrid_moe, "granite_hybrid_loss": run_granite_hybrid_loss, "granite_hybrid_real": run_granite_hybrid_real, "nemotron_h": run_nemotron_h, "nemotron_h_loss": run_nemotron_h_loss, "denoiser_training": run_denoiser_training, "frcrn_training": run_frcrn_training, "mossformer2_training": run_mossformer2_training, "retinaface_training": run_retinaface_training, "depth_anything_metric_training": run_depth_anything_metric_training, "siggraph17_training": run_siggraph17_training, "eccv16_training": run_eccv16_training, "rife_v4_training": run_rife_v4_training, "zero_dce_plus_training": run_zero_dce_plus_training, "nafnet_training": run_nafnet_training, "style_transfer_training": run_style_transfer_training, "adain_training": run_adain_training, "demucs_training": run_demucs_training, "htdemucs_training": run_htdemucs_training, "qwen3_loss": run_qwen3_loss, "qwen3_5_loss": run_qwen3_5_loss, "gemma3_loss": run_gemma3_loss, "nemotron_h_real": run_nemotron_h_real, "granite_speech": run_granite_speech, "granite_speech_real": run_granite_speech_real, "voxtral": run_voxtral, "voxtral_real": run_voxtral_real, "qwen2_moe": run_qwen2_moe, "gpt_oss": run_gpt_oss, "gemma4": run_gemma4, "gemma3": run_gemma3, "gemma3n": run_gemma3n, "gemma3n_conditional_real": run_gemma3n_conditional_real, "gemma3n_vision_real": run_gemma3n_vision_real, "gemma3n_audio_real": run_gemma3n_audio_real, "gemma3n_mel": run_gemma3n_mel, "gemma3_vision_real": run_gemma3_vision_real, "gemma3_conditional_real": run_gemma3_conditional_real, "shieldgemma2_real": run_shieldgemma2_real, "t5gemma2": run_t5gemma2, "t5gemma2_loss": run_t5gemma2_loss, "gemma4_moe": run_gemma4_moe, "gemma4_unified": run_gemma4_unified, "gemma4_vision": run_gemma4_vision, "gemma4_audio": run_gemma4_audio, "gemma4_mel": run_gemma4_mel, "gemma4_embedder": run_gemma4_embedder, "gemma4_audio_real": run_gemma4_audio_real, "gemma4_conditional_real": run_gemma4_conditional_real, "gemma4_vision_real": run_gemma4_vision_real, "gemma4_vision_padded_real": run_gemma4_vision_padded_real, "gemma4_conditional_budget_real": run_gemma4_conditional_budget_real, "gemma4_release_chat_real": run_gemma4_release_chat_real, "qwen3_5": run_qwen3_5, "qwen3_5_cached": run_qwen3_5_cached, "deepseek_v41_tokens": run_deepseek_v41_tokens, "deepseek_v41_quant": run_deepseek_v41_quant, "deepseek_quant": run_deepseek_quant, "gpt_oss_quant": run_gpt_oss_quant, "metricgan": run_metricgan, "cmgan": run_cmgan, "cmgan_segments": run_cmgan_segments, "sd_vae_tiled": run_sd_vae_tiled, "mpsenet_inference": run_mpsenet_inference, "frcrn": run_frcrn, "mossformer2_sr": run_mossformer2_sr, "nuwave2": run_nuwave2, "nuwave2_loss": run_nuwave2_loss, "apollo": run_apollo, "deepseek_v4": run_deepseek_v4, "hifigan": run_hifigan, "fastspeech2": run_fastspeech2, "music_vocoder": run_music_vocoder, "music_depth": run_music_depth, "music_condition": run_music_condition, "music_dit": run_music_dit, "music_ar": run_music_ar, "music_tokenizer": run_music_tokenizer,
                      "zero_dce": run_zero_dce, "style_transfer": run_style_transfer,

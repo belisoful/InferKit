@@ -148,6 +148,10 @@ struct NFKSF3DNumPyArray {
         }
     }
 
+    func doubles() throws -> [Double] {
+        descriptor == "<f8" ? elements(Double.self) : try floats().map(Double.init)
+    }
+
     func integers() throws -> [Int32] {
         switch descriptor {
         case "<i8": return elements(Int64.self).map { Int32(truncatingIfNeeded: $0) }

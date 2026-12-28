@@ -7181,6 +7181,53 @@ NFKMLXNeuralG2PFineTuneOptions *lexiconOptions = [[NFKMLXNeuralG2PFineTuneOption
 - The first two symbols are the start and end tokens. The voice's `<blank>` and `<unk>` hold those places.
 - Saved as `g2p.safetensors` in the voice's release directory, the file lets the voice read text.
 
+### Teaching the FastSpeech2 voice your own recordings
+
+The FastSpeech2 voice trains on recordings whose phonemes are aligned. Each one brings its phonemes, how many frames each lasts
+(a forced aligner measures them), and its pitch in hertz every 256 samples. The statistics directory holds `feats_stats.npz`,
+`pitch_stats.npz`, and `energy_stats.npz` from `espnet/kan-bayashi_ljspeech_conformer_fastspeech2`, which the release normalizes
+its targets with:
+
+```swift
+let net = try NFKMLXFastSpeech2.network(weightsURL: acousticURL)
+net.dropout = .reference
+let statistics = try NFKMLXFastSpeech2Statistics(directoryURL: statisticsDirectory)
+let utterances = try myRecordings.map {
+    try NFKMLXFastSpeech2.utterance(tokens: NFKMLXFastSpeech2.tokens(phonemes: $0.phonemes, vocabularyURL: vocabularyURL),
+                                    durations: $0.durations, samples: $0.samples, pitch: $0.pitch, statistics: statistics)
+}
+let sampler = NFKMLXBatchSampler(count: utterances.count, batchSize: 8, seed: 0)
+try NFKMLXFastSpeech2.fineTune(net, utterances: { sampler.indices(forStep: $0).map { utterances[$0] } }, steps: 10_000)
+try NFKMLXWeights.save(net, to: tuned)
+let voice = try NFKMLXVoice.voice(acousticURL: tuned, vocoderURL: vocoderURL, vocabularyURL: vocabularyURL)
+```
+
+From Objective-C:
+
+<!-- objc-check: given NSURL *acousticWeights; NSURL *voiceVocabulary; NSURL *voiceStatistics; NSURL *tunedVoice; NFKAudioAsset *spokenClip; NSArray<NSNumber *> *spokenDurations; NSArray<NSNumber *> *spokenPitch; -->
+```objc
+NFKMLXFastSpeech2Recording *recording =
+    [[NFKMLXFastSpeech2Recording alloc] initWithClip:spokenClip
+                                            phonemes:@[ @"HH", @"AH0", @"L", @"OW1" ]
+                                           durations:spokenDurations
+                                               pitch:spokenPitch];
+NFKMLXFastSpeech2FineTuneOptions *voiceOptions = [[NFKMLXFastSpeech2FineTuneOptions alloc] init];
+voiceOptions.warmupSteps = 400;
+[NFKMLXFastSpeech2 fineTuneWithAcousticURL:acousticWeights
+                             vocabularyURL:voiceVocabulary
+                    statisticsDirectoryURL:voiceStatistics
+                                recordings:@[ recording ]
+                                   options:voiceOptions
+                                 outputURL:tunedVoice
+                                     error:&error];
+```
+
+- The durations add up to `NFKMLXFastSpeech2.frameCount(sampleCount:)`. The last one is the closing silence, which has no
+  phoneme of its own.
+- The rate climbs for `warmupSteps` updates, 4,000 in the reference. A shorter run takes a shorter climb.
+- The released postnet scales its signal by zero, so a fine-tune of the release cannot train the postnet's convolutions. The rest of the
+  network learns the voice.
+
 ### Fine-tuning Stable Audio on your own sounds
 
 stable-audio-tools fine-tunes Stable Audio Open with LoRA: rank-8 adapters on every linear layer of the
