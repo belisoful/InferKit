@@ -251,6 +251,22 @@ final class NFKMLXLTXVideoTrainingTests: XCTestCase {
                       "a frozen layer stays put")
     }
 
+    func testAResumedRunContinuesTheDraws() throws {
+        let example = NFKMLXLTXVideoTrainingExample(
+            latents: MLXRandom.normal([18, 16], key: MLXRandom.key(1)), text: MLXRandom.normal([5, 32], key: MLXRandom.key(2)),
+            textMask: MLXArray([Float(1), 1, 1, 1, 0]), frames: 3, height: 2, width: 3)
+        try assertAResumedRunContinuesTheDraws("ltx-video") { () -> NFKMLXLTXTransformerNet in
+            NFKMLXRandom.seed(3)
+            let net = NFKMLXLTXTransformerNet(.tiny)
+            eval(net)
+            return net
+        } train: { net, checkpoint, observer in
+            try NFKMLXLTXVideoGenerator.fineTune(net, examples: { _ in [example] }, trainable: .lora(rank: 4, alpha: 4),
+                                                 learningRate: 3e-3, steps: 4, seed: 1, checkpoint: checkpoint,
+                                                 observer: observer)
+        }
+    }
+
     // The recipe's seed fixes the adapters' initialization: two runs of one network from different global random
     // states train the same adapters to the same losses.
     func testTheSeedFixesTheAdaptersWhateverTheGlobalRandomState() throws {

@@ -234,6 +234,23 @@ final class NFKMLXLTX2TrainingTests: XCTestCase {
         XCTAssertEqual(gap, 0)
     }
 
+    func testAResumedRunContinuesTheDraws() throws {
+        let example = NFKMLXLTX2TrainingExample(
+            video: MLXRandom.normal([18, 8], key: MLXRandom.key(1)), audio: MLXRandom.normal([5, 8], key: MLXRandom.key(2)),
+            text: MLXRandom.normal([4, 32], key: MLXRandom.key(3)), audioText: MLXRandom.normal([4, 16], key: MLXRandom.key(4)),
+            frames: 3, height: 2, width: 3, frameRate: 24)
+        try assertAResumedRunContinuesTheDraws("ltx2") { () -> NFKMLXLTX2TransformerNet in
+            NFKMLXRandom.seed(3)
+            let net = NFKMLXLTX2TransformerNet(Self.tinyConfiguration)
+            eval(net)
+            return net
+        } train: { net, checkpoint, observer in
+            try NFKMLXLTX2Generator.fineTune(net, examples: { _ in [example] }, trainable: .lora(rank: 4, alpha: 4),
+                                             objective: .textToVideo, learningRate: 3e-3, steps: 4, seed: 1,
+                                             checkpoint: checkpoint, observer: observer)
+        }
+    }
+
     // The video encoder the data preparation runs, through its directory loader: the posterior's moments and
     // the normalized latents the trainer stores, for a square 9-frame clip and a wide 17-frame one.
     func testLTX2VideoEncoderMatchesTheReference() throws {

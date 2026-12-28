@@ -245,6 +245,12 @@ final class NFKMLXSkyReelsV3AvatarTests: XCTestCase {
         let losses = try NFKMLXSkyReelsV3AvatarGenerator.fineTune(net, examples: { _ in [example] }, preset: preset,
                                                                   steps: 3, seed: 7)
         XCTAssertEqual(losses.count, 3)
+        try assertAResumedRunContinuesTheDraws("skyreels-v3-avatar") {
+            try NFKMLXSkyReelsV3AvatarGenerator.network(directoryURL: directory, precision: .float32)
+        } train: { net, checkpoint, observer in
+            try NFKMLXSkyReelsV3AvatarGenerator.fineTune(net, examples: { _ in [example] }, preset: preset, steps: 4, seed: 7,
+                                                         checkpoint: checkpoint, observer: observer)
+        }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("skyreels-v3-a2v-lora-\(UUID().uuidString).safetensors")
         defer { try? FileManager.default.removeItem(at: url) }

@@ -15,6 +15,7 @@ import Foundation
 import MLX
 import MLXNN
 import MLXOptimizers
+import MLXRandom
 
 /// An optimizer whose state a training checkpoint can write and a resumed run can restore.
 ///
@@ -68,26 +69,38 @@ enum NFKMLXOptimizerState {
         _ = try Self.arrays(of: optimizer)
     }
 
-    /// Writes `optimizer`'s state and the number of completed updates to `url`, through a scratch
-    /// file so a process killed mid-write leaves the previous file whole.
-    static func save(_ optimizer: Optimizer, completedSteps: Int, to url: URL) throws {
-        let arrays = try Self.arrays(of: optimizer)
+    /// Writes `optimizer`'s state, the state a seeded run draws from, and the number of completed updates to
+    /// `url`, through a scratch file so a process killed mid-write leaves the previous file whole.
+    static func save(_ optimizer: Optimizer, randomState: MLXRandom.RandomState? = nil, completedSteps: Int,
+                     to url: URL) throws {
+        var arrays = try Self.arrays(of: optimizer)
+        arrays[randomStateKey] = randomState?.innerState().first
         eval(Array(arrays.values))
         let scratch = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).safetensors")
         try MLX.save(arrays: arrays, metadata: [completedStepsKey: "\(completedSteps)"], url: scratch)
         _ = try FileManager.default.replaceItemAt(url, withItemAt: scratch)
     }
 
-    /// Reads a state file ``save(_:completedSteps:to:)`` wrote, returning its arrays and step count.
-    static func load(from url: URL) throws -> (arrays: [String: MLXArray], completedSteps: Int) {
-        let (arrays, metadata) = try loadArraysAndMetadata(url: url)
+    /// Reads a state file ``save(_:randomState:completedSteps:to:)`` wrote, returning the optimizer's arrays, the
+    /// step count, and the run's random state, which is nil in a file that holds none.
+    static func load(from url: URL) throws -> (arrays: [String: MLXArray], completedSteps: Int, randomState: MLXArray?) {
+        var (arrays, metadata) = try loadArraysAndMetadata(url: url)
         guard let steps = metadata[completedStepsKey].flatMap(Int.init) else {
             throw NFKMLXError.checkpointNotReadable("\(url.path) is not an optimizer-state file")
         }
-        return (arrays, steps)
+        let randomState = arrays.removeValue(forKey: randomStateKey)
+        return (arrays, steps, randomState)
+    }
+
+    /// Continues `randomState` from a stored state. Either is nil for a run or a file without one.
+    static func restore(_ stored: MLXArray?, into randomState: MLXRandom.RandomState?) {
+        if let stored, let randomState {
+            randomState.innerState().first?._updateInternal(stored)
+        }
     }
 
     static let completedStepsKey = "inferkit.completed_steps"
+    static let randomStateKey = "inferkit.random_state"
 }
 
 /// Per-parameter state keyed by path, shared by the resumable optimizers.

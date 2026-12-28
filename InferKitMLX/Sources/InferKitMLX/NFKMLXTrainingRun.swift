@@ -257,7 +257,6 @@ final class NFKMLXTrainingRun: @unchecked Sendable {
 
     private static let stateName = "training.safetensors"
     private static let optimizerName = "optimizer.safetensors"
-    private static let randomKey = "random"
     private static let modelPrefix = "model/"
 
     /// What a run changes in a network: the parameters it trains and every normalization's running statistics.
@@ -275,11 +274,10 @@ final class NFKMLXTrainingRun: @unchecked Sendable {
             contents: { directory, outputURL, error in
                 do {
                     try output(outputURL)
-                    var arrays = Dictionary(uniqueKeysWithValues: Self.changing(model).map { (Self.modelPrefix + $0.0, $0.1) })
-                    arrays[Self.randomKey] = randomState?.innerState().first
+                    let arrays = Dictionary(uniqueKeysWithValues: Self.changing(model).map { (Self.modelPrefix + $0.0, $0.1) })
                     eval(Array(arrays.values))
                     try MLX.save(arrays: arrays, url: directory.appendingPathComponent(Self.stateName))
-                    try NFKMLXOptimizerState.save(optimizer, completedSteps: completedSteps,
+                    try NFKMLXOptimizerState.save(optimizer, randomState: randomState, completedSteps: completedSteps,
                                                   to: directory.appendingPathComponent(Self.optimizerName))
                     if let failure = NFKMLXErrorScope.failure { throw failure }
                     return true
@@ -299,8 +297,8 @@ final class NFKMLXTrainingRun: @unchecked Sendable {
                         randomState: MLXRandom.RandomState?) throws -> Int {
         let checkpoint = try NFKTrainingCheckpoint(directoryURL: url)
         let state = try loadArrays(url: url.appendingPathComponent(Self.stateName))
-        let (moments, recorded) = try NFKMLXOptimizerState.load(from: url.appendingPathComponent(Self.optimizerName))
-        eval(Array(state.values) + Array(moments.values))
+        let (moments, recorded, random) = try NFKMLXOptimizerState.load(from: url.appendingPathComponent(Self.optimizerName))
+        eval(Array(state.values) + Array(moments.values) + (random.map { [$0] } ?? []))
         if let failure = NFKMLXErrorScope.failure { throw failure }
         let own = Self.changing(model)
         let parameters = try own.map { path, value -> (String, MLXArray) in
@@ -314,9 +312,7 @@ final class NFKMLXTrainingRun: @unchecked Sendable {
         }
         model.update(parameters: ModuleParameters.unflattened(parameters))
         try NFKMLXOptimizerState.restore(moments, into: optimizer)
-        if let randomState, let stored = state[Self.randomKey] {
-            randomState.innerState().first?._updateInternal(stored)
-        }
+        NFKMLXOptimizerState.restore(random, into: randomState)
         return checkpoint.completedSteps
     }
 

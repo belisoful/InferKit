@@ -88,6 +88,20 @@ final class NFKMLXWanTrainingTests: XCTestCase {
         }
     }
 
+    func testAResumedRunContinuesTheDraws() throws {
+        try requireMLXRuntime()
+        let examples = tinyExamples(count: 2)
+        try assertAResumedRunContinuesTheDraws("wan") { () -> NFKMLXWanTransformerNet in
+            MLXRandom.seed(7)
+            let net = NFKMLXWanTransformerNet(.tiny)
+            eval(net)
+            return net
+        } train: { net, checkpoint, observer in
+            try NFKMLXWanVideoGenerator.fineTune(net, examples: { _ in examples }, preset: .finetrainers, steps: 4, seed: 3,
+                                                 checkpoint: checkpoint, observer: observer)
+        }
+    }
+
     func testFineTuningMovesOnlyTheAdaptersAndLowersTheLoss() throws {
         try requireMLXRuntime()
         for preset in [NFKMLXWanTrainingPreset.finetrainers, .diffSynth, .musubi] {

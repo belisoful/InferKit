@@ -664,6 +664,11 @@ Runtime:
   closure that can throw, and an error it throws ends the run.
 - A FLUX 3 fine-tune draws its noise by the step's index, so a resumed run does not repeat the first steps'
   draws. A run from the first step draws what it drew before.
+- A resumed fine-tune of LTX-2, LTX-Video, SkyReels V3 avatar, Stable Audio, Wan, Wan Animate, Wan Dancer, or Wan
+  S2V continues the random draws, where it repeated the first steps' draws before. A run from the first step
+  draws what it drew before.
+- An `NFKMLXTrainingCheckpoint` with an `optimizerStateURL` also records the random state of a seeded run, so a
+  resumed run continues its dropout masks. A file written without that state still loads.
 
 #### The pronunciation model trains on your own lexicon
 

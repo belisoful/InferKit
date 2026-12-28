@@ -11,6 +11,7 @@ import XCTest
 import MLX
 import MLXNN
 import MLXOptimizers
+import MLXRandom
 @testable import InferKitMLX
 
 final class NFKMLXFineTuneTests: XCTestCase {
@@ -60,6 +61,66 @@ final class NFKMLXFineTuneTests: XCTestCase {
 
     private func trainableCount(of model: Module) -> Int {
         model.trainableParameters().flattened().reduce(0) { $0 + $1.1.size }
+    }
+
+    // MARK: Resuming
+
+    private final class DroppingHead: Module {
+
+        @ModuleInfo var head = Linear(4, 4)
+        @ModuleInfo var dropout = Dropout(p: 0.5)
+
+        func callAsFunction(_ x: MLXArray) -> MLXArray {
+            dropout(head(x))
+        }
+    }
+
+    private func train(_ net: DroppingHead, checkpoint: NFKMLXTrainingCheckpoint?,
+                       observer: NFKMLXTrainer.Observer?) throws -> [Float] {
+        try NFKMLXFineTune.run(
+            net, freezing: {}, optimizer: nil,
+            reference: { NFKMLXReferenceOptimizers.adamW(learningRate: 0.05, weightDecay: 0.01) },
+            referenceSchedule: { .constant }, steps: 4,
+            arrays: { step in [MLXArray((0 ..< 32).map { Float($0 + step) / 32 }, [8, 4])] },
+            loss: { net, arrays in (net(arrays[0]) - arrays[0]).square().mean() },
+            clipGradientNorm: nil, checkpoint: checkpoint, seed: 11, observer: observer)
+    }
+
+    private func droppingHead() -> DroppingHead {
+        MLXRandom.seed(5)
+        let net = DroppingHead()
+        eval(net)
+        return net
+    }
+
+    func testASeededRunResumedFromItsFilesContinuesItsDropoutMasks() throws {
+        try requireMLXRuntime()
+        try assertAResumedRunContinuesTheDraws("dropout", network: droppingHead, train: train)
+    }
+
+    /// The state is optional in the file, so one written without it resumes the weights and the optimizer.
+    func testAnOptimizerFileWithoutTheRandomStateStillResumes() throws {
+        try requireMLXRuntime()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("stateless-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let state = directory.appendingPathComponent("optimizer.safetensors")
+        let checkpoint = NFKMLXTrainingCheckpoint(url: directory.appendingPathComponent("weights.safetensors"), everySteps: 1,
+                                                  optimizerStateURL: state, resumes: true)
+        _ = try train(droppingHead(), checkpoint: checkpoint) { $0.index < 1 }
+
+        var (arrays, metadata) = try loadArraysAndMetadata(url: state)
+        eval(Array(arrays.values))
+        XCTAssertNotNil(arrays.removeValue(forKey: NFKMLXOptimizerState.randomStateKey), "a seeded run records its state")
+        try MLX.save(arrays: arrays, metadata: metadata, url: state)
+
+        var seen = [Int]()
+        let losses = try train(droppingHead(), checkpoint: checkpoint) {
+            seen.append($0.index)
+            return true
+        }
+        XCTAssertEqual(seen, [2, 3])
+        XCTAssertTrue(losses.allSatisfy(\.isFinite))
     }
 
     // MARK: Ordering

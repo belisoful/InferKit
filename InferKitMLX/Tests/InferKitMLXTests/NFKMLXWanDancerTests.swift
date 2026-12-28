@@ -304,6 +304,12 @@ final class NFKMLXWanDancerTests: XCTestCase {
         let net = try NFKMLXWanDancerGenerator.network(directoryURL: directory, precision: .float32)
         let losses = try NFKMLXWanDancerGenerator.fineTune(net, examples: { _ in [example] }, preset: preset, steps: 3, seed: 7)
         XCTAssertEqual(losses.count, 3)
+        try assertAResumedRunContinuesTheDraws("wan-dancer") {
+            try NFKMLXWanDancerGenerator.network(directoryURL: directory, precision: .float32)
+        } train: { net, checkpoint, observer in
+            try NFKMLXWanDancerGenerator.fineTune(net, examples: { _ in [example] }, preset: preset, steps: 4, seed: 7,
+                                                  checkpoint: checkpoint, observer: observer)
+        }
 
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("wan-dancer-lora-\(UUID().uuidString).safetensors")
         defer { try? FileManager.default.removeItem(at: url) }

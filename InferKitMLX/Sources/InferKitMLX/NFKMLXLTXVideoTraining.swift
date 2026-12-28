@@ -265,7 +265,7 @@ extension NFKMLXLTXVideoGenerator {
         checkpoint: NFKMLXTrainingCheckpoint? = nil,
         observer: NFKMLXTrainer.Observer? = nil
     ) throws -> [Float] {
-        var key = MLXRandom.key(seed)
+        var stepKeys = NFKMLXStepKeys(seed: seed, count: 3)
         var grid = (frames: 0, height: 0, width: 0, frameRate: Float(24))
         let recomputed = net.recomputesBlocksInBackward
         net.recomputesBlocksInBackward = recomputesBlocksInBackward
@@ -290,8 +290,7 @@ extension NFKMLXLTXVideoGenerator {
                     guard let first = batch.first else { return [] }
                     grid = (first.frames, first.height, first.width, first.frameRate)
                     let latents = MLX.stacked(batch.map(\.latents))
-                    let keys = MLXRandom.split(key: key, into: 3)
-                    key = keys[0]
+                    let keys = stepKeys.keys(at: step)
                     let draws = objective.draws(count: batch.count, tokens: latents.dim(1), key: keys[1])
                     return [latents, MLX.stacked(batch.map(\.text)), MLX.stacked(batch.map(\.textMask)), draws.sigma,
                             MLXRandom.normal(latents.shape, key: keys[2]), draws.conditioned]

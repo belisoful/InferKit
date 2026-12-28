@@ -27,6 +27,8 @@ What the engine owns, so that no recipe repeats it:
   answers by index; a key split serially inside the `arrays` closure repeats the first steps' draws after a
   resume. `NFKMLXTrainingEngineTests` compares a stopped and resumed run with an uninterrupted one, bit for
   bit, over a network with dropout.
+  A recipe's own test calls `assertAResumedRunContinuesTheDraws` (`NFKMLXTrainingResumeSupport.swift`), which
+  makes the same comparison through the recipe's `fineTune`.
 - **The hooks.** `NFKMLXTrainingCheckpoint.Hooks` replaces the two fixed files with the engine's directories. A
   hooked checkpoint is written after the observer sees the step, and again at the run's last step. It holds
   neither a loss scale nor a partly accumulated gradient, so the trainer refuses it with float16 or a grouping
@@ -565,7 +567,10 @@ counts below are the ledger's, over its 190 rows.
     the same checkpoint with `resumes` continues at the next update, with the schedule, the batches,
     and the observer's indices where they would have been (`testARunResumedWithItsOptimizerStateMatchesTheUninterruptedRun`).
     A weights-only checkpoint restarts Adam's moments at zero, which makes the first resumed updates
-    several times too large. mlx-swift's `OptimizerBase` keeps its state internal and unkeyed, so the
+    several times too large. The state file also holds the random state of a run seeded through
+    `NFKMLXFineTune.run(seed:)`, so dropout masks continue
+    (`testASeededRunResumedFromItsFilesContinuesItsDropoutMasks`). A recipe that passes no `seed:` draws
+    from MLX's global state, and neither this form nor the engine can resume it exactly. mlx-swift's `OptimizerBase` keeps its state internal and unkeyed, so the
     reference optimizers are the package's own: `NFKMLXAdam` and `NFKMLXSGD` compute what mlx-swift's
     `Adam`, `AdamW`, and `SGD` compute, bit for bit (`testTheResumableOptimizersComputeWhatMLXSwiftsDo`),
     and the Keras, RAdam, fairseq, and AMSGrad forms keep their state by parameter path. A

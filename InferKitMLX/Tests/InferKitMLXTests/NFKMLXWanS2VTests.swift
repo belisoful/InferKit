@@ -370,6 +370,12 @@ final class NFKMLXWanS2VTests: XCTestCase {
         let net = try NFKMLXWanS2VGenerator.network(directoryURL: directory, precision: .float32)
         let losses = try NFKMLXWanS2VGenerator.fineTune(net, examples: { _ in [example] }, preset: preset, steps: 3, seed: 7)
         XCTAssertEqual(losses.count, 3)
+        try assertAResumedRunContinuesTheDraws("wan-s2v") {
+            try NFKMLXWanS2VGenerator.network(directoryURL: directory, precision: .float32)
+        } train: { net, checkpoint, observer in
+            try NFKMLXWanS2VGenerator.fineTune(net, examples: { _ in [example] }, preset: preset, steps: 4, seed: 7,
+                                               checkpoint: checkpoint, observer: observer)
+        }
 
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("wan-s2v-lora-\(UUID().uuidString).safetensors")
         defer { try? FileManager.default.removeItem(at: url) }

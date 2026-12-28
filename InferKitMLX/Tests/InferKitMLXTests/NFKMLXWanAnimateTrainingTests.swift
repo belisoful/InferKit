@@ -50,6 +50,20 @@ final class NFKMLXWanAnimateTrainingTests: XCTestCase {
             videoFrames: 5, videoArea: 32 * 32)
     }
 
+    func testAResumedRunContinuesTheDraws() throws {
+        try requireMLXRuntime()
+        let example = tinyExample(7)
+        try assertAResumedRunContinuesTheDraws("wan-animate") { () -> NFKMLXWanAnimateNet in
+            MLXRandom.seed(3)
+            let net = NFKMLXWanAnimate.makeNet(.tiny)
+            eval(net)
+            return net
+        } train: { net, checkpoint, observer in
+            try NFKMLXWanAnimate.fineTune(net, examples: { _ in [example] }, steps: 4, seed: 1, checkpoint: checkpoint,
+                                          observer: observer)
+        }
+    }
+
     func testFineTuningMovesOnlyTheSelfAttentionAdapters() throws {
         try requireMLXRuntime()
         MLXRandom.seed(3)

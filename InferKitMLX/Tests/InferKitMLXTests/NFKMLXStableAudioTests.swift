@@ -331,6 +331,21 @@ final class NFKMLXStableAudioTests: XCTestCase {
         XCTAssertEqual(gap, 0)
     }
 
+    func testAResumedRunContinuesTheDraws() throws {
+        try requireMLXRuntime()
+        let examples = tinyExamples(count: 2, seed: 33)
+        try assertAResumedRunContinuesTheDraws("stable-audio") { () -> NFKMLXStableAudioTrainingNet in
+            MLXRandom.seed(31)
+            let net = tinyTrainingNet()
+            eval(net)
+            return net
+        } train: { net, checkpoint, observer in
+            try NFKMLXStableAudio.fineTune(net, examples: { _ in examples }, trainable: .lora(rank: 4, alpha: 4),
+                                           learningRate: 3e-3, steps: 4, seed: 37, checkpoint: checkpoint,
+                                           observer: observer)
+        }
+    }
+
     // A fine-tuned net saves as a release's `transformer/` and `projection_model/` and reloads through the
     // model's own builder to the same prediction and conditioning.
     func testAFineTunedNetRoundTripsThroughItsDirectories() throws {

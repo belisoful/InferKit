@@ -122,6 +122,8 @@ public struct NFKMLXGradientAccumulation: Sendable {
 ///   exist and continues at the next update, with the schedule, the batches, and the observer's step
 ///   indices where they would have been. The returned losses cover the resumed updates. The optimizer
 ///   must be a recipe's reference optimizer or an ``NFKMLXResumableOptimizer``.
+/// - The same file records the state a run seeded through ``NFKMLXFineTune`` draws from, so a resumed run
+///   continues its dropout masks. A run without a seed draws from MLX's global state, which no file records.
 ///
 /// Introduced in InferKit 0.4.0 (`optimizerStateURL`, `resumes`).
 public struct NFKMLXTrainingCheckpoint: Sendable {
@@ -153,7 +155,7 @@ public struct NFKMLXTrainingCheckpoint: Sendable {
 
     private(set) var hooks: Hooks?
 
-    /// The state a seeded run draws from, which the hooks save and restore.
+    /// The state a seeded run draws from, which a checkpoint that resumes saves and restores.
     var randomState: MLXRandom.RandomState?
 
     /// A checkpoint whose reads and writes are the engine's own.
@@ -186,6 +188,7 @@ public struct NFKMLXTrainingCheckpoint: Sendable {
         try NFKMLXWeights.apply(weights.arrays.map { ($0.key, $0.value) }, to: model, verifyShapes: true)
         let state = try NFKMLXOptimizerState.load(from: optimizerStateURL)
         try NFKMLXOptimizerState.restore(state.arrays, into: optimizer)
+        NFKMLXOptimizerState.restore(state.randomState, into: randomState)
         return state.completedSteps
     }
 
@@ -197,7 +200,8 @@ public struct NFKMLXTrainingCheckpoint: Sendable {
         }
         try NFKMLXWeights.save(model, to: url)
         if let optimizerStateURL {
-            try NFKMLXOptimizerState.save(optimizer, completedSteps: completedSteps, to: optimizerStateURL)
+            try NFKMLXOptimizerState.save(optimizer, randomState: randomState, completedSteps: completedSteps,
+                                           to: optimizerStateURL)
         }
     }
 }

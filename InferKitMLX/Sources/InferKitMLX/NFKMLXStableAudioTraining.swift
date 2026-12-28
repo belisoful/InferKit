@@ -215,7 +215,7 @@ extension NFKMLXStableAudio {
         checkpoint: NFKMLXTrainingCheckpoint? = nil,
         observer: NFKMLXTrainer.Observer? = nil
     ) throws -> [Float] {
-        var draws = MLXRandom.key(seed)
+        var stepKeys = NFKMLXStepKeys(seed: seed, count: 4)
         return try NFKMLXBlockedAttention.training {
             try NFKMLXFineTune.run(
                 net,
@@ -231,8 +231,7 @@ extension NFKMLXStableAudio {
                     let mask = MLX.stacked(batch.map { example in
                         MLXArray((0 ..< frames).map { Float($0 < example.validFrames ? 1 : 0) })
                     })
-                    let keys = MLXRandom.split(key: draws, into: 4)
-                    draws = keys[0]
+                    let keys = stepKeys.keys(at: step)
                     let count = batch.count
                     return [latents, mask, MLX.stacked(batch.map(\.text)), MLXArray(batch.map(\.startSeconds)),
                             MLXArray(batch.map(\.totalSeconds)), MLXRandom.normal(latents.shape, key: keys[1]),

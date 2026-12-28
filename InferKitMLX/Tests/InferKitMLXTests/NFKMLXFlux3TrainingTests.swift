@@ -192,6 +192,21 @@ final class NFKMLXFlux3TrainingTests: XCTestCase {
         XCTAssertGreaterThan(cosine(reloaded, predict(net)), 0.999999)
     }
 
+    func testAResumedRunContinuesTheDraws() throws {
+        try requireMLXRuntime()
+        let example = NFKMLXFlux3TrainingExample(latents: MLXRandom.normal([6, 8], key: MLXRandom.key(1)),
+                                                 text: MLXRandom.normal([5, 24], key: MLXRandom.key(2)), height: 2, width: 3)
+        try assertAResumedRunContinuesTheDraws("flux3") { () -> NFKMLXFlux3TransformerNet in
+            MLXRandom.seed(5)
+            let net = NFKMLXFlux3TransformerNet(baseGeometry)
+            eval(net)
+            return net
+        } train: { net, checkpoint, observer in
+            try NFKMLXFlux3.fineTune(net, examples: { _ in [example] }, steps: 4, seed: 7, checkpoint: checkpoint,
+                                     observer: observer)
+        }
+    }
+
     func testTheDistilledReleaseTakesNoRecipe() throws {
         try requireMLXRuntime()
         let distilled = NFKMLXFlux3TransformerNet(.tiny)

@@ -168,7 +168,7 @@ extension NFKMLXWanAnimate {
         let recomputed = net.recomputesBlocksInBackward
         net.recomputesBlocksInBackward = recomputesBlocksInBackward
         defer { net.recomputesBlocksInBackward = recomputed }
-        var key = MLXRandom.key(seed)
+        var stepKeys = NFKMLXStepKeys(seed: seed, count: 3)
         var batch = [NFKMLXWanAnimateTrainingExample]()
         var draws = [NFKMLXWanTrainingDraw]()
         let objective = preset.objective
@@ -189,8 +189,7 @@ extension NFKMLXWanAnimate {
                 steps: steps,
                 arrays: { step in
                     batch = examples(step)
-                    let keys = MLXRandom.split(key: key, into: 3)
-                    key = keys[0]
+                    let keys = stepKeys.keys(at: step)
                     draws = objective.sampler.raw(count: batch.count, key: keys[1]).map {
                         objective.sampler.draw($0, weighting: objective.weighting, dtype: dtype)
                     }
