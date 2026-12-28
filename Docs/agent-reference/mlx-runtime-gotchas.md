@@ -677,12 +677,20 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
     to 9.31e-6, nemotron-nano-9b 9.53e-5 to 1.06e-4, granite-h1b 4.82e-5 to 4.94e-5, nemotron-asr 2.63e-4 to 1.82e-4,
     qwen3.5-4b 2.97e-5 to 2.16e-5, qwen4-exp-cut2 6.91e-5 to 5.51e-5. MLX's own 128-tap convolution gradient went from
     cosine 0.880444 to 0.9999999999987 (#4750).
-    These come from the bf16 parity class alone. `Docs/model-parity.md`'s half-precision table states the 0.33.1 figures.
-  - **The whole check against the last one on core 0.32.2 (2026-12-27).** Of 12,798 printed lines matched one to one,
-    2,676 moved, 2,313 of them cosines. Where a cosine's distance from 1 more than doubled, that distance is at most
-    5e-7. The earlier check ran on an older main, so part of the movement can come from commits in between. The other
-    tables of `Docs/model-parity.md` keep the figures of their own runs. pplx-decider-flash's largest probability gap at bf16 went
-    from 0.0040 to 0.0121, inside the 0.013 its row states, and its six decisions are the same.
+    These come from the bf16 parity class alone. `Docs/model-parity.md`'s half-precision table states
+    the figures of the pinned commit, `5062160`, two commits after 0.33.1. The summaries above read the same on it.
+  - **nemotron-3-nano-4b's shift accumulates over the layers.** Run alone on the reference's input, 38 of its 42 layers
+    print the same figures on both versions, and the other four (0, 7, 11, and 16) move by at most 2.5 %. End to end,
+    the distance from float32 separates gradually, 1.17e-5 to 1.31e-5 after layer 31 and 1.06e-4 to 2.09e-4 after layer 41.
+    The logits pass the reference's own distance (4.168e-5) and come closer to the bf16 reference, 5.57e-5 to 4.10e-5.
+    The test holds the last state and the logits to twice the reference's own distance. The last state now sits at 1.84
+    times it, where it sat at 0.93, and the logits at 1.13.
+  - **The whole check against the last one on core 0.32.2 (2026-12-27).** The new side ran on `5062160`. Of 12,798
+    printed lines matched one to one, 2,676 moved, 2,313 of them cosines. Where a cosine's distance from 1 more than
+    doubled, that distance is at most 5e-7. The earlier check ran on an older main, so part of the movement can come
+    from commits in between. The other tables of `Docs/model-parity.md` keep the figures of their own runs.
+    pplx-decider-flash's largest probability gap at bf16 went from 0.0040 to 0.0121, inside the 0.013 its row states,
+    and its six decisions are the same.
 
 - **A gradient never takes MLX's fused attention (2026-12-26).** From core 0.32.4 MLX differentiates
   `scaledDotProductAttention` with kernels of its own. Core 0.32.5's have four faults:
