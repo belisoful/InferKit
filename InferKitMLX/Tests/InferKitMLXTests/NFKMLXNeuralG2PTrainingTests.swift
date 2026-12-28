@@ -161,7 +161,7 @@ final class NFKMLXNeuralG2PTrainingTests: XCTestCase {
         }, steps: 4, observer: { _ in steps += 1; return true })) { error in
             XCTAssertTrue("\(error)".contains("zoo"), "\(error)")
         }
-        XCTAssertLessThan(steps, 3)
+        XCTAssertEqual(steps, 1, "a bad batch trains nothing")
     }
 
     // The Objective-C entry at the release configuration: a file in, a file out, and the factory that reads it.

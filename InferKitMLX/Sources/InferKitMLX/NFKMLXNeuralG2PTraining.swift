@@ -117,37 +117,22 @@ extension NFKMLXNeuralG2P {
         precision: NFKMLXTrainingPrecision = .float32, learningRateSchedule: NFKMLXLearningRateSchedule? = nil,
         checkpoint: NFKMLXTrainingCheckpoint? = nil, observer: NFKMLXTrainer.Observer? = nil
     ) throws -> [Float] {
-        var latest = try g2p.batch(pronunciations(0))
-        // The trainer's batches cannot throw, so a bad one ends the run and is reported after it.
-        var failure: Error?
-        let losses = try NFKMLXFineTune.run(
+        let first = try g2p.batch(pronunciations(0))
+        return try NFKMLXFineTune.run(
             g2p.model,
             freezing: { g2p.model.unfreeze() },
             optimizer: optimizer,
             reference: { NFKMLXAdam(learningRate: learningRate) },
             referenceSchedule: { .linearWithWarmup(steps: steps, warmupSteps: steps / 10) },
             steps: steps,
-            arrays: { index in
-                if index > 0, failure == nil {
-                    do {
-                        latest = try g2p.batch(pronunciations(index))
-                    } catch {
-                        failure = error
-                    }
-                }
-                return latest
-            },
+            arrays: { index in index == 0 ? first : try g2p.batch(pronunciations(index)) },
             loss: { net, arrays in
                 NFKMLXNeuralG2PObjective.loss(logits: net.logits(graphemes: arrays[0], mask: arrays[1], phonemes: arrays[2]),
                                               targets: arrays[3], mask: arrays[4])
             },
             clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps, precision: precision,
             learningRateSchedule: learningRateSchedule, checkpoint: checkpoint,
-            observer: { step in failure == nil && (observer?(step) ?? true) })
-        if let failure {
-            throw failure
-        }
-        return losses
+            observer: observer)
     }
 
     /// Words and phonemes as the network reads them: the letters and which are letters, the phonemes behind the start token, and

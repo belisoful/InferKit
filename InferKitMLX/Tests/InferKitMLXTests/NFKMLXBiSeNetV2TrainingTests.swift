@@ -246,6 +246,11 @@ final class NFKMLXBiSeNetV2TrainingTests: XCTestCase {
                              "one image")
         XCTAssertThrowsError(try NFKMLXBiSeNetV2.fineTune(NFKMLXBiSeNetV2.makeNet(), examples: { _ in item }, steps: 1),
                              "no auxiliary heads")
+        var steps = 0
+        XCTAssertThrowsError(try NFKMLXBiSeNetV2.fineTune(net, examples: { step in
+            step == 0 ? item : (item.images[0 ..< 1], item.labels[0 ..< 1])
+        }, trainable: .heads, steps: 3, observer: { _ in steps += 1; return true }))
+        XCTAssertEqual(steps, 1, "a bad batch trains nothing")
     }
 
     // MARK: - Training

@@ -239,10 +239,8 @@ extension NFKMLXBiSeNetV2 {
             throw NFKMLXError.unsupportedConfiguration("a BiSeNetV2 without its auxiliary heads does not train; build it with "
                                                       + "network(weightsURL:classCount:)")
         }
-        var latest = try read(0)
-        // The trainer's batches cannot throw, so a bad one ends the run and is reported after it.
-        var failure: Error?
-        let losses = try NFKMLXFineTune.run(
+        let first = try read(0)
+        return try NFKMLXFineTune.run(
             net,
             freezing: {
                 net.unfreeze()
@@ -255,27 +253,14 @@ extension NFKMLXBiSeNetV2 {
             reference: { referenceOptimizer(for: net, learningRate: learningRate) },
             referenceSchedule: { .exponentialWarmupPoly(steps: steps, power: 0.9, warmupSteps: 1000, warmupRatio: 0.1) },
             steps: steps,
-            arrays: { step in
-                if step > 0, failure == nil {
-                    do {
-                        latest = try read(step)
-                    } catch {
-                        failure = error
-                    }
-                }
-                return latest
-            },
+            arrays: { step in step == 0 ? first : try read(step) },
             loss: { net, arrays in
                 let logits = net.trainingLogits(arrays[0])
                 return objective.loss(logits: logits.main, auxiliaryLogits: logits.auxiliary, labels: arrays[1])
             },
             clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps, precision: precision,
             learningRateSchedule: learningRateSchedule, checkpoint: checkpoint, seed: seed,
-            observer: { step in failure == nil && (observer?(step) ?? true) })
-        if let failure {
-            throw failure
-        }
-        return losses
+            observer: observer)
     }
 
     /// The rate's multiple and the weight decay `get_params` and `set_optimizer` give a parameter.
