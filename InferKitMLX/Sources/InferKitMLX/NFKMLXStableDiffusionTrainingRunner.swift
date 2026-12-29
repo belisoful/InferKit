@@ -35,6 +35,12 @@ public final class NFKMLXTrainingSettingKey: NSObject {
     @objc public static let contextLength = "NFKMLXTrainingContextLength"
     /// How many batches each update averages (`NSNumber`).
     @objc public static let accumulationSteps = "NFKMLXTrainingAccumulationSteps"
+    /// The weight on a relevant pair; 0 takes the irrelevant pairs per relevant one (`NSNumber`).
+    @objc public static let positiveWeight = "NFKMLXTrainingPositiveWeight"
+    /// The tokens above which an example is cut (`NSNumber`).
+    @objc public static let maximumTokens = "NFKMLXTrainingMaximumTokens"
+    /// Whether the backward pass holds one block's activations at a time (`NSNumber`, a boolean).
+    @objc public static let recomputesBlocks = "NFKMLXTrainingRecomputesBlocks"
 }
 
 /// The peaks a recipe's runs were recorded at, batch size 1 and rank 4, at two resolutions.

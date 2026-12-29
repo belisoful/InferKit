@@ -6410,6 +6410,11 @@ NSArray<NSNumber *> *losses = [ranker fineTuneWithQueries:queries
 - `trainable: .head` trains the prediction head alone, which takes the least memory and suits a few hundred pairs.
 - `recomputesBlocksInBackward` holds one encoder block's activations at a time, for long documents.
 - `maximumTokens` cuts the longer side of a long pair, as the release's tokenizer cuts it.
+- `NFKMLXTrainingEngine` runs the same recipe as `gte-reranker-modernbert-base/full`, with progress, checkpoints, and resuming. An
+  item holds a query under `NFKInputPrompt`, its documents under `NFKInputDocuments`, and one label for each document under
+  `NFKMLXRerankKey.scores` in `NFKOutputStructured`. The output takes the place of `model.safetensors` in a copy of the release
+  directory. There a pair is cut to 512 tokens unless the setting says otherwise: 8 such pairs peak at 10.42 GB, and 8 pairs of
+  2,048 tokens take more than 27 GB. Recomputing blocks holds 2 pairs of 2,048 tokens in 4.89 GB, against 17.78 GB.
 
 ### LoRA, for models with no small head to train
 

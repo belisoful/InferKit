@@ -57,6 +57,17 @@ What the engine owns, so that no recipe repeats it:
   itself, one layer at a time (`NFKMLXStableDiffusionTrainingRunner.halve`), and trains the same numbers:
   3.90 GB at 512 pixels. Its steps take 1.4 to 1.5 times as long as float32's on an M1 Max (2.1 s and 1.5 s at 512
   pixels, 8.5 s and 5.7 s at 768). The cause is not known.
+- **Text length and memory.** The ModernBERT recipe cuts a pair to 512 tokens by default, where the reference reads 8,192:
+  8 pairs of 512 tokens peak at 10.42 GB, and 8 pairs of 2,048 tokens pass 27 GB within the first steps. One pair of 2,048
+  tokens takes 9.95 GB, two take 17.78 GB, and two with recomputed blocks 4.89 GB for steps a quarter longer. The direct call
+  (`NFKMLXModernBERTFineTuneOptions`) keeps the reference's 8,192.
+- **Resuming, and what repeats.** MLX's backward for an indexed read and for a strided view is a scatter-add, which the
+  GPU commits in no fixed order, so a gradient through a repeated token's embedding or an overlapping pooling differs
+  in its last digit from run to run. Two uninterrupted runs then differ, and a test that compares a resumed run's
+  weights with a whole run's fails without a fault in resuming. `assertRestoringIsExact` compares a checkpoint with
+  what a fresh network and optimizer hold after restoring it, byte for byte, and `assertResumingContinues` compares
+  the first loss, the rates, and which modules change; both are in `NFKMLXTrainingRestoreProbe.swift`. A recipe that
+  can train its heads alone keeps the comparison of finished runs over those.
 - **What recipes share.** `NFKMLXTrainingRecipeSupport.swift` describes the settings nearly every run takes, and finds
   the weights file of a model whose release is one file, given as the file or its folder.
 - **Items.** The encoded items sit in the temporary directory, one file each, and go when the run ends. A recipe whose
