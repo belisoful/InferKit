@@ -154,7 +154,9 @@ public final class NFKMLXStableFast3DBackend: NSObject, NFKInferenceBackend {
         NFKMLXRunScope.submit { try self.runInference(for: request) }
     }
 
-    static func options(from request: NFKInferenceRequest) throws -> NFKMLXStableFast3DOptions {
+    /// The run's options from `request`, its foreground ratio held to `foregroundRatios`.
+    static func options(from request: NFKInferenceRequest,
+                        foregroundRatios: ClosedRange<Double> = NFKObject3DFraming.ratios) throws -> NFKMLXStableFast3DOptions {
         var options = NFKMLXStableFast3DOptions.default
         func number(_ key: String, in range: ClosedRange<Double>? = nil) throws -> NSNumber? {
             try NFKObject3DParameters.number(key, of: request, in: range)
@@ -163,7 +165,7 @@ public final class NFKMLXStableFast3DBackend: NSObject, NFKInferenceBackend {
             options.textureResolution = min(8192, max(16, value.intValue))
         }
         if let value = try number(NFKMLXStableFast3DParameterKey.threshold) { options.threshold = value.floatValue }
-        if let value = try number(NFKMLXStableFast3DParameterKey.foregroundRatio, in: NFKObject3DFraming.ratios) {
+        if let value = try number(NFKMLXStableFast3DParameterKey.foregroundRatio, in: foregroundRatios) {
             options.foregroundRatio = value.doubleValue
         }
         if let value = request.parameter(forKey: NFKMLXStableFast3DParameterKey.textureFormat) {
@@ -478,12 +480,20 @@ public final class NFKMLXStableFast3D: NSObject {
     /// are the float64 values truncated toward zero. An image whose alpha is everywhere opaque is returned
     /// as it is, and `prepare_image` stretches it to the square.
     static func frame(rgba: [UInt8], width: Int, height: Int, foregroundRatio: Double) -> (pixels: [UInt8], width: Int, height: Int) {
+        cropped(rgba: rgba, width: width, height: height) { $0 / foregroundRatio }
+    }
+
+    /// The crop both demos frame with: the box of the pixels with alpha, a square whose side `side` gives
+    /// in float64 from the box's longer side, around the box's center, with transparent black outside the
+    /// image. An image whose alpha is everywhere opaque is returned as it is.
+    static func cropped(rgba: [UInt8], width: Int, height: Int,
+                        side sideOf: (Double) -> Double) -> (pixels: [UInt8], width: Int, height: Int) {
         guard let box = alphaBox(rgba: rgba, width: width, height: height) else {
             return (rgba, width, height)
         }
         let boxHeight = Double(box.maxY - box.minY), boxWidth = Double(box.maxX - box.minX)
         let centerY = Double(box.minY + box.maxY) / 2, centerX = Double(box.minX + box.maxX) / 2
-        let scale = max(boxHeight, boxWidth) / foregroundRatio
+        let scale = sideOf(max(boxHeight, boxWidth))
         let top = Int(centerY - scale / 2), left = Int(centerX - scale / 2)
         let side = max(1, Int(scale))
         var out = [UInt8](repeating: 0, count: side * side * 4)
@@ -500,9 +510,9 @@ public final class NFKMLXStableFast3D: NSObject {
         return (out, side, side)
     }
 
-    /// The first and last row and column of the pixels with alpha, or nil for an image ``frame(rgba:width:height:foregroundRatio:)``
+    /// The first and last row and column of the pixels with alpha, or nil for an image ``cropped(rgba:width:height:side:)``
     /// returns as it is: one whose alpha is everywhere opaque, or everywhere zero.
-    private static func alphaBox(rgba: [UInt8], width: Int, height: Int) -> (minX: Int, minY: Int, maxX: Int, maxY: Int)? {
+    static func alphaBox(rgba: [UInt8], width: Int, height: Int) -> (minX: Int, minY: Int, maxX: Int, maxY: Int)? {
         var minY = height, maxY = -1, minX = width, maxX = -1
         var opaque = true
         for y in 0 ..< height {
@@ -519,9 +529,12 @@ public final class NFKMLXStableFast3D: NSObject {
 
     /// Refuses a ratio ``NFKObject3DFraming`` does not take for the image's object.
     static func verifyFraming(rgba: [UInt8], width: Int, height: Int, foregroundRatio: Double) throws {
-        let box = alphaBox(rgba: rgba, width: width, height: height)
-        let objectSide = box.map { max($0.maxY - $0.minY, $0.maxX - $0.minX) } ?? 0
-        try NFKObject3DFraming.verify(ratio: foregroundRatio, objectSide: objectSide)
+        try NFKObject3DFraming.verify(ratio: foregroundRatio, objectSide: objectSide(rgba: rgba, width: width, height: height))
+    }
+
+    /// The longer side of the box of the pixels with alpha, or 0 for an image the framing returns as it is.
+    static func objectSide(rgba: [UInt8], width: Int, height: Int) -> Int {
+        alphaBox(rgba: rgba, width: width, height: height).map { max($0.maxY - $0.minY, $0.maxX - $0.minX) } ?? 0
     }
 
     /// Pillow's `Image.resize` of an RGBA image with its default filter, bicubic: the image converted to
@@ -609,7 +622,7 @@ public final class NFKMLXStableFast3D: NSObject {
 }
 
 /// A completion handler carried into the detached task that downloads and builds.
-private final class NFKSF3DCompletion: @unchecked Sendable {
+final class NFKSF3DCompletion: @unchecked Sendable {
     let handler: ((any NFKInferenceBackend)?, Error?) -> Void
     init(_ handler: @escaping ((any NFKInferenceBackend)?, Error?) -> Void) { self.handler = handler }
     func call(_ backend: (any NFKInferenceBackend)?, _ error: Error?) { handler(backend, error) }

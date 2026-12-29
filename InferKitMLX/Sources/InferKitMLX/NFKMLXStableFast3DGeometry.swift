@@ -418,6 +418,20 @@ func NFKSF3DVertexTangents(positions: [Float], normals: [Float], faces: [UInt32]
 
 // MARK: - The box unwrapper
 
+/// How `_handle_remaining_uvs` pads the faces no slice holds: each cell's coordinates scaled by
+/// `1 − padding · cells · paddingScale` and shifted by `padding · cells · paddingShift`, each face's span
+/// first raised to 1.5 cells where `clipsSpan`.
+struct NFKSF3DRemainingIslands: Sendable, Equatable {
+    let paddingScale: Double
+    let paddingShift: Double
+    let clipsSpan: Bool
+
+    /// Stable Fast 3D's unwrapper.
+    static let stableFast3D = NFKSF3DRemainingIslands(paddingScale: 0.5, paddingShift: 0.25, clipsSpan: true)
+    /// SPAR3D's unwrapper.
+    static let spar3D = NFKSF3DRemainingIslands(paddingScale: 0.25, paddingShift: 0.125, clipsSpan: false)
+}
+
 /// The unwrapper of `uv_unwrapper.Unwrapper`: the mesh aligned to its principal axes, each face
 /// box-projected onto the cube face its averaged normal points to, each cube face's charts rotated to a
 /// common tangent direction, overlapping faces moved to second and third slots, and every slot packed
@@ -426,12 +440,13 @@ enum NFKSF3DUnwrapper {
 
     /// The texture coordinates of every face corner, two floats a corner, for the welded mesh `positions`
     /// `[N·3]` with unit `normals` and `faces`. `padding` is the islands' margin (the release's 0.02).
-    static func unwrap(positions: [Float], normals: [Float], faces: [UInt32], padding: Double) throws -> [Float] {
+    static func unwrap(positions: [Float], normals: [Float], faces: [UInt32], padding: Double,
+                       remaining: NFKSF3DRemainingIslands = .stableFast3D) throws -> [Float] {
         let (aligned, alignedNormals) = try alignedToPrincipalAxes(positions: positions, normals: normals)
         let (boxUV, index) = boxProjection(positions: aligned, normals: alignedNormals, faces: faces)
         let rotated = try rotatedSlices(positions: aligned, normals: alignedNormals, faces: faces, uv: boxUV, index: index)
         let atlas = atlasIndices(positions: aligned, faces: faces, uv: rotated, index: index)
-        return placed(uv: rotated, atlas: atlas, padding: padding)
+        return placed(uv: rotated, atlas: atlas, padding: padding, remaining: remaining)
     }
 
     /// torch's seed-0 `randn(3, 2)`: `_align_mesh_with_main_axis` reseeds before `pca_lowrank` draws its
@@ -712,7 +727,7 @@ enum NFKSF3DUnwrapper {
     /// `_find_slice_offset_and_scale` and `_distribute_individual_uvs_in_atlas`: the first slots fill a
     /// 3 × 2 grid of thirds, the second slots a 3 × 2 grid of sixths in the lower third's left half, and the
     /// third slot's faces each a cell of a grid over the lower third's right half.
-    static func placed(uv: [Float], atlas: [Int], padding: Double) -> [Float] {
+    static func placed(uv: [Float], atlas: [Int], padding: Double, remaining placement: NFKSF3DRemainingIslands = .stableFast3D) -> [Float] {
         // Each coefficient folds the Python float padding in float64 before the float32 tensor op.
         let slotScale = Float(1 - 2 * padding), slotShift = Float(padding)
         let cellScale = Float(1 - 2 * padding * 0.5), cellShift = Float(padding * 0.5)
@@ -751,9 +766,11 @@ enum NFKSF3DUnwrapper {
             let columns = Int((0.5 * multiplier).rounded(.up))
             let rowCount = Int((Double(remaining.count) / Double(columns)).rounded(.up))
             let width = 1 / Double(columns), height = 1 / Double(rowCount)
-            let clip = Float(min(width, height) * 1.5)
-            let columnScale = Float(1 - padding * Double(columns) * 0.5), columnShift = Float(padding * Double(columns) * 0.25)
-            let rowScale = Float(1 - padding * Double(rowCount) * 0.5), rowShift = Float(padding * Double(rowCount) * 0.25)
+            // SPAR3D's unwrapper divides by the span alone, so a face flat along an axis reads 0 / 0 there.
+            let clip = placement.clipsSpan ? Float(min(width, height) * 1.5) : -Float.infinity
+            let (scale, shift) = (placement.paddingScale, placement.paddingShift)
+            let columnScale = Float(1 - padding * Double(columns) * scale), columnShift = Float(padding * Double(columns) * shift)
+            let rowScale = Float(1 - padding * Double(rowCount) * scale), rowShift = Float(padding * Double(rowCount) * shift)
             for (cell, face) in remaining.enumerated() {
                 let us = (0 ..< 3).map { u[face * 3 + $0] }, vs = (0 ..< 3).map { v[face * 3 + $0] }
                 let uLow = us.min()!, uSpan = max(us.max()! - uLow, clip)
@@ -1585,10 +1602,18 @@ protocol NFKSF3DFields {
     func surface(_ points: [Float]) throws -> (albedo: [Float], normal: [Float])
 }
 
+/// A network whose triplane heads give the surface fields at world positions `[M, 3]`.
+protocol NFKSF3DFieldDecoder {
+    func geometry(_ positions: MLXArray, sceneCode: MLXArray) -> (density: MLXArray, vertexOffset: MLXArray)
+    func surface(_ positions: MLXArray, sceneCode: MLXArray) -> (albedo: MLXArray, normal: MLXArray)
+}
+
+extension NFKMLXStableFast3DNet: NFKSF3DFieldDecoder {}
+
 /// The MLX network's fields at one scene code `[3, side, side, planeChannels]`, decoded on the GPU in
 /// chunks.
 struct NFKSF3DNetworkFields: NFKSF3DFields {
-    let net: NFKMLXStableFast3DNet
+    let net: any NFKSF3DFieldDecoder
     let sceneCode: MLXArray
 
     private func decoded(_ points: [Float], _ decode: (MLXArray) -> (MLXArray, MLXArray)) -> ([Float], [Float]) {
@@ -1648,18 +1673,42 @@ public enum NFKMLXStableFast3DGeometry {
 
     static func mesh(fields: any NFKSF3DFields, configuration: NFKMLXStableFast3DConfiguration, grid: NFKMLXTetrahedralGrid,
                      roughness: Float, metallic: Float, options: NFKMLXStableFast3DOptions) throws -> NFKMesh {
+        try finished(try baked(fields: fields, configuration: configuration, grid: grid, options: options),
+                     roughness: roughness, metallic: metallic)
+    }
+
+    /// The split mesh and its two textures, before the material's factors; nil where the surface is empty.
+    struct Baked {
+        let split: Split
+        let albedo: NFKMeshTexture
+        let normal: NFKMeshTexture
+    }
+
+    /// The fields' surface, unwrapped, split, and baked: every stage that reads the fields.
+    static func baked(fields: any NFKSF3DFields, configuration: NFKMLXStableFast3DConfiguration, grid: NFKMLXTetrahedralGrid,
+                      options: NFKMLXStableFast3DOptions) throws -> Baked? {
         let surface = try extractedSurface(fields: fields, configuration: configuration, grid: grid, threshold: options.threshold)
         guard !surface.faces.isEmpty else {
-            return try NFKMesh(positions: Data(), normals: nil, colors: nil, textureCoordinates: nil, indices: Data())
+            return nil
         }
         let normals = NFKSF3DVertexNormals(positions: surface.positions, faces: surface.faces)
-        let cornerUV = try NFKSF3DUnwrapper.unwrap(positions: surface.positions, normals: normals, faces: surface.faces, padding: 0.02)
+        let cornerUV = try NFKSF3DUnwrapper.unwrap(positions: surface.positions, normals: normals, faces: surface.faces, padding: 0.02,
+                                                   remaining: configuration.remainingIslands)
         let split = splitMesh(positions: surface.positions, faces: surface.faces, cornerUV: cornerUV)
         let textures = try bakedTextures(split: split, fields: fields, options: options)
-        let material = try NFKMeshMaterial(baseColorTexture: textures.albedo, normalTexture: textures.normal,
+        return Baked(split: split, albedo: textures.albedo, normal: textures.normal)
+    }
+
+    /// The exported mesh of a bake with the material's roughness and metalness, each clamped to 0...1; an
+    /// empty mesh for an empty surface.
+    static func finished(_ baked: Baked?, roughness: Float, metallic: Float) throws -> NFKMesh {
+        guard let baked else {
+            return try NFKMesh(positions: Data(), normals: nil, colors: nil, textureCoordinates: nil, indices: Data())
+        }
+        let material = try NFKMeshMaterial(baseColorTexture: baked.albedo, normalTexture: baked.normal,
                                            metallicRoughnessTexture: nil, baseColorFactor: nil,
                                            metallicFactor: min(max(metallic, 0), 1), roughnessFactor: min(max(roughness, 0), 1))
-        return try exported(split: split, material: material)
+        return try exported(split: baked.split, material: material)
     }
 
     /// The deformed grid's marching-tetrahedra surface in the reference's frame: positions three floats a

@@ -66,10 +66,18 @@ public struct NFKMLXStableFast3DConfiguration: Sendable {
     public var gridResolution: Int = 160
     /// The density the surface is drawn at.
     public var threshold: Float = 10
+    /// The density head's output bias, added before its exponential: `out_bias` in the release's decoder
+    /// configuration.
+    public var densityBias: Float = -1
     public var fieldOfViewDegrees: Double = 40
+    /// The conditioning camera's field of view in radians, read in place of `fieldOfViewDegrees` when set.
+    /// SPAR3D states its camera in radians.
+    public var fieldOfViewRadians: Double? = nil
     public var cameraDistance: Float = 1.6
     /// The gray the conditioning image is composited on.
     public var background: Float = 0.5
+    /// How the unwrapper places the faces no slice holds.
+    var remainingIslands: NFKSF3DRemainingIslands = .stableFast3D
 
     public init() {}
 
@@ -88,7 +96,7 @@ public struct NFKMLXStableFast3DConfiguration: Sendable {
         // `get_intrinsic_from_fov` computes the focal length in float64 and stores it in a float32 matrix,
         // which `create_intrinsic_from_fov_deg` then divides by the side in float32.
         let side = Float(imageSize)
-        let fieldOfView = fieldOfViewDegrees * (Double.pi / 180)                             // `np.deg2rad`
+        let fieldOfView = fieldOfViewRadians ?? fieldOfViewDegrees * (Double.pi / 180)       // `np.deg2rad`
         let focal = Float(0.5 * Double(imageSize) / tan(0.5 * fieldOfView))
         let center = side / 2
         return cameraToWorld + [focal / side, 0, center / side, 0, focal / side, center / side, 0, 0, 1]
@@ -535,15 +543,17 @@ final class NFKSF3DBetaHead: Module {
     @ModuleInfo(key: "alpha") var alpha: [Module]
     @ModuleInfo(key: "beta") var beta: [Module]
 
-    init(width: Int, hidden: Int) {
-        _shared.wrappedValue = (0 ..< hidden).flatMap { _ in [NFKTrainingLinear(width, width), NFKTripoPlaceholder()] as [Module] }
+    /// A head over `inputs`-wide image features whose layers are `width` wide.
+    init(inputs: Int, width: Int, hidden: Int) {
+        _shared.wrappedValue = (0 ..< hidden).flatMap { index in
+            [NFKTrainingLinear(index == 0 ? inputs : width, width), NFKTripoPlaceholder()] as [Module]
+        }
         _alpha.wrappedValue = [NFKTrainingLinear(width, width), NFKTripoPlaceholder(), NFKTrainingLinear(width, 1)]
         _beta.wrappedValue = [NFKTrainingLinear(width, width), NFKTripoPlaceholder(), NFKTrainingLinear(width, 1)]
     }
 
-    /// The beta distribution's mode `[N]` for features `[N, width]`: torch's `Beta.mode` with each
-    /// concentration `softplus(branch + bias)`.
-    func mode(_ features: MLXArray, bias: Float) -> MLXArray {
+    /// The beta distribution's concentrations `[N]` for features `[N, inputs]`, each `softplus(branch + bias)`.
+    func concentrations(_ features: MLXArray, bias: Float) -> (alpha: MLXArray, beta: MLXArray) {
         // The shared stack is ReLU after every layer, its last one included.
         var h = features
         for module in shared {
@@ -553,6 +563,12 @@ final class NFKSF3DBetaHead: Module {
         }
         let a = NFKMLXStableFast3D.softplus(NFKSF3DLayers.run(alpha, h, activation: relu)[0..., 0] + bias)
         let b = NFKMLXStableFast3D.softplus(NFKSF3DLayers.run(beta, h, activation: relu)[0..., 0] + bias)
+        return (a, b)
+    }
+
+    /// The beta distribution's mode `[N]`: torch's `Beta.mode`.
+    func mode(_ features: MLXArray, bias: Float) -> MLXArray {
+        let (a, b) = concentrations(features, bias: bias)
         return NFKMLXStableFast3D.betaMode(alpha: a, beta: b)
     }
 
@@ -576,8 +592,11 @@ final class NFKSF3DBetaHeads: Module {
     @ModuleInfo(key: "metallic") var metallic: NFKSF3DBetaHead
 
     init(_ configuration: NFKMLXStableFast3DConfiguration) {
-        _roughness.wrappedValue = NFKSF3DBetaHead(width: configuration.estimatorWidth, hidden: configuration.estimatorHiddenLayers)
-        _metallic.wrappedValue = NFKSF3DBetaHead(width: configuration.estimatorWidth, hidden: configuration.estimatorHiddenLayers)
+        let inputs = configuration.clip.embedDimensions
+        _roughness.wrappedValue = NFKSF3DBetaHead(inputs: inputs, width: configuration.estimatorWidth,
+                                                  hidden: configuration.estimatorHiddenLayers)
+        _metallic.wrappedValue = NFKSF3DBetaHead(inputs: inputs, width: configuration.estimatorWidth,
+                                                 hidden: configuration.estimatorHiddenLayers)
     }
 }
 
@@ -700,38 +719,18 @@ public final class NFKMLXStableFast3DNet: Module {
     /// `query_triplane`: each plane is read at the pair of coordinates it spans (xy, xz, yz) with
     /// `grid_sample(align_corners: true)` and zero padding.
     public func planeFeatures(_ positions: MLXArray, sceneCode: MLXArray) -> MLXArray {
-        let radius = configuration.radius
-        // `scale_tensor(positions, (-radius, radius), (-1, 1))`.
-        let normalized = (positions - (-radius)) / (radius - (-radius)) * Float(2) + Float(-1)
-        let side = sceneCode.dim(1)
-        let channels = sceneCode.dim(3)
-        let flat = sceneCode.reshaped([3, side * side, channels])
-        let pairs: [(Int, Int)] = [(0, 1), (0, 2), (1, 2)]                               // (width axis, height axis)
-        var samples = [MLXArray]()
-        for (plane, pair) in pairs.enumerated() {
-            let x = (normalized[0..., pair.0] + 1) / 2 * Float(side - 1)
-            let y = (normalized[0..., pair.1] + 1) / 2 * Float(side - 1)
-            samples.append(NFKMLXTripoSR.bilinearSample(flat[plane], sampleY: y, sampleX: x, height: side, width: side))
-        }
-        return concatenated(samples, axis: -1)
+        NFKSF3DTriplaneReading.planeFeatures(positions, sceneCode: sceneCode, radius: configuration.radius)
     }
 
     /// The density (after its exponential) and the vertex offset at `positions` `[M, 3]`.
     public func geometry(_ positions: MLXArray, sceneCode: MLXArray) -> (density: MLXArray, vertexOffset: MLXArray) {
-        let features = planeFeatures(positions, sceneCode: sceneCode)
-        let heads = decoder.heads
-        // `trunc_exp` is an exponential in the forward; the truncation is its gradient's.
-        let density = exp(NFKSF3DLayers.run(heads.density, features, activation: silu)[0..., 0] + Float(-1))
-        return (density, NFKSF3DLayers.run(heads.vertexOffset, features, activation: silu))
+        NFKSF3DTriplaneReading.geometry(planeFeatures(positions, sceneCode: sceneCode), heads: decoder.heads,
+                                        densityBias: configuration.densityBias)
     }
 
     /// The albedo (after its sigmoid) and the unit perturbed normal at `positions` `[M, 3]`.
     public func surface(_ positions: MLXArray, sceneCode: MLXArray) -> (albedo: MLXArray, normal: MLXArray) {
-        let features = planeFeatures(positions, sceneCode: sceneCode)
-        let heads = decoder.heads
-        let albedo = sigmoid(NFKSF3DLayers.run(heads.features, features, activation: silu))
-        let normal = NFKSF3DLayers.run(heads.perturbNormal, features, activation: silu)
-        return (albedo, NFKMLXStableFast3D.normalized(normal, epsilon: 1e-7))
+        NFKSF3DTriplaneReading.surface(planeFeatures(positions, sceneCode: sceneCode), heads: decoder.heads)
     }
 
     /// The roughness and metalness `[N]` the material estimator reads from the masked conditioning images
@@ -768,6 +767,46 @@ public final class NFKMLXStableFast3DNet: Module {
         let pooled = h.max(axes: [1, 2])
         let amplitudes = NFKSF3DLayers.run(illuminationEstimator.heads.amplitudes, pooled, activation: relu)
         return NFKMLXStableFast3D.softplus(amplitudes + Float(1))
+    }
+}
+
+/// The triplane decoder's reads, shared by every model whose surface heads Stable Fast 3D's are.
+enum NFKSF3DTriplaneReading {
+
+    /// The three planes' bilinear samples at `positions` `[M, 3]` in world units from one scene code
+    /// `[3, side, side, planeChannels]`, concatenated, `[M, 3 · planeChannels]`. The reference's
+    /// `query_triplane`: each plane is read at the pair of coordinates it spans (xy, xz, yz) with
+    /// `grid_sample(align_corners: true)` and zero padding.
+    static func planeFeatures(_ positions: MLXArray, sceneCode: MLXArray, radius: Float) -> MLXArray {
+        // `scale_tensor(positions, (-radius, radius), (-1, 1))`.
+        let normalized = (positions - (-radius)) / (radius - (-radius)) * Float(2) + Float(-1)
+        let side = sceneCode.dim(1)
+        let channels = sceneCode.dim(3)
+        let flat = sceneCode.reshaped([3, side * side, channels])
+        let pairs: [(Int, Int)] = [(0, 1), (0, 2), (1, 2)]                               // (width axis, height axis)
+        var samples = [MLXArray]()
+        for (plane, pair) in pairs.enumerated() {
+            let x = (normalized[0..., pair.0] + 1) / 2 * Float(side - 1)
+            let y = (normalized[0..., pair.1] + 1) / 2 * Float(side - 1)
+            samples.append(NFKMLXTripoSR.bilinearSample(flat[plane], sampleY: y, sampleX: x, height: side, width: side))
+        }
+        return concatenated(samples, axis: -1)
+    }
+
+    /// The density (after its exponential, `densityBias` added before it) and the vertex offset from plane
+    /// features.
+    static func geometry(_ features: MLXArray, heads: NFKSF3DDecoderHeads,
+                         densityBias: Float) -> (density: MLXArray, vertexOffset: MLXArray) {
+        // `trunc_exp` is an exponential in the forward; the truncation is its gradient's.
+        let density = exp(NFKSF3DLayers.run(heads.density, features, activation: silu)[0..., 0] + densityBias)
+        return (density, NFKSF3DLayers.run(heads.vertexOffset, features, activation: silu))
+    }
+
+    /// The albedo (after its sigmoid) and the unit perturbed normal from plane features.
+    static func surface(_ features: MLXArray, heads: NFKSF3DDecoderHeads) -> (albedo: MLXArray, normal: MLXArray) {
+        let albedo = sigmoid(NFKSF3DLayers.run(heads.features, features, activation: silu))
+        let normal = NFKSF3DLayers.run(heads.perturbNormal, features, activation: silu)
+        return (albedo, NFKMLXStableFast3D.normalized(normal, epsilon: 1e-7))
     }
 }
 
