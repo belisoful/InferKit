@@ -253,7 +253,8 @@ The loaders below read one release, or a model type no judge can tell apart, and
   pinned revision, whose reader refuses a configuration other than SAM's three ViT widths),
   Sa2VA, ViTPose, Seed-X (a `mistral` release prompted by its model card over 28 languages), TripoSR
   (one release, whose geometry is a `config.yaml` with no `model_type`), Stable Fast 3D (one release,
-  a `config.yaml` with no `model_type`, and a tetrahedral grid from its code repository), TRELLIS (four
+  a `config.yaml` with no `model_type`, and a tetrahedral grid from its code repository), SPAR3D (one release,
+a `config.yaml` with no `model_type` beside one checkpoint of three networks, and the same grid), TRELLIS (four
   releases with a `pipeline.json` and per-checkpoint JSON, no `model_type`, read and refused field by field by
   `NFKMLXTrellisRelease`), Self-Forcing (one release, a pickle checkpoint of `generator_ema` beside Wan 2.1 T2V
   1.3B's original layout, whose `config.json` states the base's `model_type` `t2v`), Krea Realtime (one release,

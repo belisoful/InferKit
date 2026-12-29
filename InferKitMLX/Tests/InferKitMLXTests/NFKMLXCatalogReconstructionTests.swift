@@ -44,6 +44,12 @@ final class NFKMLXCatalogReconstructionTests: XCTestCase {
         let fast = NFKMLXStableFast3DBackend(net: NFKMLXStableFast3D.makeNet(NFKMLXStableFast3DConfiguration()), grid: grid,
                                              weightsURL: nil, identifier: "unloaded")
         try assertDescribed(fast, NFKMLXStableFast3D.modelName)
+
+        struct Unbuilt: Error {}
+        let points = NFKMLXSPAR3DModel(configuration: .released, grid: grid, resident: true,
+                                       pointDiffusion: { throw Unbuilt() }, reconstruction: { throw Unbuilt() },
+                                       estimators: { throw Unbuilt() })
+        try assertDescribed(NFKMLXSPAR3DBackend(model: points, identifier: "unloaded"), NFKMLXSPAR3D.modelName)
     }
 
     func testTheGeneratorsListWhatTheirBackendsDeclare() throws {

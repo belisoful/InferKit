@@ -300,6 +300,90 @@ vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimat
     `familyProfiles["stable-fast-3d"]` declares both. The remeshers the release offers (`triangle` through
     gpytoolbox, `quad` through pynanoinstantmeshes, both off by default) are third-party libraries the
     backend does not carry.
+- `NFKMLXSPAR3D` (`@objc`) — SPAR3D, Stable Point-Aware 3D (`stabilityai/stable-point-aware-3d` at `5699918c`,
+  Stability AI Community License, gated, 7.33 GB: float32 apart from Alpha-CLIP's float16 tensors, which load
+  at float32), a reconstructor of a UV-textured object with a PBR material from one image through a colored
+  point cloud a diffusion model samples first. `+register` under `spar3d`; `backendWithDirectoryURL:`,
+  `backendWithWeightsURL:gridURL:`, `backendWithWeightsURL:grid:`, and the download factory
+  `backendWithRepo:revision:cacheDirectoryURL:` with its `completionHandler:` peer, as Stable Fast 3D's.
+  `pointDiffusionNetwork`, `reconstructionNetwork`, and `estimatorNetwork(weightsURL:configuration:…)` are
+  the public builders of the three stages. The code lives in `NFKMLXSPAR3D.swift` (the networks),
+  `NFKMLXSPAR3DSampling.swift` (the schedule, the sampler, and the encodings), and
+  `NFKMLXSPAR3DBackend.swift`; the surface, the unwrap, and the bake are Stable Fast 3D's.
+  - The grid is Stable Fast 3D's `160_tets.npz`, byte for byte, served from the SPAR3D code repository at
+    fdc311b.
+  - Framing: `resize_foreground` scales the foreground box's longer side by 1.3 (SPAR3D multiplies where
+    Stable Fast 3D takes a share), then Stable Fast 3D's Pillow resize, composite, and antialiased resize.
+    The camera is the release's: field of view 0.591627 rad at distance 2.2.
+  - The point diffusion stage (`pdiff_*`): its own camera embedder and modulated DINOv2-large give
+    1,297 condition tokens; `pdiff_backbone` is the `PointEDenoiser`, which divides the points by their
+    unbiased per-sample standard deviation, embeds the condition tokens with a LayerNorm and a projection,
+    and runs Point-E's `PointDiffusionTransformer` (width 1024, 24 blocks, 16 heads, the fused `c_qkv` laid
+    out head by head) with the time token and the condition tokens ahead of the 512 point tokens.
+  - The sampler: 1,024 training steps under the sigmoid schedule (start −3, end 3, τ 0.6, clipped at 1e-9,
+    betas at most 0.999), respaced to 32 DDIM steps (0, 32, …, 992) with η 0, epsilon prediction, and
+    classifier-free guidance at 3 against zeroed condition tokens in one doubled batch. Each step's clean
+    estimate is clamped to ±9 · 0.67 on every channel and then to ±4.5 on the colors, and the noise is
+    recomputed from it. The schedule is built in float64 and its coefficients enter the float32 step as
+    float32 values. The last clean estimate, unscaled by the channel scales 9 and biases (0, 0, 0, −4.5,
+    −4.5, −4.5), has its box normalized (`normalize_pc_bbox`) and conditions the reconstruction.
+  - The reconstruction stage: Stable Fast 3D's network with `point_embedder`, a `TransformerPointTokenizer`
+    (12 blocks of 16 heads × 32, a per-point GroupNorm of 32 groups, the GEGLU feed-forward) whose 512
+    tokens follow the 1,297 image tokens as the backbone's cross tokens. Density threshold 9.5. The density
+    head carries no output bias (`densityBias` 0), where Stable Fast 3D's adds −1 before the exponential;
+    with SF3D's bias the release's densities stay below the threshold and the surface is empty. The
+    remaining islands pack at 0.25 and 0.125 without clipping (`NFKSF3DRemainingIslands.spar3D`).
+  - Materials: Alpha-CLIP ViT-L/14@336px over the conditioning image and its mask, both resized bilinearly
+    to 336, the image multiplied by the resized mask and normalized as OpenAI's, the mask as
+    `(a − 0.5) / 0.26`, through a second patch convolution added to the first. Its projected class token
+    feeds Stable Fast 3D's beta heads: roughness at the distribution's mean, metalness at its mode (1 where
+    both concentrations lie below one).
+  - Illumination: the RENI++ latent code estimator over the triplane tokens (two stride-2 convolutions, a
+    mean over the plane), its rotation from the 6D form times the release's output rotation
+    `[[0, −1, 0], [0, 0, 1], [−1, 0, 0]]`, and the SO(2)-equivariant RENI++ field (vector-neuron invariants,
+    two NeRF frequencies, six attention layers each reading one conditioning token) at the 64 × 128 grid's
+    centers, scaled by the exponential of the log scale. The backend returns it as a float `CGImage`, 128 by
+    64, in extended linear sRGB.
+  - Points: the result's `NFKOutputPointCloud` holds the 512 conditioning points in the mesh's frame
+    `(x, y, z) → (y, z, x)`, with colors. A cloud under `NFKInputPointCloud` takes the sample's place, the
+    release's edit path; it carries colors, and the backend turns it back to the reference's frame.
+  - Request keys: Stable Fast 3D's `textureResolution` (1024), `threshold` (9.5), `foregroundRatio` (1.3,
+    the crop's side as a multiple of the object's longer side, 1…4; a ratio above 1.3 that frames the
+    object in a square past 8192 pixels is refused), `textureFormat` (PNG), `estimateIllumination` (off),
+    with `NFKParameterGuidanceScale` (3, 0…100) and `NFKParameterSeed` (the noise, 0). A value outside its
+    range, or of another type, is refused before the run. `referenceArithmetic` is Stable Fast 3D's alone.
+  - Parity: measured against the release at 5699918c and its repository at fdc311b (`run_reference.py
+    spar3d --plate subject --size 512`, the `spar3d` oracle environment) on the released weights
+    (`NFKMLXSPAR3DTests`), each seam held to a float64 floor from `spar3d_floor_pdiff`, `spar3d_floor_chain`,
+    `spar3d_floor_main`, and `spar3d_floor_estimators`. The estimators' seams are held to the farthest of their
+    reruns in fixed summation orders (`spar3d_floor_orders`, IK_PARITY_SPAR3D_FLOOR_ESTIMATORS_ORDERS): a
+    single number's one float32 run can land near the float64 result by chance, which makes twice its own
+    distance too tight a bar. The decoder's density and vertex offset on the grid are held to the float64
+    floor from the record's scene codes, and the extractor draws the reference's triangles in its order from
+    the record's grid values. The record stores the float64 schedule as int64 bit patterns, which MLX's
+    safetensors reader takes where it refuses F64. Measured 2026-12-29 (each figure a distance from the float64 result as a
+    multiple of the reference's own, rounded up): the point-diffusion denoiser's calls 0.888 (`steps.out`), the
+    guided chain's samples 0.700 and `pc_cond` 0.195, the image tokens 0.858, the point tokens 0.813, the
+    triplane tokens 1.036, the scene codes 1.125 (cosine 0.999999999998), the grid density 1.018 and vertex
+    offsets 0.993. Every estimator seam lies within its farthest summation-order rerun: `roughness.beta` 0.59,
+    `reni.scale` 0.48, and `reni.pooled` 0.45 of it, `clip.features` 0.76. The extractor draws the reference's
+    20,980 triangles in its order from the record's grid values, and the backend run from the record's points
+    returns the release's 20,980 faces. The conditioning image lies within 5.97e-08 of the record, the mask
+    exactly; the schedule tables match to the bit. The ladder holds the scene codes at bfloat16 to 0.99998 and
+    at 4 bits to 0.99970 in cosine.
+  - **Customization: untrainable here.** The repository publishes inference code only; the paper's point
+    diffusion and reconstruction objectives have no training script to measure against. The network
+    builders stay public.
+  - Runtime: three stages (the point diffusion model, the reconstruction network, the estimators) that
+    `NFKModelLoadOptionResidency` holds together or stages one at a time. A resident release loads all three
+    when the backend is built, so a misfit surfaces there and the first run pays no load. The precision ladder (float32 as
+    published, bfloat16) and runtime weight quantization at 2 to 8 bits. Each stage holds a few gigabytes
+    at float32, so streaming applies to none of them. The catalog's memory figure holds the three together,
+    because they share one file, and counts the file at its stored types. The loader holds 7,610,358,832 bytes
+    after a resident load (measured 2026-12-29): Alpha-CLIP's float16 visual tower widens to float32 (+608 MB)
+    and its text tower and five unread tensors drop (−323 MB), 0.27 GB above the catalog's 7.34 GB. The
+    catalog therefore states a staged figure equal to the resident one and refuses the 24 GB Mac, where the
+    backend's own plan reads each stage's bytes from the header and can hold one stage at a time.
 - `NFKMLXTrellisFactory` (`@objc`) — TRELLIS (Microsoft, MIT), a generator of a 3D object in two rectified-flow
   stages, returned as a vertex-colored mesh and as 3D Gaussians. Four releases: `microsoft/TRELLIS-image-large` at
   `25e0d31f` (image in, conditioned on DINOv2 ViT-L/14 with four registers, `dinov2_vitl14_reg4_pretrain.pth`

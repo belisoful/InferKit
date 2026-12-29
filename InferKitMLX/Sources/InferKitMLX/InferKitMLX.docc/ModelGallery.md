@@ -72,6 +72,7 @@ TripoSG's transformer with attention across the objects.
 | --- | --- | --- |
 | ``NFKMLXTripoSR`` | `triposr` | single-image 3D reconstruction (vertex-colored mesh) |
 | ``NFKMLXStableFast3D`` | `stable-fast-3d` | single-image 3D reconstruction (UV-textured mesh with a PBR material) |
+| ``NFKMLXSPAR3D`` | `spar3d` | single-image 3D reconstruction through a sampled point cloud (UV-textured mesh with a PBR material, its points, and an environment map) |
 | ``NFKMLXTrellisFactory`` | `trellis-image-large` | image-to-3D generation (vertex-colored mesh and 3D Gaussians) |
 | ``NFKMLXTrellisFactory`` | `trellis-text-base`, `trellis-text-large`, `trellis-text-xlarge` | text-to-3D generation (vertex-colored mesh and 3D Gaussians) |
 | ``NFKMLXHi3DGenFactory`` | `hi3dgen` | image-to-3D generation through a normal map (vertex-colored mesh) |

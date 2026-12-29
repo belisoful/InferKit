@@ -348,6 +348,7 @@ extension NFKMLXCatalogMeasurements {
         "snac-32khz/snac_32khz": NFKMLXLoadOverhead(bytes: 2240806912, basis: .measured, loadBytes: 0, requestBytes: 2240806912, weights: .initial),
         "snac-44khz/snac_44khz": NFKMLXLoadOverhead(bytes: 3063939072, basis: .measured, loadBytes: 0, requestBytes: 3063939072, weights: .initial),
         "snac/snac_24khz": NFKMLXLoadOverhead(bytes: 1678770176, basis: .measured, loadBytes: 0, requestBytes: 1678770176, weights: .initial),
+        "spar3d/default": NFKMLXLoadOverhead(bytes: 3328180224, basis: .measured, loadBytes: 608174080, requestBytes: 3328180224, weights: .stored),
         "stable-audio-open-1.0/1.0": NFKMLXLoadOverhead(bytes: 6444548096, basis: .measured, loadBytes: 1001390080, requestBytes: 6444548096, weights: .stored),
         "stable-diffusion-2-1-base/default": NFKMLXLoadOverhead(bytes: 15318646784, basis: .family, source: "sd-x4-upscaler/default"),
         "stable-diffusion-v1-5/default": NFKMLXLoadOverhead(bytes: 4465885184, basis: .measured, loadBytes: 85983232, requestBytes: 4465885184, weights: .stored),

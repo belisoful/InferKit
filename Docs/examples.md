@@ -21,7 +21,7 @@ See also the [inference guide](inference-guide.md) for the concepts behind these
 - [Text → image and image → image](#text--image-and-image--image) — MLX Stable Diffusion
 - [Image → image](#image--image) — bring-your-own MLX, Core ML
 - [Image → image + mask](#image--image--mask) — matting
-- [Image → 3D object](#image--3d-object) — TripoSR, Stable Fast 3D, TRELLIS, Hi3DGen, TripoSG, `NFKMesh`, `NFKMeshMaterial`,
+- [Image → 3D object](#image--3d-object) — TripoSR, Stable Fast 3D, SPAR3D, TRELLIS, Hi3DGen, TripoSG, `NFKMesh`, `NFKMeshMaterial`,
   `NFKMeshSimplifier`, `NFKGaussianSplats`, `NFKPointCloud`
 - [Many tensors in and out](#many-tensors-in-and-out)
 - [Diffusion: upscale, depth, inpaint](#diffusion-upscale-depth-inpaint) — bring-your-own MLX diffusion
@@ -2813,6 +2813,33 @@ the backend does not; pass a cut-out, such as a foreground mask from the core's 
 textures are PNG unless `.textureFormat` asks for the release's JPEG, the atlas is
 `.textureResolution` on a side (1024), and `.estimateIllumination` adds the illumination head's 24
 light amplitudes under `NFKMLXStableFast3DOutputKey.illuminationAmplitudes`.
+
+SPAR3D (`NFKMLXSPAR3D`) reconstructs the same kind of textured mesh through a point cloud: a diffusion
+model samples 512 colored points from the image, and the reconstruction reads them beside the image. The
+points come back under `NFKOutputPointCloud` in the mesh's frame. Passing a cloud under
+`NFKInputPointCloud` reconstructs from it in place of a new sample, which is how an edit to the points
+(a moved part, a filled gap) reshapes the object. `NFKParameterSeed` and `NFKParameterGuidanceScale` (3)
+set the sampler; the Stable Fast 3D keys set the rest, with `foregroundRatio` the framing's scale (1.3)
+and `threshold` 9.5. `.estimateIllumination` adds the lighting as a float image under
+`NFKMLXSPAR3DOutputKey.environmentMap`.
+
+```swift
+let spar3D = try NFKMLXSPAR3D.backend(directoryURL: releaseDirectoryURL)
+let first = try spar3D.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: photo]))
+let points = first.output(forKey: NFKOutputPointCloud) as! NFKPointCloud
+// …edit the points, keeping their colors…
+let reshaped = try spar3D.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: photo, NFKInputPointCloud: points]))
+try reshaped.mesh!.write(to: outputDirectory.appendingPathComponent("object.glb"))
+```
+
+<!-- objc-check: given NSURL *outputDirectory; NSURL *releaseDirectoryURL; -->
+```objc
+id<NFKInferenceBackend> spar3D = [NFKMLXSPAR3D backendWithDirectoryURL:releaseDirectoryURL error:&error];
+NFKInferenceResult *first = [spar3D runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputImage: (__bridge id)photo }] error:&error];
+NFKPointCloud *points = [first outputForKey:NFKOutputPointCloud];
+NFKInferenceResult *reshaped = [spar3D runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputImage: (__bridge id)photo, NFKInputPointCloud: points }] error:&error];
+[reshaped.mesh writeToURL:[outputDirectory URLByAppendingPathComponent:@"object.glb"] error:&error];
+```
 
 TRELLIS (`NFKMLXTrellisFactory`) generates the object in two sampled stages and returns it twice: an
 `NFKMesh` with a color per vertex under `NFKOutputMesh`, and 3D Gaussians as an `NFKGaussianSplats` under
@@ -5936,6 +5963,7 @@ let normals = try NFKMLXStableNormal.backend(directoryURL: yosoDir)           //
 // 3D reconstruction (image → NFKMesh under NFKOutputMesh)
 let triposr = try NFKMLXTripoSR.backend(weightsURL: nil)                      // "triposr"; .resolution / .threshold / .foregroundRatio / .vertexColors under NFKMLXTripoSRParameterKey
 let stableFast3D = try NFKMLXStableFast3D.backend(weightsURL: nil, grid: .lattice(divisions: 8))  // "stable-fast-3d"; a textured mesh with an NFKMeshMaterial
+let spar3D = try NFKMLXSPAR3D.backend(weightsURL: nil, grid: .lattice(divisions: 8))  // "spar3d"; the mesh and its points under NFKOutputPointCloud
 let hi3dgen = try NFKMLXHi3DGenFactory.backend(directoryURL: hi3dgenDir, normalDirectoryURL: yosoDir, encoderWeightsURL: dinov2URL,
                                                birefnetWeightsURL: birefnetURL, residency: .staged)  // "hi3dgen"; the mesh and the normal map it conditions on
 let tripoSG = try NFKMLXTripoSGFactory.backend(directoryURL: tripoSGDir, birefnetWeightsURL: birefnetURL,

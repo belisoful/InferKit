@@ -2023,6 +2023,12 @@
       "24" : "resident 1758258430 fits",
       "32" : "resident 1758258430 fits"
     },
+    "spar3d/default" : {
+      "8" : "staged 10670172590 refused",
+      "16" : "staged 10670172590 refused",
+      "24" : "staged 10670172590 refused",
+      "32" : "resident 10670172590 fits"
+    },
     "stable-audio-open-1.0/1.0" : {
       "8" : "staged 11296754696 refused",
       "16" : "staged 11296754696 refused",

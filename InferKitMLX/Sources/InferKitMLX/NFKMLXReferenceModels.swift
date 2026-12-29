@@ -55,6 +55,7 @@ public final class NFKMLXReferenceModels: NSObject {
         NFKMLXDepthAnything.register()
         NFKMLXTripoSR.register()
         NFKMLXStableFast3D.register()
+        NFKMLXSPAR3D.register()
         NFKMLXTrellisFactory.register()
         NFKMLXHi3DGenFactory.register()
         NFKMLXTripoSGFactory.register()

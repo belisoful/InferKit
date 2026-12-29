@@ -467,6 +467,16 @@ models.
   loads directly beside the grid (`160_tets.npz`, from the release's code repository); the atlas size,
   the density threshold, the foreground framing, the texture format, and the illumination estimate are
   request parameters (`NFKMLXStableFast3DParameterKey`).
+- **`NFKMLXSPAR3D`** — SPAR3D, Stable Fast 3D conditioned on a point cloud: a Point-E transformer
+  samples 512 colored points from the image in 32 guided DDIM steps, a point transformer turns them into
+  tokens that join the image tokens in Stable Fast 3D's two-stream backbone, and an Alpha-CLIP ViT-L/14
+  over the image and its mask estimates the roughness and metalness. The backend returns the textured
+  `NFKMesh` under `NFKOutputMesh` and the points as an `NFKPointCloud` under `NFKOutputPointCloud`; a
+  point cloud under `NFKInputPointCloud` replaces the sampled one, which is how an edit reshapes the
+  object. Where asked, a RENI++ field gives the lighting as an equirectangular float image
+  (`NFKMLXSPAR3DOutputKey.environmentMap`). The three networks load together or one at a time
+  (`NFKModelLoadOptionResidency`); the guidance and the seed are request parameters beside Stable Fast
+  3D's.
 - **`NFKMLXTrellisFactory`** — TRELLIS, a generator of a 3D object from one image (`trellis-image-large`)
   or a prompt (`trellis-text-base`, `-large`, `-xlarge`) in two rectified-flow stages: a transformer over a
   dense 16³ latent decoded to a 64³ occupancy, then a transformer over a structured latent on the occupied

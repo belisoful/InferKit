@@ -183,6 +183,7 @@ let backend = try NFKMLXBiSeNetV2.backend(weightsURL: url)
 | TripoSR | ``NFKMLXTripoSR`` | ``NFKMLXTripoSRNet`` | `NFKMLXTripoSRConfiguration.released`; `network(weightsURL:configuration:)` builds it | `triposr` | ``NFKMLXTripoSRBackend`` |
 | TRELLIS | ``NFKMLXTrellisFactory`` | ``NFKMLXTrellisPipeline`` | `NFKMLXTrellisConfiguration.released` / `.textBase` / `.textLarge` / `.textXLarge`, read from `pipeline.json`; `NFKMLXTrellis.structureFlow(weightsURL:configuration:)` builds the trainable flow | `trellis-image-large`, `trellis-text-base`, `trellis-text-large`, `trellis-text-xlarge` | ``NFKMLXTrellisBackend`` |
 | Stable Fast 3D | ``NFKMLXStableFast3D`` | ``NFKMLXStableFast3DNet`` | `NFKMLXStableFast3DConfiguration.released`; `network(weightsURL:configuration:)` builds it | `stable-fast-3d` | ``NFKMLXStableFast3DBackend`` |
+| SPAR3D | ``NFKMLXSPAR3D`` | ``NFKMLXSPAR3DPointDiffusionNet``, ``NFKMLXSPAR3DNet``, ``NFKMLXSPAR3DEstimatorNet`` | `NFKMLXSPAR3DConfiguration.released`; `pointDiffusionNetwork(weightsURL:configuration:)`, `reconstructionNetwork(weightsURL:configuration:)`, and `estimatorNetwork(weightsURL:configuration:)` build the three stages | `spar3d` | ``NFKMLXSPAR3DBackend`` |
 | Hi3DGen | ``NFKMLXHi3DGenFactory`` | ``NFKMLXHi3DGenPipeline`` (BiRefNet, StableNormal-turbo, ``NFKMLXTrellisPipeline`` with marching-cubes extraction) | ``NFKMLXTrellisConfiguration`` read from the release's `pipeline.json`; the app's sampler settings (50 and 6 steps, guidance 3); `condition(rgba:width:height:)` makes a training condition for ``NFKMLXTrellisTraining`` | `hi3dgen` | ``NFKMLXHi3DGenBackend`` |
 | TripoSG | ``NFKMLXTripoSGFactory`` | ``NFKMLXTripoSGPipeline`` (BiRefNet, DINOv2, CLIP's text tower for scribble, ``NFKMLXTripoSGTransformer``, ``NFKMLXTripoSGAutoencoder``) | `NFKMLXTripoSGConfiguration.base` / `.scribble`, read from the release's `model_index.json` and component configurations; the entry points' sampler settings (`NFKMLXTripoSGSampling.base` / `.scribble`); `NFKMLXTripoSGTraining.network(directoryURL:)` builds the trainable transformer and `network(weightsURL:configuration:)` reloads a merged one | `triposg`, `triposg-scribble` | ``NFKMLXTripoSGBackend`` |
 | MIDI-3D | ``NFKMLXMIDI3DFactory`` | ``NFKMLXMIDI3DPipeline`` (CLIP's image tower, ``NFKMLXMIDI3DImageEncoder``; a seven-channel DINOv2; ``NFKMLXTripoSGTransformer`` with scene attention on blocks 8 to 12; ``NFKMLXTripoSGAutoencoder``) | read from the release's `model_index.json` and component configurations; `NFKMLXMIDI3DTraining.network(directoryURL:)` builds the trainable transformer | `midi-3d` | ``NFKMLXMIDI3DBackend`` |
@@ -205,6 +206,16 @@ let mesh = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputIm
 ```objc
 [NFKMLXStableFast3D backendWithDirectoryURL:releaseDirectory error:&error]
 // NFKMLXStableFast3DParameterKey.textureResolution / .threshold / .foregroundRatio / .textureFormat / .estimateIllumination
+```
+
+```swift
+let backend = try NFKMLXSPAR3D.backend(directoryURL: releaseDirectory)   // model.safetensors beside 160_tets.npz
+let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: image]))   // result.mesh, and the points under NFKOutputPointCloud
+```
+
+```objc
+[NFKMLXSPAR3D backendWithDirectoryURL:releaseDirectory error:&error]
+// an NFKPointCloud under NFKInputPointCloud replaces the sampled points; NFKParameterGuidanceScale / NFKParameterSeed set the sampler
 ```
 
 ```swift

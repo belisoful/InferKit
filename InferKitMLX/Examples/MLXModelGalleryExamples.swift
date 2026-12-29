@@ -105,6 +105,16 @@ final class MLXModelGalleryExamples: XCTestCase {
             inputs: [NFKInputImage: Self.solid(64)], parameters: [NFKMLXStableFast3DParameterKey.textureResolution: 64]))
         XCTAssertNotNil(textured.mesh, "a mesh under NFKOutputMesh, textured with a material when it holds a surface")
 
+        // SPAR3D samples a point cloud first and reconstructs from it; the points come back beside the mesh,
+        // and a cloud passed in under NFKInputPointCloud takes the sample's place.
+        let spar3D = try NFKMLXSPAR3D.backend(weightsURL: nil, grid: NFKMLXTetrahedralGrid.lattice(divisions: 8))
+        XCTAssertEqual(spar3D.backendIdentifier, "spar3d")
+        let pointed = try spar3D.runInference(for: NFKInferenceRequest(
+            inputs: [NFKInputImage: Self.solid(64)],
+            parameters: [NFKMLXStableFast3DParameterKey.textureResolution: 64, NFKParameterSeed: 7]))
+        XCTAssertNotNil(pointed.mesh)
+        XCTAssertEqual((pointed.output(forKey: NFKOutputPointCloud) as? NFKPointCloud)?.count, 512)
+
         // TRELLIS generates in two sampled stages; random networks at a small geometry and two steps each keep
         // the run short. The release builds from its directory and DINOv2's checkpoint.
         var geometry = NFKMLXTrellisConfiguration()

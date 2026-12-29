@@ -90293,6 +90293,345 @@
       ]
     },
     {
+      "displayName" : "SPAR3D",
+      "engine" : "mlx",
+      "family" : "spar3d",
+      "id" : "spar3d",
+      "inputModalities" : [
+        "image",
+        "pointCloud"
+      ],
+      "inputs" : [
+        {
+          "help" : "The object to reconstruct, cut out on transparency. An image with alpha is cropped to its foreground and framed on gray. No background is removed: an opaque image is stretched to the square and reconstructed whole.",
+          "key" : "image",
+          "required" : true,
+          "title" : "Image",
+          "valueType" : "image"
+        },
+        {
+          "help" : "A colored point cloud in the mesh's frame that takes the place of the sampled one, such as the returned points after an edit.",
+          "key" : "pointCloud",
+          "required" : false,
+          "title" : "Points",
+          "valueType" : "pointCloud"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : true,
+        "name" : "Stability AI Community License",
+        "note" : "Gated: accept the terms on Hugging Face. Free below US$1M in annual revenue; above it, Stability AI's enterprise license applies. The tetrahedral grid comes from the release's code repository, Stability-AI/stable-point-aware-3d, under the same license.",
+        "restrictsCommercialUse" : true,
+        "url" : "https://stability.ai/community-license-agreement"
+      },
+      "memoryModel" : {
+        "precision" : "precision",
+        "quantizationBits" : "quantizationBits",
+        "residency" : "residency"
+      },
+      "options" : [
+        {
+          "default" : 1024,
+          "help" : "The side of the baked texture atlas in pixels.",
+          "key" : "NFKMLXParameterTextureResolution",
+          "kind" : "integer",
+          "maximum" : 4096,
+          "minimum" : 256,
+          "stage" : "request",
+          "step" : 256,
+          "title" : "Texture resolution"
+        },
+        {
+          "default" : 9.5,
+          "help" : "The density the surface is drawn at.",
+          "key" : "NFKMLXParameterDensityThreshold",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Density threshold"
+        },
+        {
+          "default" : 1.3,
+          "help" : "The framing's scale when the image carries alpha: the crop's side is the foreground's longer side times this ratio.",
+          "key" : "NFKMLXParameterForegroundRatio",
+          "kind" : "number",
+          "maximum" : 4,
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Foreground ratio"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "PNG",
+              "value" : "image/png"
+            },
+            {
+              "title" : "JPEG",
+              "value" : "image/jpeg"
+            }
+          ],
+          "default" : "image/png",
+          "help" : "The textures' image type. The release writes JPEG.",
+          "key" : "NFKMLXParameterTextureFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Texture format"
+        },
+        {
+          "default" : false,
+          "help" : "Also return the environment map the RENI++ head estimates.",
+          "key" : "NFKMLXParameterEstimateIllumination",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Estimate illumination"
+        },
+        {
+          "default" : 3,
+          "help" : "The point diffusion model's classifier-free guidance weight.",
+          "key" : "guidanceScale",
+          "kind" : "number",
+          "maximum" : 100,
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Guidance"
+        },
+        {
+          "default" : 0,
+          "help" : "The seed of the point diffusion model's noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 10670172590,
+                "residentBytes" : 7341992366
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 10670172590,
+                "residentBytes" : 7341992366
+              },
+              "title" : "Staged",
+              "value" : "staged"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 10670172590,
+                "residentBytes" : 7341992366
+              },
+              "title" : "As published",
+              "value" : "checkpoint"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 7396288546,
+                "residentBytes" : 4068108322
+              },
+              "title" : "BFloat16",
+              "value" : "bfloat16"
+            }
+          ],
+          "default" : "checkpoint",
+          "group" : "Loading",
+          "help" : "The precision the weights load at. As published keeps the release's own weights; another choice converts them as they load.",
+          "key" : "precision",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Precision"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 10670172590,
+                "residentBytes" : 7341992366
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 5778906466,
+                "residentBytes" : 2450726242
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 5362628498,
+                "residentBytes" : 2034448274
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 5154489514,
+                "residentBytes" : 1826309290
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 4946350530,
+                "residentBytes" : 1618170306
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 4738211546,
+                "residentBytes" : 1410031322
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 4530072562,
+                "residentBytes" : 1201892338
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
+        }
+      ],
+      "outputModalities" : [
+        "mesh",
+        "pointCloud",
+        "image"
+      ],
+      "outputs" : [
+        {
+          "help" : "The object as a triangle mesh with texture coordinates and a material: a base color texture, a tangent-space normal texture, and the estimated roughness and metalness.",
+          "key" : "mesh",
+          "required" : true,
+          "title" : "Mesh",
+          "valueType" : "mesh"
+        },
+        {
+          "help" : "The 512 colored points the mesh was reconstructed from, in the mesh's frame.",
+          "key" : "pointCloud",
+          "required" : true,
+          "title" : "Points",
+          "valueType" : "pointCloud"
+        },
+        {
+          "help" : "The estimated lighting as an equirectangular float image of linear radiance, 128 by 64, when asked for.",
+          "key" : "NFKMLXOutputEnvironmentMap",
+          "required" : false,
+          "title" : "Environment map",
+          "valueType" : "image"
+        }
+      ],
+      "registryName" : "spar3d",
+      "requirements" : {
+        "minimumMemoryBytes" : 17606046925,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "staged"
+      ],
+      "standIn" : false,
+      "summary" : "A reconstructor of a UV-textured object with a PBR material from one image, through a point cloud a diffusion model samples first.",
+      "tasks" : [
+        "image-to-3d"
+      ],
+      "variants" : [
+        {
+          "displayName" : "SPAR3D",
+          "downloadBytes" : 7342358230,
+          "id" : "default",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "stored-dtype",
+            "loadOverheadBytes" : 3328180224,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 4068108322,
+                  "checkpoint" : 7341992366,
+                  "float32" : 8120807854
+                },
+                "id" : "model",
+                "quantizableElements" : 1665111872,
+                "title" : "model"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 17606046925,
+          "peakBytes" : 10670172590,
+          "precision" : "float32",
+          "registryName" : "spar3d",
+          "residentBytes" : 7341992366,
+          "residentEstimate" : "stored-dtype",
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 7326949440,
+                "optional" : false,
+                "path" : "model.safetensors",
+                "role" : "weights",
+                "sha256" : "62673b63fd9dad425e74b213ffe8501262d9621d5174310ac33017747be31f58"
+              },
+              {
+                "bytes" : 15408790,
+                "optional" : false,
+                "path" : "160_tets.npz",
+                "role" : "weights",
+                "url" : "https://raw.githubusercontent.com/Stability-AI/stable-point-aware-3d/fdc311b16809e6a8adc2f5a3407ebb3db1a95bd1/load/tets/160_tets.npz"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "repository" : "stabilityai/stable-point-aware-3d",
+            "requiresConversion" : false,
+            "revision" : "5699918cb34f55cd7d828493d2725f3038313761"
+          }
+        }
+      ]
+    },
+    {
       "adapterBases" : [
         "stabilityai/stable-audio-open-1.0"
       ],

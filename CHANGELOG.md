@@ -668,6 +668,21 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### SPAR3D reconstructs a textured object through a point cloud
+
+- `NFKMLXSPAR3D` (`spar3d`) reconstructs an object with a PBR material from one image in two steps: a
+  Point-E transformer samples 512 colored points from the image in 32 guided DDIM steps, and Stable Fast
+  3D's reconstruction network reads the points beside the image. An Alpha-CLIP ViT-L/14 over the image and
+  its mask estimates the roughness and metalness, and a RENI++ field estimates the lighting.
+- The result is the textured `NFKMesh` under `NFKOutputMesh` and the points as an `NFKPointCloud` under
+  `NFKOutputPointCloud`, in the mesh's frame. A point cloud under `NFKInputPointCloud` replaces the
+  sampled one, so an edit to the points reshapes the object. `NFKMLXSPAR3DOutputKey.environmentMap`
+  holds the lighting as a 128 × 64 float image where `estimateIllumination` asks for it.
+- The release's `model.safetensors` loads directly beside the tetrahedral grid; the three networks load
+  together or one at a time (`NFKModelLoadOptionResidency`), as published or at bfloat16, and their
+  linear layers pack to 2 to 8 bits. `NFKParameterGuidanceScale` and `NFKParameterSeed` set the sampler
+  beside Stable Fast 3D's keys.
+
 #### A half-precision fine-tune starts in less memory
 
 - A run in bfloat16 or float16 over float32 weights held the frozen weights twice while it began, 2.5 times their size with the
