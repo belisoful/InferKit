@@ -66,6 +66,13 @@ BOOL NFKRemoteEndpointIsOpenAI(NSURL * _Nullable endpointURL)
 	return [host isEqualToString:@"api.openai.com"] || [host hasSuffix:@".api.openai.com"];
 }
 
+BOOL NFKRemoteOutputLimitBoundsCharge(NSString * _Nullable model, NSURL * _Nullable endpointURL)
+{
+	NSString *host = endpointURL.host.lowercaseString;
+	BOOL isXAI = [host isEqualToString:@"x.ai"] || [host hasSuffix:@".x.ai"];
+	return !isXAI && ![model.lowercaseString containsString:@"grok"];
+}
+
 /*! The effort a chat body or a Responses body names, or nil for the model's default. */
 static NSString * _Nullable NFKRemoteEffortOfBody(NSDictionary<NSString *, id> *body)
 {

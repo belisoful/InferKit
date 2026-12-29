@@ -20,6 +20,7 @@
 #import "NFK_ARC.h"
 #import "NFKAnthropicBackendPrivate.h"
 #import "NFKRemoteBatchPrivate.h"
+#import "NFKRemoteModelRules.h"
 #import "NFKJobGuard.h"
 
 /*! The tool a schema is asked for through: the API has no response format, so the reply is
@@ -927,9 +928,7 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 	if (effort == nil) {
 		return NO;
 	}
-	NSNumber *budget = self.usesThinkingBudget
-		? [self thinkingBudgetForEffort:effort]
-		: (NFKAnthropicThinkingBudgets()[effort] ?: NFKAnthropicThinkingBudgets()[NFKReasoningEffortDeep]);
+	NSNumber *budget = [self thinkingTokensForEffort:effort];
 	if (self.usesThinkingBudget) {
 		body[@"thinking"] = @{ @"type": @"enabled", @"budget_tokens": budget };
 	} else if (NFKAnthropicModelIsInFamilies(self.modelName, NFKAnthropicSummarizingFamilies())) {
@@ -939,10 +938,30 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 		body[@"thinking"] = @{ @"type": @"adaptive", @"display": @"summarized" };
 		outputConfig[@"effort"] = [self effortLevelForEffort:effort];
 	}
-	if ([body[@"max_tokens"] integerValue] <= budget.integerValue) {
-		body[@"max_tokens"] = @(budget.integerValue + (self.maxTokens > 0 ? self.maxTokens : NFKAnthropicFallbackMaxTokens));
-	}
+	body[@"max_tokens"] = @([self maxTokens:[body[@"max_tokens"] integerValue] withRoomForThinking:budget.integerValue]);
 	return YES;
+}
+
+- (NSNumber *)thinkingTokensForEffort:(id)effort
+{
+	return self.usesThinkingBudget
+		? [self thinkingBudgetForEffort:effort]
+		: (NFKAnthropicThinkingBudgets()[effort] ?: NFKAnthropicThinkingBudgets()[NFKReasoningEffortDeep]);
+}
+
+- (NSInteger)maxTokens:(NSInteger)maxTokens withRoomForThinking:(NSInteger)thinking
+{
+	return maxTokens > thinking ? maxTokens : thinking + (self.maxTokens > 0 ? self.maxTokens : NFKAnthropicFallbackMaxTokens);
+}
+
+- (nullable NSNumber *)maximumOutputTokenCountForRequest:(NFKInferenceRequest *)request
+{
+	if (!NFKRemoteOutputLimitBoundsCharge(self.modelName, self.endpointURL)) {
+		return nil;
+	}
+	NSInteger maxTokens = [self maxTokensForRequest:request lookingUp:YES modelMaximum:NULL];
+	id effort = request.parameters[NFKParameterReasoningEffort];
+	return @(effort == nil ? maxTokens : [self maxTokens:maxTokens withRoomForThinking:[self thinkingTokensForEffort:effort].integerValue]);
 }
 
 /*! Writes thinking.block_binding.prefix_mismatch_behavior for a model that runs the prefix check. The

@@ -1503,6 +1503,15 @@ that returns nil for a preset without the API.
 - The cached and written tokens are part of `NFKUsageInputTokens`, so each token is charged once. OpenAI reports
   the writes by retention under `input_tokens_details.cache_write_tokens_details` on Responses alone, Anthropic
   under `cache_creation`.
+- `NFKPricedBackend` limits a run on one wrapper and not through a request parameter, because about twenty methods
+  start a remote run (run, submit, steerable, and batch over the remote backends) and an unwrapped backend would send
+  the parameter on as an unknown field. A quote refuses to guess: a parameter outside the `NFKParameter` vocabulary
+  goes to the provider by name and could raise the output limit or the price, so it leaves the run without a quote
+  unless the wrapper lists it as harmless. Without a count, input is bounded by the request's bytes plus 1,024 tokens
+  for the provider's template and tool instructions. That allowance is an assumption, not a documented bound.
+  xAI's `max_completion_tokens` and `max_output_tokens` leave reasoning and function calls out (its OpenAPI schema, read
+  2026-12-29), so a Grok run has no quote. Anthropic, OpenAI, and Gemini count reasoning inside the limit. The other
+  compatible services are assumed to, and their references were not checked.
 - Not held: Mistral, Groq, Together, Meta, Model Studio, and every image, video, and speech price.
 
 **Video styles (`NFKRemoteVideoAPIStyle`, 2026-09-22).** `backendForProvider:` picks gemini →

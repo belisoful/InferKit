@@ -43,6 +43,7 @@ static const void *const NFKPluginPublicInterface[] = {
 	(const void *)&NFKInferenceErrorDomain,
 	(const void *)&NFKErrorPromptTokenCountKey,
 	(const void *)&NFKErrorContextLimitKey,
+	(const void *)&NFKErrorCostQuoteKey,
 	(const void *)&NFKGeminiOutputEnvironmentIdentifier,
 	(const void *)&NFKHFHubDefaultRevision,
 	(const void *)&NFKHFHubUnlimitedCacheSize,

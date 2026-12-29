@@ -152,6 +152,12 @@ static NSString * _Nullable NFKConversationsString(id value)
 	return [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputVideo ]];
 }
 
+/*! nil where an agent has instructions and tools the request does not show. */
+- (nullable NSNumber *)maximumOutputTokenCountForRequest:(NFKInferenceRequest *)request
+{
+	return self.agentIdentifier.length > 0 ? nil : request.parameters[NFKParameterMaxTokens];
+}
+
 - (NSSet<NSString *> *)supportedOutputKeys
 {
 	return [NSSet setWithArray:@[ NFKOutputText, NFKOutputReasoning, NFKOutputStructured, NFKOutputToolCalls,

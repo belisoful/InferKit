@@ -47,6 +47,11 @@ typedef NS_ENUM(NSInteger, NFKInferenceError) {
 		and a value of a type the backend does not take is kNFKError_InferenceUnsupported. Introduced in
 		InferKit 0.4.0. */
 	kNFKError_InferenceUnreadableInput	= 9,
+	/*! The run was not started, because it can cost more than the limit its NFKPricedBackend holds, or
+		because a limit is set and the cost is not known beforehand. Nothing was sent or spent. userInfo
+		carries the quote under NFKErrorCostQuoteKey where there is one, and why there is none under
+		NSUnderlyingErrorKey. Introduced in InferKit 0.4.0. */
+	kNFKError_InferenceCostLimitExceeded	= 10,
 };
 
 /*! The prompt's tokens (NSNumber) in a kNFKError_InferenceContextExceeded error. Introduced in InferKit 0.4.0. */
@@ -55,6 +60,10 @@ extern NSString * const NFKErrorPromptTokenCountKey;
 /*! The tokens the context or window holds (NSNumber) in a kNFKError_InferenceContextExceeded error.
 	Introduced in InferKit 0.4.0. */
 extern NSString * const NFKErrorContextLimitKey;
+
+/*! The most the run can cost, as an NFKOutputCost dictionary, in a kNFKError_InferenceCostLimitExceeded error.
+	Introduced in InferKit 0.4.0. */
+extern NSString * const NFKErrorCostQuoteKey;
 
 NS_ASSUME_NONNULL_END
 

@@ -139,6 +139,12 @@ static double NFKInteractionsSeconds(id offset)
 								  NFKInputAudio, NFKInputAudios, NFKInputDocument, NFKInputDocuments ]];
 }
 
+/*! nil where an agent works in turns of its own. */
+- (nullable NSNumber *)maximumOutputTokenCountForRequest:(NFKInferenceRequest *)request
+{
+	return self.agentName.length > 0 ? nil : request.parameters[NFKParameterMaxTokens];
+}
+
 - (NSSet<NSString *> *)supportedOutputKeys
 {
 	return [NSSet setWithArray:@[ NFKOutputText, NFKOutputStructured, NFKOutputReasoning, NFKOutputImage,

@@ -135,6 +135,12 @@
 	return [self.backend respondsToSelector:@selector(modelInfo)] ? self.backend.modelInfo : @{};
 }
 
+/*! nil: the request's limit holds for each turn, and the tools' results lengthen every later one. */
+- (nullable NSNumber *)maximumOutputTokenCountForRequest:(NFKInferenceRequest *)request
+{
+	return nil;
+}
+
 - (nullable NFKInferenceResult *)runInferenceForRequest:(NFKInferenceRequest *)request error:(NSError **)error
 {
 	return [self resultForRequest:request run:[[NFKToolLoopRun alloc] init] error:error];

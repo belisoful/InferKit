@@ -3808,6 +3808,7 @@ static BOOL NFKHostNamesLoopback(NSString * _Nullable host)
 														@(kNFKError_InferenceRateLimited): @429,
 														@(kNFKError_InferenceContextExceeded): @400,
 														@(kNFKError_InferenceUnreadableInput): @400,
+														@(kNFKError_InferenceCostLimitExceeded): @400,
 														@(kNFKError_RemoteUnreachable): @502 };
 	return statuses[@(error.code)].integerValue ?: 500;
 }

@@ -37,6 +37,11 @@ BOOL NFKRemoteTranscriptionReadsLanguages(NSString * _Nullable model, NSURL * _N
 /*! Whether the endpoint is OpenAI's own API, its regional hosts included. */
 BOOL NFKRemoteEndpointIsOpenAI(NSURL * _Nullable endpointURL);
 
+/*! Whether a request's output limit bounds everything the service charges as output. xAI's covers the visible reply
+	alone: its API reference (read 2026-12-29) leaves out reasoning and function calls. A Grok model is taken the same
+	way behind any endpoint, since a gateway passes the limit on. */
+BOOL NFKRemoteOutputLimitBoundsCharge(NSString * _Nullable model, NSURL * _Nullable endpointURL);
+
 /*!
 	@class      NFKRemoteFieldRefusals
 	@abstract   The fields an endpoint refused under a model name, so a request under a name that hides the

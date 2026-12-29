@@ -236,6 +236,17 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	return keys;
 }
 
+/*! nil where a video the model reads through a tool takes a turn for each part it asks for, and where the
+	service's limit leaves the reasoning out. */
+- (nullable NSNumber *)maximumOutputTokenCountForRequest:(NFKInferenceRequest *)request
+{
+	BOOL readsVideoInTurns = [request inputForKey:NFKInputVideo] != nil && (self.readsVideoLocally || self.readsVideoThroughTool);
+	if (readsVideoInTurns || !NFKRemoteOutputLimitBoundsCharge(self.modelName, self.endpointURL)) {
+		return nil;
+	}
+	return request.parameters[NFKParameterMaxTokens];
+}
+
 - (NSSet<NSString *> *)supportedOutputKeys
 {
 	return [NSSet setWithArray:@[ NFKOutputText, NFKOutputStructured, NFKOutputReasoning, NFKOutputToolCalls,

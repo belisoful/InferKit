@@ -222,6 +222,7 @@ companion packages add engines the core cannot host, without raising the core's 
 | `NFKRemoteTokenCounter` | core | Anthropic, Gemini, xAI, Meta, llama.cpp counting | A request → its token count, and the ids where the service returns them. A counting object, not a backend. |
 | `NFKRemoteFileStore` | core | OpenAI-shape, Anthropic, and Gemini Files APIs | Upload, list, download, and delete; an `NFKRemoteFile` under a document or image key goes out as a file reference. A storage object, not a backend. |
 | `NFKRemoteRetrievalStore` | core | OpenAI vector stores, xAI collections, Gemini file search stores, Mistral libraries | Create, fill, list, and delete stores; search → `NFKRetrievalMatch`es where the service searches directly. A storage object, not a backend. |
+| `NFKPricedBackend` | core | Any backend, at a price | Quotes a run, refuses one over a limit, and reports what it cost. |
 | `NFKModelPrice` | core | OpenAI, Anthropic, xAI, Gemini, DeepSeek, OpenRouter | A model's token prices, and what a run's token counts come to. |
 | `NFKRemoteUsageReporter` | core | Anthropic, OpenAI, xAI, OpenRouter, DeepSeek, Mistral reporting | Usage buckets, spend in dollars, and balances. Read only; most calls take an administrative key the app's user supplies. |
 | `NFKRemoteModerationBackend` | core | An OpenAI-compatible moderation endpoint | Text (and an image) → per-category `NFKClassification`s and the verdict under `NFKOutputStructured`. |
@@ -880,6 +881,12 @@ A result carries `NFKOutputCost` where the provider's reply states a price:
   holds the prices of OpenAI, Anthropic, xAI, Google Gemini, and DeepSeek text models, with the page and the day
   they were read, and `costForUsage:` applies them to `NFKOutputUsage`. The estimate leaves out tools billed per
   call, batch and fast tiers, regional surcharges, and an account's discounts.
+- `NFKPricedBackend` wraps a backend with a price. Its results always carry a cost where one can be known: the
+  provider's own figure, or else the estimate.
+- `maximumCost` on that wrapper refuses a run that can cost more than the limit, before anything is sent, with
+  `kNFKError_InferenceCostLimitExceeded`. `quoteForRequest:error:` gives the figure it compares: the most the run
+  can cost, which is usually well above what it does. A run whose cost cannot be known beforehand is refused too. Grok
+  is one such case: xAI's limit on a reply leaves its reasoning out, so `quoteHandler` has to answer for it.
 - A model from OpenRouter's list carries its price (`NFKRemoteModel`'s `price`). An application that knows its own
   terms fills in an `NFKModelPrice` itself.
 - What the account spent over days or by model comes from `NFKRemoteUsageReporter`, which reads the provider's own
@@ -1689,17 +1696,13 @@ Each of these unlocks a category rather than a model.
   (`std_bias`/`std_scale` after the pooler, which no released size enables) is implemented and exercised
   at the tiny configuration, so nothing in the family remains.
 
-- **A cost gate for paid generation — one part of four shipped.** A remote image or video run spends money,
-  and nothing today prices it before it runs or limits it. Four parts, on the backend and provider path:
-  - Quote: an optional backend method, beside `tokenCountForRequest:error:`, estimates a request's cost from
-    its model, duration, resolution, and count, in a named currency, and states when it cannot estimate.
-    A provider's own price endpoint is read where one exists. A price table is dated and names its source.
-  - Confirm: the quote is available before the run, through the backend and the served routes, so a caller
-    can show it.
-  - Cap: an opt-in request parameter holds a per-call limit. A quote over the limit, or a run with a limit
-    and no quote, is refused before any spend. Without the parameter a run behaves as it does today.
-  - Actual — SHIPPED: `NFKOutputCost` reports what a run cost where the provider's reply states it. The
-    duration and frame rate the provider delivered, which can differ from the request, are open.
+- **A cost gate for paid generation — SHIPPED for text; image, video, and speech prices are open.**
+  `NFKPricedBackend` quotes, limits, and reports a run (see [What a run cost](#what-a-run-cost)). The limit sits on
+  one wrapper around the backend, since a request parameter would have to be read by every way a run can start. Open:
+  - Prices for images, video, and speech, from a provider's own price endpoint where one exists. Until then an
+    application answers for them in `quoteHandler`.
+  - A served route that quotes a request for a remote client.
+  - The duration and frame rate a provider delivered, which can differ from the request.
 
   Approving a spend and keeping a budget across calls stay with the application, which holds the user and
   the session. Local models cost nothing here and need no quote.

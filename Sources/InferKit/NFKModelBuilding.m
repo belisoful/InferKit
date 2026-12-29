@@ -127,7 +127,8 @@ static NSSet<NSString *> *NFKDefaultedForwardedSelectors(void)
 	dispatch_once(&once, ^{
 		selectors = [NSSet setWithArray:@[
 			@"prepareWithError:", @"submitInferenceJobForRequest:", @"supportedParameterKeys", @"supportedInputKeys",
-			@"supportedOutputKeys", @"modelInfo", @"backendStatus", @"tokenCountForRequest:error:", @"unload",
+			@"supportedOutputKeys", @"modelInfo", @"backendStatus", @"tokenCountForRequest:error:",
+			@"maximumOutputTokenCountForRequest:", @"unload",
 			@"isLoaded", @"residentByteCount", @"peakByteCount", @"openLiveStreamWithParameters:error:",
 		]];
 	});
@@ -251,6 +252,14 @@ static NSSet<NSString *> *NFKDefaultedForwardedSelectors(void)
 		return nil;
 	}
 	return [self.backend tokenCountForRequest:[self requestByFillingDefaults:request] error:error];
+}
+
+- (nullable NSNumber *)maximumOutputTokenCountForRequest:(NFKInferenceRequest *)request
+{
+	if (![self.backend respondsToSelector:@selector(maximumOutputTokenCountForRequest:)]) {
+		return nil;
+	}
+	return [self.backend maximumOutputTokenCountForRequest:[self requestByFillingDefaults:request]];
 }
 
 - (NSDictionary<NSString *, id> *)loadOptionValues

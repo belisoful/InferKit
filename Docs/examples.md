@@ -1668,6 +1668,26 @@ A provider can change its prices after `readDate`, so show an estimate as one. A
 carries its price under `price`, and an application that has terms of its own sets them on
 `[NFKModelPrice priceWithInputPrice:outputPrice:]`.
 
+Limiting what a run may cost. `NFKPricedBackend` puts the price around the backend, so every result carries a cost
+and a run that can cost too much never starts:
+
+<!-- objc-check: continues -->
+```objc
+NFKPricedBackend *priced = [[NFKPricedBackend alloc] initWithBackend:claude price:price];
+priced.maximumCost = [NSDecimalNumber decimalNumberWithString:@"0.25"];
+priced.defaultMaximumOutputTokens = @2000;                       // a quote needs a longest reply
+
+NSDictionary *most = [priced quoteForRequest:request error:&error];         // show it before the run
+NFKInferenceResult *answer = [priced runInferenceForRequest:request error:&error];
+if (answer == nil && error.code == kNFKError_InferenceCostLimitExceeded) {
+    NSLog(@"Nothing was spent. %@ (up to %@)", error.localizedDescription, error.userInfo[NFKErrorCostQuoteKey][NFKCostAmount]);
+}
+```
+
+The quote is the most the run can cost, so a run usually costs less. Claude's own backend counts its input exactly.
+Another backend takes a `tokenCounter`, and without one a byte of text counts as a token, which overstates the input
+several times.
+
 Reading a failure. The code is the decision, and it is the same code from any engine.
 
 ```objc

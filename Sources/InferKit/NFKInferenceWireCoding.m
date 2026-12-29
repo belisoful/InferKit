@@ -1879,6 +1879,7 @@ static AVAudioPCMBuffer * _Nullable NFKWirePCMBufferCopyingList(AVAudioFormat *f
 		case kNFKError_InferenceRefused:
 		case kNFKError_InferenceContextExceeded:
 		case kNFKError_InferenceUnreadableInput:
+		case kNFKError_InferenceCostLimitExceeded:
 			return @"invalid_request_error";
 		case kNFKError_InferenceRateLimited:
 			return @"rate_limit_error";
@@ -1897,7 +1898,8 @@ static AVAudioPCMBuffer * _Nullable NFKWirePCMBufferCopyingList(AVAudioFormat *f
 													 @(kNFKError_InferenceRefused): @"refused",
 													 @(kNFKError_InferenceRateLimited): @"rate_limited",
 													 @(kNFKError_InferenceContextExceeded): @"context_length_exceeded",
-													 @(kNFKError_InferenceUnreadableInput): @"unreadable_input" };
+													 @(kNFKError_InferenceUnreadableInput): @"unreadable_input",
+													 @(kNFKError_InferenceCostLimitExceeded): @"cost_limit_exceeded" };
 	return names[@(code)];
 }
 

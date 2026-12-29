@@ -89,6 +89,7 @@ Pure Apple frameworks, always available:
 - ``NFKWebRTCRuntime`` — finds that build in the process, or reports what is missing.
 - ``NFKRemoteFileStore`` — a hosted Files API: upload once, then name the file in requests.
 - ``NFKRemoteRetrievalStore`` — hosted retrieval stores: create, fill, search, and delete.
+- ``NFKPricedBackend`` — quotes a run of any backend, refuses one over a limit, and reports what it cost.
 - ``NFKModelPrice`` — a model's token prices, and what a run's token counts come to.
 - ``NFKRemoteUsageReporter`` — usage, spend, and balance, read with an administrative key.
 - ``NFKRemoteTranscriptionBackend`` — an OpenAI-compatible audio-to-text client.
@@ -262,6 +263,7 @@ the core discovers it by name at runtime — see <doc:DynamicDiscovery>.
 - ``NFKRemoteFile``
 - ``NFKRemoteRetrievalStore``
 - ``NFKModelPrice``
+- ``NFKPricedBackend``
 - ``NFKRemoteUsageReporter``
 - ``NFKTypeSafeBackend``
 - ``NFKOpenAIDecisionsBackend``

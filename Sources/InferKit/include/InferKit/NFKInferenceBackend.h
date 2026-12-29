@@ -165,6 +165,17 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSNumber *)tokenCountForRequest:(NFKInferenceRequest *)request error:(NSError **)error;
 
 /*!
+	@method     maximumOutputTokenCountForRequest:
+	@abstract   The most output tokens a run of the request can be charged for, or nil when nothing limits it, as
+				where one run takes several turns.
+	@discussion A backend implements it when the limit it sends differs from the request's NFKParameterMaxTokens:
+				NFKAnthropicBackend raises the limit to make room for thinking, and sends the model's own
+				where the request sets none. The count includes the reasoning. NFKPricedBackend reads it for a
+				quote. It can ask the service, so call it off the main thread. Introduced in InferKit 0.4.0.
+*/
+- (nullable NSNumber *)maximumOutputTokenCountForRequest:(NFKInferenceRequest *)request;
+
+/*!
 	@property   loadOptionValues
 	@abstract   The load options the backend was built with, keyed by the descriptor's option keys.
 	@discussion The values are JSON values: the variant under NFKModelLoadOptionVariant, the precision,

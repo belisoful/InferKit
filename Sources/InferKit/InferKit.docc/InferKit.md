@@ -111,6 +111,7 @@ prefers ``NFKInferenceJob`` for anything interactive. See <doc:TheInferenceContr
 - ``NFKRetrievalDocument``
 - ``NFKRetrievalMatch``
 - ``NFKModelPrice``
+- ``NFKPricedBackend``
 - ``NFKRemoteUsageReporter``
 - ``NFKUsageBucket``
 - ``NFKCostEntry``

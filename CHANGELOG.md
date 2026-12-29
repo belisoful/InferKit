@@ -51,6 +51,11 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   DeepSeek text models as their own pages stated them, with the page and the day. A price announced for a later
   day holds from that day.
 - `NFKRemoteModel` carries the price OpenRouter's list gives each model.
+- `NFKPricedBackend` runs any backend at a price. Every result gains a cost, `quoteForRequest:error:` gives the most a
+  run can cost before it starts, and `maximumCost` refuses a run that can cost more, or whose cost cannot be known,
+  with `kNFKError_InferenceCostLimitExceeded`.
+- A backend can state the longest reply it lets a run have (`maximumOutputTokenCountForRequest:`).
+  `NFKAnthropicBackend` does, since it raises a request's limit to make room for thinking.
 - `NFKOutputUsage` counts the tokens written to the provider's cache (`NFKUsageCacheWriteTokens`), and those kept
   for the longer retention (`NFKUsageLongCacheWriteTokens`), for Anthropic, OpenAI, and OpenRouter.
 

@@ -1129,6 +1129,14 @@ static NFKMesh *ExampleSheetMesh(void)
 	XCTAssertEqualObjects([spent[NFKCostAmount] stringValue], @"0.000184", @"11 at $4 and 7 at $20 a million");
 	XCTAssertEqualObjects(spent[NFKCostBasis], NFKCostBasisEstimated);
 	XCTAssertNotNil(price.readDate);
+
+	NFKPricedBackend *priced = [[NFKPricedBackend alloc] initWithBackend:[NFKPassthroughBackend new] price:price];
+	priced.maximumCost = [NSDecimalNumber decimalNumberWithString:@"0.01"];
+	priced.defaultMaximumOutputTokens = @2000;
+	NSError *error = nil;
+	XCTAssertNil([priced runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }] error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceCostLimitExceeded, @"2,000 tokens at $20 a million is 4 cents");
+	XCTAssertNotNil(error.userInfo[NFKErrorCostQuoteKey]);
 	XCTAssertGreaterThan([[result outputForKey:NFKOutputReasoning] length], 0);
 }
 

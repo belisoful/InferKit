@@ -41,6 +41,7 @@
 #import <InferKit/NFKBackendTool.h>
 #import <InferKit/NFKToolMessages.h>
 #import <InferKit/NFKToolLoop.h>
+#import <InferKit/NFKPricedBackend.h>
 #import <InferKit/NFKMCPClient.h>
 #import <InferKit/NFKAgentCLI.h>
 #import <InferKit/NFKSubprocess.h>

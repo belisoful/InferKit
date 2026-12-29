@@ -1229,6 +1229,13 @@ final class InferKitSwiftExamples: XCTestCase {
         let estimate = price?.cost(forUsage: [NFKUsageInputTokens: 11, NFKUsageOutputTokens: 7])
         XCTAssertEqual(estimate?[NFKCostAmount] as? NSDecimalNumber, NSDecimalNumber(string: "0.000184"))
         XCTAssertEqual(estimate?[NFKCostBasis] as? String, NFKCostBasisEstimated)
+
+        let priced = NFKPricedBackend(backend: NFKPassthroughBackend(), price: price)
+        priced.maximumCost = NSDecimalNumber(string: "0.01")
+        priced.defaultMaximumOutputTokens = 2000
+        XCTAssertThrowsError(try priced.runInference(for: NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"]))) { error in
+            XCTAssertEqual((error as NSError).code, NFKInferenceError.error_InferenceCostLimitExceeded.rawValue)
+        }
     }
 
     // MARK: Where Core ML runs (Docs/examples.md: Where Core ML actually runs)

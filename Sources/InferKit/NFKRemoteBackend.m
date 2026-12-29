@@ -154,6 +154,11 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 	return keys;
 }
 
+- (nullable NSNumber *)maximumOutputTokenCountForRequest:(NFKInferenceRequest *)request
+{
+	return NFKRemoteOutputLimitBoundsCharge(self.modelName, self.endpointURL) ? request.parameters[NFKParameterMaxTokens] : nil;
+}
+
 - (NSSet<NSString *> *)supportedInputKeys
 {
 	return [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages,
