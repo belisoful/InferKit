@@ -867,8 +867,9 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 	}
 	NSDictionary *inputDetails = [usage[@"prompt_tokens_details"] isKindOfClass:NSDictionary.class] ? usage[@"prompt_tokens_details"] : nil;
 	NSDictionary *outputDetails = [usage[@"completion_tokens_details"] isKindOfClass:NSDictionary.class] ? usage[@"completion_tokens_details"] : nil;
-	return NFKRemoteUsage(usage[@"prompt_tokens"], inputDetails[@"cached_tokens"],
-						  usage[@"completion_tokens"], outputDetails[@"reasoning_tokens"]);
+	NSDictionary *counts = NFKRemoteUsage(usage[@"prompt_tokens"], inputDetails[@"cached_tokens"],
+										  usage[@"completion_tokens"], outputDetails[@"reasoning_tokens"]);
+	return NFKRemoteUsageWithCacheWrites(counts, inputDetails[@"cache_write_tokens"], nil);
 }
 
 - (nullable NFKInferenceResult *)resultWithText:(nullable NSString *)text

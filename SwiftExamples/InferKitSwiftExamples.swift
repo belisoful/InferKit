@@ -1224,6 +1224,11 @@ final class InferKitSwiftExamples: XCTestCase {
         XCTAssertEqual(cost?[NFKCostAmount] as? NSDecimalNumber, NSDecimalNumber(string: "0.0037756"))
         XCTAssertEqual(cost?[NFKCostBasis] as? String, NFKCostBasisCharged)
         XCTAssertNil(cost?[NFKCostIsPartial])
+
+        let price = NFKModelPrice.publishedPrice(forModelName: "claude-opus-5-6", provider: .anthropic)
+        let estimate = price?.cost(forUsage: [NFKUsageInputTokens: 11, NFKUsageOutputTokens: 7])
+        XCTAssertEqual(estimate?[NFKCostAmount] as? NSDecimalNumber, NSDecimalNumber(string: "0.000184"))
+        XCTAssertEqual(estimate?[NFKCostBasis] as? String, NFKCostBasisEstimated)
     }
 
     // MARK: Where Core ML runs (Docs/examples.md: Where Core ML actually runs)

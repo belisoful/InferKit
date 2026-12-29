@@ -1276,7 +1276,9 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 	}
 	NSDictionary *outputDetails = [usage[@"output_tokens_details"] isKindOfClass:NSDictionary.class] ? usage[@"output_tokens_details"] : nil;
 	NSNumber *thinking = [outputDetails[@"thinking_tokens"] isKindOfClass:NSNumber.class] ? outputDetails[@"thinking_tokens"] : nil;
-	return NFKRemoteUsage(input, cacheRead, usage[@"output_tokens"], thinking);
+	NSDictionary *writes = [usage[@"cache_creation"] isKindOfClass:NSDictionary.class] ? usage[@"cache_creation"] : nil;
+	return NFKRemoteUsageWithCacheWrites(NFKRemoteUsage(input, cacheRead, usage[@"output_tokens"], thinking), cacheWrite,
+										 writes[@"ephemeral_1h_input_tokens"]);
 }
 
 /*! Joins the text blocks into the text output and reads the tool uses. The API returns a list of

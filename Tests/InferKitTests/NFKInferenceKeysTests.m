@@ -39,6 +39,8 @@
 	XCTAssertEqualObjects(NFKReasoningEffortDeep, @"deep");
 	XCTAssertEqualObjects(NFKUsageInputTokens, @"inputTokens");
 	XCTAssertEqualObjects(NFKUsageCachedTokens, @"cachedTokens");
+	XCTAssertEqualObjects(NFKUsageCacheWriteTokens, @"cacheWriteTokens");
+	XCTAssertEqualObjects(NFKUsageLongCacheWriteTokens, @"longCacheWriteTokens");
 	XCTAssertEqualObjects(NFKUsageOutputTokens, @"outputTokens");
 	XCTAssertEqualObjects(NFKUsageReasoningTokens, @"reasoningTokens");
 	XCTAssertEqualObjects(NFKOutputCost, @"cost");

@@ -95,6 +95,12 @@ NSDictionary<NSString *, NSNumber *> * _Nullable NFKRemoteUsage(NSNumber * _Null
 														 NSNumber * _Nullable outputTokens,
 														 NSNumber * _Nullable reasoningTokens);
 
+/*! usage with the tokens a provider wrote to its cache, and how many of them for its longer retention. A
+	count the provider leaves out is left out. Introduced in InferKit 0.4.0. */
+NSDictionary<NSString *, NSNumber *> * _Nullable NFKRemoteUsageWithCacheWrites(NSDictionary<NSString *, NSNumber *> * _Nullable usage,
+																			   id _Nullable writtenTokens,
+																			   id _Nullable longWrittenTokens);
+
 NS_ASSUME_NONNULL_END
 
 #endif /* NFKRemoteMediaSupport_h */

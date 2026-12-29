@@ -7,6 +7,7 @@
 #define NFKRemoteModel_h
 
 #import <Foundation/Foundation.h>
+#import <InferKit/NFKModelPrice.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -55,6 +56,11 @@ NS_ASSUME_NONNULL_BEGIN
 /*! What the model can do, as a local runner names it ("completion", "tools", "vision",
 	"embedding", "thinking"), where reported. The OpenAI envelope carries none. */
 @property (nonatomic, copy, readonly, nullable) NSArray<NSString *> *capabilities;
+
+/*! What the model charges for its tokens, where the list says so (OpenRouter). nil says nothing about the price:
+	NFKModelPrice's publishedPriceForModelName:provider: holds those of some other services. Introduced in
+	InferKit 0.4.0. */
+@property (nonatomic, copy, readonly, nullable) NFKModelPrice *price;
 
 /*! The provider's entry as received. */
 @property (nonatomic, copy, readonly) NSDictionary<NSString *, id> *raw;

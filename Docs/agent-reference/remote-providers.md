@@ -1487,6 +1487,24 @@ that returns nil for a preset without the API.
   as OpenRouter's. The native route carries the whole dictionary.
 - No live call has confirmed the fields; each is read from the provider's reference.
 
+**Token prices (`NFKModelPrice`, the table in `NFKPublishedPrices.m`; pages read 2026-12-28).**
+
+- To refresh a list, read its page again, replace the whole list, and move its day. `NFKModelPriceTests` checks
+  every entry for order and for the relations the pages hold to (cached < input < written < written long, input <
+  output, long prompt > short). OpenRouter's model list is an independent check of the figures: its Anthropic,
+  xAI, OpenAI, and Gemini prices agreed, except `openai/gpt-5.6-sol` and `google/gemini-3.8-flash`, which it sells
+  at 1.1 times the provider's price.
+- A long prompt moves the whole run to the higher price. OpenAI (272,000), Anthropic's Haiku 5.5 (100,000), and
+  Gemini 3.1 Pro (200,000) charge it above the threshold, xAI from 200,000 on.
+- `gemini-3.8-flash` and `gemini-3.6-flash` double on 2027-01-01, which the table holds as a second entry.
+- DeepSeek charges half off-peak. The table holds the peak price, so an off-peak run is estimated at twice its charge.
+- `gpt-4o-2024-05-13` is held without a price: OpenAI's page does not list it, and OpenRouter sells it at twice
+  the undated name's.
+- The cached and written tokens are part of `NFKUsageInputTokens`, so each token is charged once. OpenAI reports
+  the writes by retention under `input_tokens_details.cache_write_tokens_details` on Responses alone, Anthropic
+  under `cache_creation`.
+- Not held: Mistral, Groq, Together, Meta, Model Studio, and every image, video, and speech price.
+
 **Video styles (`NFKRemoteVideoAPIStyle`, 2026-09-22).** `backendForProvider:` picks gemini →
 Sora-compatible, openai → OpenAI, xai / together / openrouter → their own, and nil for every other
 preset; `backendForProvider:apiStyle:apiKey:modelName:` reaches Gemini's native Veo. Moving the default between

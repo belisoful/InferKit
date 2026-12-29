@@ -450,6 +450,12 @@ extern NSString * const NFKFinishReasonDeadline;
 extern NSString * const NFKUsageInputTokens;
 /*! How many of the input tokens were served from the provider's cache (NSNumber). */
 extern NSString * const NFKUsageCachedTokens;
+/*! How many of the input tokens were written to the provider's cache, where it charges for that (NSNumber).
+	Introduced in InferKit 0.4.0. */
+extern NSString * const NFKUsageCacheWriteTokens;
+/*! How many of NFKUsageCacheWriteTokens were written for the provider's longer retention, which costs more: one
+	hour at Anthropic, twelve at OpenAI (NSNumber). Introduced in InferKit 0.4.0. */
+extern NSString * const NFKUsageLongCacheWriteTokens;
 /*! The tokens the reply cost, the reasoning ones included (NSNumber). */
 extern NSString * const NFKUsageOutputTokens;
 /*! How many of the output tokens went to reasoning (NSNumber). */

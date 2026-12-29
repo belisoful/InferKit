@@ -261,6 +261,23 @@
 	XCTAssertNil([self costOf:[self fluxWithSubmitCost:nil settledCost:nil]]);
 }
 
+- (void)testTokensWrittenToTheCacheAreCounted
+{
+	NFKCostStubChat *chat = [self chatAt:@"openrouter.ai" usage:@"{\"prompt_tokens\":10,\"prompt_tokens_details\":{\"cache_write_tokens\":7}}"];
+	NSDictionary *usage = [[chat runInferenceForRequest:[self prompt] error:NULL] outputForKey:NFKOutputUsage];
+	XCTAssertEqualObjects(usage, (@{ NFKUsageInputTokens: @10, NFKUsageCacheWriteTokens: @7 }));
+
+	NFKCostStubResponses *responses = [[NFKCostStubResponses alloc] init];
+	responses.endpointURL = [NSURL URLWithString:@"https://api.openai.com/v1/responses"];
+	responses.modelName = @"m";
+	responses.body = @"{\"id\":\"r\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\","
+		"\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}],\"usage\":{\"input_tokens\":12000,\"input_tokens_details\":"
+		"{\"cached_tokens\":4000,\"cache_write_tokens\":7000,\"cache_write_tokens_details\":{\"ttl_30m_tokens\":3000,\"ttl_12h_tokens\":4000}}}}";
+	usage = [[responses runInferenceForRequest:[self prompt] error:NULL] outputForKey:NFKOutputUsage];
+	XCTAssertEqualObjects(usage, (@{ NFKUsageInputTokens: @12000, NFKUsageCachedTokens: @4000, NFKUsageCacheWriteTokens: @7000,
+									 NFKUsageLongCacheWriteTokens: @4000 }));
+}
+
 #pragma mark Arithmetic
 
 - (void)testAnImpossibleNumberIsNoCostAndEndsNoRun

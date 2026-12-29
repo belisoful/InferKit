@@ -43,6 +43,17 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   fractions, which were cut off before.
 - The server's chat route passes a charged cost on as `usage.cost`.
 
+#### A price estimates the cost a provider does not state
+
+- `NFKModelPrice` holds what a model charges for its input, cached, cache-written, and output tokens, with a
+  second price for a long prompt, and `costForUsage:` applies it to a run's counts.
+- `publishedPriceForModelName:provider:` answers the standard prices of OpenAI, Anthropic, xAI, Google Gemini, and
+  DeepSeek text models as their own pages stated them, with the page and the day. A price announced for a later
+  day holds from that day.
+- `NFKRemoteModel` carries the price OpenRouter's list gives each model.
+- `NFKOutputUsage` counts the tokens written to the provider's cache (`NFKUsageCacheWriteTokens`), and those kept
+  for the longer retention (`NFKUsageLongCacheWriteTokens`), for Anthropic, OpenAI, and OpenRouter.
+
 #### The core compiles for the Simulator
 
 - The Simulator SDK declares none of VideoToolbox's frame-processor configurations, because every

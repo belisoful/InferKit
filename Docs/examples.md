@@ -1652,6 +1652,22 @@ An absent cost means the provider did not say, so show it as unknown and not as 
 (`NFKCostBasisListPrice`, Perplexity's) leaves an account's discounts out. `NFKToolLoop` adds up its turns:
 the sum is as certain as its least certain turn.
 
+Estimating a cost the provider does not state. `NFKModelPrice` holds the token prices read on the providers' own
+pages and applies them to a run's counts:
+
+<!-- objc-check: continues -->
+```objc
+NFKModelPrice *price = [NFKModelPrice publishedPriceForModelName:@"claude-opus-5-6"
+                                                        provider:NFKRemoteProvider.anthropic];
+NSDictionary *spent = [paid outputForKey:NFKOutputCost]                       // what the provider says, first
+    ?: [price costForUsage:[paid outputForKey:NFKOutputUsage]];               // else NFKCostBasisEstimated, or nil
+NSLog(@"%@ %@, prices read %@", spent[NFKCostAmount], spent[NFKCostCurrency], price.readDate);
+```
+
+A provider can change its prices after `readDate`, so show an estimate as one. A model from OpenRouter's list
+carries its price under `price`, and an application that has terms of its own sets them on
+`[NFKModelPrice priceWithInputPrice:outputPrice:]`.
+
 Reading a failure. The code is the decision, and it is the same code from any engine.
 
 ```objc

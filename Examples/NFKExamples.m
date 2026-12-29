@@ -1123,6 +1123,12 @@ static NFKMesh *ExampleSheetMesh(void)
 	XCTAssertTrue([cost[NFKCostBasis] isEqual:NFKCostBasisCharged]);
 	XCTAssertFalse([cost[NFKCostIsPartial] boolValue]);
 	XCTAssertNil([result outputForKey:NFKOutputCost], @"unknown, not free");
+
+	NFKModelPrice *price = [NFKModelPrice publishedPriceForModelName:@"claude-opus-5-6" provider:NFKRemoteProvider.anthropic];
+	NSDictionary *spent = [result outputForKey:NFKOutputCost] ?: [price costForUsage:usage];
+	XCTAssertEqualObjects([spent[NFKCostAmount] stringValue], @"0.000184", @"11 at $4 and 7 at $20 a million");
+	XCTAssertEqualObjects(spent[NFKCostBasis], NFKCostBasisEstimated);
+	XCTAssertNotNil(price.readDate);
 	XCTAssertGreaterThan([[result outputForKey:NFKOutputReasoning] length], 0);
 }
 

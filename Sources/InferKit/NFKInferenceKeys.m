@@ -137,6 +137,8 @@ NSString * const NFKCostBasisEstimated		= @"estimated";
 NSString * const NFKCostIsPartial			= @"isPartial";
 NSString * const NFKUsageInputTokens		= @"inputTokens";
 NSString * const NFKUsageCachedTokens		= @"cachedTokens";
+NSString * const NFKUsageCacheWriteTokens	= @"cacheWriteTokens";
+NSString * const NFKUsageLongCacheWriteTokens	= @"longCacheWriteTokens";
 NSString * const NFKUsageOutputTokens		= @"outputTokens";
 NSString * const NFKUsageReasoningTokens	= @"reasoningTokens";
 

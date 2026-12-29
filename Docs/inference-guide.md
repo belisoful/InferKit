@@ -222,6 +222,7 @@ companion packages add engines the core cannot host, without raising the core's 
 | `NFKRemoteTokenCounter` | core | Anthropic, Gemini, xAI, Meta, llama.cpp counting | A request → its token count, and the ids where the service returns them. A counting object, not a backend. |
 | `NFKRemoteFileStore` | core | OpenAI-shape, Anthropic, and Gemini Files APIs | Upload, list, download, and delete; an `NFKRemoteFile` under a document or image key goes out as a file reference. A storage object, not a backend. |
 | `NFKRemoteRetrievalStore` | core | OpenAI vector stores, xAI collections, Gemini file search stores, Mistral libraries | Create, fill, list, and delete stores; search → `NFKRetrievalMatch`es where the service searches directly. A storage object, not a backend. |
+| `NFKModelPrice` | core | OpenAI, Anthropic, xAI, Gemini, DeepSeek, OpenRouter | A model's token prices, and what a run's token counts come to. |
 | `NFKRemoteUsageReporter` | core | Anthropic, OpenAI, xAI, OpenRouter, DeepSeek, Mistral reporting | Usage buckets, spend in dollars, and balances. Read only; most calls take an administrative key the app's user supplies. |
 | `NFKRemoteModerationBackend` | core | An OpenAI-compatible moderation endpoint | Text (and an image) → per-category `NFKClassification`s and the verdict under `NFKOutputStructured`. |
 | `NFKRemoteReranker` | core | A hosted rerank endpoint | Query + documents → scores; the same shape as the on-device reranker. A scoring object, not a backend. |
@@ -872,9 +873,15 @@ A result carries `NFKOutputCost` where the provider's reply states a price:
 | Perplexity (Agent API) | text | `NFKCostBasisListPrice`: an account's discounts can make its invoice lower |
 
 - The amount is in dollars, exact to the digit the provider wrote.
-- Every other provider states no cost in its reply, so the output is absent. An absent cost means unknown, not free.
+- Every other provider states no cost in its reply, so the output is absent. An absent cost is unknown, not zero.
 - A failed run has no result, so anything the provider charged for it is not reported here.
 - `NFKToolLoop` adds up the turns of its run. `NFKCostIsPartial` marks a sum that misses a turn.
+- `NFKModelPrice` estimates the cost of a run whose provider states none. `publishedPriceForModelName:provider:`
+  holds the prices of OpenAI, Anthropic, xAI, Google Gemini, and DeepSeek text models, with the page and the day
+  they were read, and `costForUsage:` applies them to `NFKOutputUsage`. The estimate leaves out tools billed per
+  call, batch and fast tiers, regional surcharges, and an account's discounts.
+- A model from OpenRouter's list carries its price (`NFKRemoteModel`'s `price`). An application that knows its own
+  terms fills in an `NFKModelPrice` itself.
 - What the account spent over days or by model comes from `NFKRemoteUsageReporter`, which reads the provider's own
   reports.
 

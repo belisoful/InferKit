@@ -8,8 +8,7 @@
 #import "NFKRunCost.h"
 #import <InferKit/NFKInferenceKeys.h>
 
-/*! Answers not-a-number where the default behavior raises, so no number in a reply can end a run. */
-static NSDecimalNumberHandler *NFKRunCostArithmetic(void)
+NSDecimalNumberHandler *NFKRunCostArithmetic(void)
 {
 	return [NSDecimalNumberHandler decimalNumberHandlerWithRoundingMode:NSRoundPlain scale:NSDecimalNoScale
 													   raiseOnExactness:NO raiseOnOverflow:NO raiseOnUnderflow:NO

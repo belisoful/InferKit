@@ -110,6 +110,7 @@ prefers ``NFKInferenceJob`` for anything interactive. See <doc:TheInferenceContr
 - ``NFKRetrievalStoreRecord``
 - ``NFKRetrievalDocument``
 - ``NFKRetrievalMatch``
+- ``NFKModelPrice``
 - ``NFKRemoteUsageReporter``
 - ``NFKUsageBucket``
 - ``NFKCostEntry``

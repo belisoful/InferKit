@@ -1207,7 +1207,9 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	if (usage != nil) {
 		NSDictionary *input = [usage[@"input_tokens_details"] isKindOfClass:NSDictionary.class] ? usage[@"input_tokens_details"] : nil;
 		NSDictionary *output = [usage[@"output_tokens_details"] isKindOfClass:NSDictionary.class] ? usage[@"output_tokens_details"] : nil;
+		NSDictionary *writes = [input[@"cache_write_tokens_details"] isKindOfClass:NSDictionary.class] ? input[@"cache_write_tokens_details"] : nil;
 		NSDictionary *counts = NFKRemoteUsage(usage[@"input_tokens"], input[@"cached_tokens"], usage[@"output_tokens"], output[@"reasoning_tokens"]);
+		counts = NFKRemoteUsageWithCacheWrites(counts, input[@"cache_write_tokens"], writes[@"ttl_12h_tokens"]);
 		if (counts != nil) {
 			outputs[NFKOutputUsage] = counts;
 		}

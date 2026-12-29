@@ -513,7 +513,8 @@
 {
 	self.anthropic.stagedLines = @[
 		(@"data: {\"type\":\"message_start\",\"message\":{\"role\":\"assistant\",\"content\":[],"
-		  "\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":4,\"cache_creation_input_tokens\":2}}}"),
+		  "\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":4,\"cache_creation_input_tokens\":2,"
+		  "\"cache_creation\":{\"ephemeral_5m_input_tokens\":1,\"ephemeral_1h_input_tokens\":1}}}}"),
 		@"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}",
 		@"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"two plus two\"}}",
 		@"data: {\"type\":\"content_block_stop\",\"index\":0}",
@@ -530,6 +531,8 @@
 	NSDictionary *usage = [job.result outputForKey:NFKOutputUsage];
 	XCTAssertEqualObjects(usage[NFKUsageInputTokens], @18, @"the whole input: read, cache read, and cache written");
 	XCTAssertEqualObjects(usage[NFKUsageCachedTokens], @4);
+	XCTAssertEqualObjects(usage[NFKUsageCacheWriteTokens], @2);
+	XCTAssertEqualObjects(usage[NFKUsageLongCacheWriteTokens], @1, @"the ones kept for an hour");
 	XCTAssertEqualObjects(usage[NFKUsageOutputTokens], @6);
 }
 

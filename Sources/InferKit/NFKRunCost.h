@@ -15,6 +15,9 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/*! Answers not-a-number where the default behavior raises, so no number in a reply can end a run. */
+NSDecimalNumberHandler *NFKRunCostArithmetic(void);
+
 /*! The decimal number a reply wrote, or nil for a value that is no number. A JSON fraction arrives as a double that can
 	be one step off (70.4 reads back as 70.40000000000001), so it is taken at the 15 digits a double keeps. A longer
 	fraction arrives as an NSDecimalNumber and stays as it is. */

@@ -332,3 +332,18 @@ NSDictionary<NSString *, NSNumber *> * _Nullable NFKRemoteUsage(NSNumber * _Null
 	}
 	return usage.count > 0 ? [usage copy] : nil;
 }
+
+NSDictionary<NSString *, NSNumber *> * _Nullable NFKRemoteUsageWithCacheWrites(NSDictionary<NSString *, NSNumber *> * _Nullable usage,
+																			   id _Nullable writtenTokens,
+																			   id _Nullable longWrittenTokens)
+{
+	if (usage == nil || ![writtenTokens isKindOfClass:NSNumber.class]) {
+		return usage;
+	}
+	NSMutableDictionary<NSString *, NSNumber *> *whole = [usage mutableCopy];
+	whole[NFKUsageCacheWriteTokens] = writtenTokens;
+	if ([longWrittenTokens isKindOfClass:NSNumber.class]) {
+		whole[NFKUsageLongCacheWriteTokens] = longWrittenTokens;
+	}
+	return whole;
+}

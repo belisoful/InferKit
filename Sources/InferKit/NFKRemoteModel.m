@@ -4,6 +4,7 @@
 //
 
 #import <InferKit/NFKRemoteModel.h>
+#import "NFKModelPricePrivate.h"
 
 @interface NFKRemoteModel ()
 @property (nonatomic, copy, readwrite) NSString *identifier;
@@ -15,6 +16,7 @@
 @property (nonatomic, copy, readwrite, nullable) NSNumber *sizeBytes;
 @property (nonatomic, copy, readwrite, nullable) NSString *quantization;
 @property (nonatomic, copy, readwrite, nullable) NSArray<NSString *> *capabilities;
+@property (nonatomic, copy, readwrite, nullable) NFKModelPrice *price;
 @property (nonatomic, copy, readwrite) NSDictionary<NSString *, id> *raw;
 @end
 
@@ -57,6 +59,7 @@
 	model.quantization = [self stringIn:entry forKey:@"quantization"]
 		?: [self stringIn:details forKey:@"quantization_level"];
 	model.capabilities = [self stringsIn:entry forKey:@"capabilities"];
+	model.price = [NFKModelPrice priceInModelEntry:entry];
 	model.raw = entry;
 	return model;
 }

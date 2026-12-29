@@ -172,6 +172,8 @@ static const void *const NFKPluginPublicInterface[] = {
 	(const void *)&NFKFinishReasonDeadline,
 	(const void *)&NFKUsageInputTokens,
 	(const void *)&NFKUsageCachedTokens,
+	(const void *)&NFKUsageCacheWriteTokens,
+	(const void *)&NFKUsageLongCacheWriteTokens,
 	(const void *)&NFKUsageOutputTokens,
 	(const void *)&NFKUsageReasoningTokens,
 	(const void *)&NFKOutputCost,
