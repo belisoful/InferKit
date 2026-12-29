@@ -125,6 +125,20 @@ final class NFKMLXTrainingEngineTests: XCTestCase {
 
     // MARK: Runs
 
+    func testWorkWithoutTheBufferCacheLeavesNothingInItAndRestoresTheLimit() throws {
+        try requireMLXRuntime()
+        NFKMLXGPU.synchronize()
+        let limit = NFKMLXGPU.cacheLimit
+        NFKMLXGPU.clearCache()
+        XCTAssertThrowsError(try NFKMLXTrainingEngine.withoutBufferCache {
+            eval(MLXArray.ones([1 << 20]) * 2)
+            XCTAssertEqual(NFKMLXGPU.cacheLimit, 0)
+            XCTAssertEqual(NFKMLXGPU.cacheMemory, 0)
+            throw NFKMLXError.unsupportedConfiguration("the body's own error")
+        })
+        XCTAssertEqual(NFKMLXGPU.cacheLimit, limit)
+    }
+
     func testARunReportsItsPhasesStepsAndOutput() throws {
         try requireMLXRuntime()
         let job = try NFKMLXTrainingEngine(runners: [TinyRunner()]).startTraining(request())

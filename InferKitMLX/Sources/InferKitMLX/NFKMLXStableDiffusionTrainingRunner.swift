@@ -12,6 +12,7 @@ import CoreGraphics
 import Foundation
 import InferKit
 import MLX
+import MLXNN
 
 /// The keys of the settings a recipe of ``NFKMLXTrainingEngine`` takes beside the core's `NFKTrainingSetting*`.
 ///
@@ -256,12 +257,12 @@ struct NFKMLXStableDiffusionTrainingRunner: NFKMLXTrainingRunner {
         return (store, sizes)
     }
 
-    /// Converts the frozen network to bfloat16, one layer at a time.
+    /// Converts the frozen network to bfloat16, one layer at a time. A layer `trains` names keeps its float32.
     ///
     /// @discussion The trainer converts a float32 network for the run and keeps the float32 weights to restore,
     /// one and a half times the weights. This run writes the adapters alone, so nothing is restored.
-    static func halve(_ unet: NFKMLXSDUNet) {
-        for (_, layer) in unet.leafModules().flattened() {
+    static func halve(_ network: Module, except trains: (Module) -> Bool = { _ in false }) {
+        for (_, layer) in network.leafModules().flattened() where !trains(layer) {
             layer.apply { $0.dtype == .float32 ? $0.asType(.bfloat16) : $0 }
             eval(layer)
         }

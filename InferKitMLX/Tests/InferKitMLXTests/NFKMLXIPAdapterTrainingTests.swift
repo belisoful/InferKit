@@ -230,6 +230,26 @@ final class NFKMLXIPAdapterTrainingTests: XCTestCase {
         XCTAssertTrue(trained.allSatisfy { $0.hasPrefix("image_proj_model.") || $0.hasSuffix("_ip.weight") }, "\(trained)")
     }
 
+    func testAHalvedReleaseTrainsTheAdapterAsTheTrainersCopyDoes() throws {
+        try requireMLXRuntime()
+        func trained(halved: Bool) throws -> (losses: [Float], adapter: [String: [Float]]) {
+            let net = try withRandomState(MLXRandom.RandomState(seed: 2)) { try self.net() }
+            if halved {
+                NFKMLXIPAdapterFineTuning.halveReleased(net)
+                let types = Dictionary(uniqueKeysWithValues: net.parameters().flattened().map { ($0.0, $0.1.dtype) })
+                let adapter = Set(net.trainableParameters().flattened().map(\.0))
+                XCTAssertEqual(Set(types.filter { $0.value == .float32 }.keys), adapter, "the adapter alone stays float32")
+            }
+            let losses = try NFKMLXIPAdapter.fineTune(net, examples: { _ in [self.example(4)] }, emptyCaption: emptyCaption,
+                                                      learningRate: 1e-3, steps: 3, precision: .bfloat16)
+            return (losses, Dictionary(uniqueKeysWithValues: net.trainableParameters().flattened()
+                .map { ($0.0, $0.1.asArray(Float.self)) }))
+        }
+        let copied = try trained(halved: false), halved = try trained(halved: true)
+        XCTAssertEqual(halved.losses, copied.losses)
+        XCTAssertEqual(halved.adapter, copied.adapter)
+    }
+
     func testARunLowersTheLossAndTheAdapterReloadsForInference() throws {
         try requireMLXRuntime()
         let model = NFKMLXSDTextToImageModel(configuration: Self.tiny)
@@ -366,5 +386,33 @@ final class NFKMLXIPAdapterTrainingTests: XCTestCase {
             inputs: [NFKInputPrompt: "a square", NFKMLXInputImageEmbedding: values],
             parameters: [NFKParameterSteps: 2, NFKParameterWidth: 256, NFKParameterHeight: 256]))
         XCTAssertNotNil(result.output(forKey: NFKOutputImage))
+    }
+
+    /// The Objective-C entry over the release, in float32 and with the UNet held in bfloat16.
+    func testTheEntryHoldsTheReleaseInLessMemoryAtHalfPrecision() throws {
+        try requireMLXRuntime()
+        guard let release = NFKMLXValidationConfig.environment["IK_VAL_SD15_DIR"] else {
+            throw XCTSkip("set IK_VAL_SD15_DIR to the stable-diffusion-v1-5 directory")
+        }
+        let picture = try NFKMLXImageBridge.cgImage(from: MLXArray.ones([256, 256, 3]) * 0.4, options: NFKMLXImageOptions())
+        let embedding = MLXRandom.normal([1024], key: MLXRandom.key(12)).asArray(Float.self).map { NSNumber(value: $0) }
+        var peaks = [Int]()
+        for half in [false, true] {
+            let options = NFKMLXIPAdapterFineTuneOptions(), file = try scratchFile()
+            (options.steps, options.batchSize, options.resolution, options.trainsInHalfPrecision) = (3, 1, 256, half)
+            NFKMLXGPU.clearCache()
+            NFKMLXGPU.resetPeakMemory()
+            let losses = try autoreleasepool {
+                try NFKMLXIPAdapterFineTuning.fineTune(
+                    model: .stableDiffusion15, directoryURL: URL(fileURLWithPath: release), adapterURL: nil, images: [picture],
+                    captions: ["a gray square"], imageEmbeddings: [embedding], options: options, outputURL: file)
+            }
+            peaks.append(NFKMLXGPU.peakMemory)
+            XCTAssertEqual(losses.count, 3)
+            XCTAssertTrue(losses.allSatisfy { $0.floatValue.isFinite })
+            XCTAssertTrue(try MLX.loadArrays(url: file).values.allSatisfy { $0.dtype == .float32 })
+        }
+        print("ip adapter entry: peak \(peaks[0] >> 20) MB in float32, \(peaks[1] >> 20) MB in bfloat16")
+        XCTAssertLessThan(peaks[1], peaks[0])
     }
 }

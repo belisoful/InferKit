@@ -622,7 +622,12 @@ counts below are the ledger's, over its 190 rows.
     first version trained the bias only (`testABFloat16RunComputesInHalfAndKeepsFloat32Masters`).
     A run holds the frozen float32 weights once beside their half-precision copy, 1.5 times their size
     (`testAHalfPrecisionRunHoldsTheFrozenWeightsOnce`). A base loaded at half precision is held once,
-    at half the size, so an adapter run saves memory by loading it that way.
+    at half the size, so an adapter run saves memory by loading it that way. The Objective-C entries of Stable
+    Diffusion and IP-Adapter do: `NFKMLXStableDiffusionTrainingRunner.halve` converts what the run does not train,
+    and a new IP-Adapter copies the released projections before that, in float32.
+  - **An entry encodes its pictures without the buffer cache.** The trainer holds the cache at zero for its steps
+    alone, so `NFKMLXTrainingEngine.withoutBufferCache` covers the encoding before them in Stable Diffusion,
+    IP-Adapter, Marigold, and the ×4 upscaler.
   - **An update averages `accumulationSteps` batches.** Update `s` reads batches
     `s · accumulationSteps + k` for `k` in `0 ..< accumulationSteps` and averages their gradients, as
     transformers' `gradient_accumulation_steps` and mmengine's `accumulative_counts` do. `steps` counts

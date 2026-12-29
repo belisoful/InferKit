@@ -712,6 +712,9 @@ Runtime:
 
 - A run in bfloat16 or float16 over float32 weights held the frozen weights twice while it began, 2.5 times their size with the
   half-precision copy. It holds them once now, 1.5 times.
+- `NFKMLXStableDiffusionFineTuning` and `NFKMLXIPAdapterFineTuning` hold the UNet itself in bfloat16 when
+  `trainsInHalfPrecision` is set, so the option takes less memory than float32. Each step is slower.
+- Those two, Marigold's entry, and the ×4 upscaler's encode their pictures without filling MLX's buffer cache.
 
 #### SwinIR and HAT learn your own pictures
 

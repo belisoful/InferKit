@@ -761,7 +761,8 @@ public final class NFKMLXStableDiffusionFineTuneOptions: NSObject {
     @objc public var seed: UInt64 = 0
     /// Holds one block's activations at a time through the backward pass.
     @objc public var recomputesBlocksInBackward = true
-    /// Computes the passes in bfloat16. The adapters keep a float32 copy.
+    /// Holds the UNet in bfloat16 and computes the passes in it, in less memory and with slower steps. The adapters keep a
+    /// float32 copy.
     @objc public var trainsInHalfPrecision = false
     /// The release the adapters are trained on, such as its repository, for the written file to state. Nil by default.
     @objc public var baseModelName: String?
@@ -867,8 +868,10 @@ public final class NFKMLXStableDiffusionFineTuning: NSObject {
                                 options: NFKMLXStableDiffusionFineTuneOptions,
                                 _ build: (NFKMLXSDExampleReader) throws -> [NFKMLXSDTrainingExample]) throws
         -> [NFKMLXSDTrainingExample] {
-        let examples = try build(NFKMLXSDExampleReader(configuration: configuration, directoryURL: directoryURL,
-                                                       resolution: options.resolution > 0 ? options.resolution : nil))
+        let examples = try NFKMLXTrainingEngine.withoutBufferCache {
+            try build(NFKMLXSDExampleReader(configuration: configuration, directoryURL: directoryURL,
+                                            resolution: options.resolution > 0 ? options.resolution : nil))
+        }
         NFKMLXGPU.clearCache()
         return examples
     }
@@ -876,6 +879,9 @@ public final class NFKMLXStableDiffusionFineTuning: NSObject {
     private static func train(_ unet: NFKMLXSDUNet, predictionType: NFKDiffusionPredictionType,
                               options: NFKMLXStableDiffusionFineTuneOptions, outputDirectoryURL: URL,
                               batches: @escaping (Int) throws -> [NFKMLXSDTrainingExample]) throws -> [NSNumber] {
+        if options.trainsInHalfPrecision {
+            NFKMLXStableDiffusionTrainingRunner.halve(unet)
+        }
         let losses = try NFKMLXTextToImage.fineTune(
             unet, examples: batches, trainable: options.trainable,
             objective: NFKMLXSDObjective(predictionType: predictionType, snrGamma: options.snrGamma > 0 ? options.snrGamma : nil,

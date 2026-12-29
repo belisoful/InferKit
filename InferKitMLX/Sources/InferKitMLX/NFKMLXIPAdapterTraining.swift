@@ -306,7 +306,8 @@ public final class NFKMLXIPAdapterFineTuneOptions: NSObject {
     @objc public var seed: UInt64 = 0
     /// Holds one block's activations at a time through the backward pass.
     @objc public var recomputesBlocksInBackward = true
-    /// Computes the passes in bfloat16. The adapter keeps a float32 copy.
+    /// Holds the UNet in bfloat16 and computes the passes in it, in less memory and with slower steps. The adapter keeps a
+    /// float32 copy.
     @objc public var trainsInHalfPrecision = false
 
     var dropRates: NFKMLXIPAdapterDropRates { .init(image: imageDropRate, caption: captionDropRate, both: bothDropRate) }
@@ -345,11 +346,16 @@ public final class NFKMLXIPAdapterFineTuning: NSObject {
         let configuration = NFKMLXStableDiffusionRelease(model).configuration
         try NFKSDRecipe.requireTrainable(configuration)
         let pictures = try images.map { try NFKMLXImageBridge.cgImage(fromValue: $0) }
-        let (examples, emptyCaption) = try read(pictures, captions: captions, embeddings: imageEmbeddings,
-                                                configuration: configuration, directoryURL: directoryURL, options: options)
+        let (examples, emptyCaption) = try NFKMLXTrainingEngine.withoutBufferCache {
+            try read(pictures, captions: captions, embeddings: imageEmbeddings, configuration: configuration,
+                     directoryURL: directoryURL, options: options)
+        }
         NFKMLXGPU.clearCache()
         let net = try NFKMLXIPAdapter.network(configuration: configuration, directoryURL: directoryURL, adapterURL: adapterURL,
                                               imageEmbeddingDimensions: width)
+        if options.trainsInHalfPrecision {
+            halveReleased(net)
+        }
         let size = max(options.batchSize, 1)
         let losses = try NFKMLXIPAdapter.fineTune(
             net, examples: { step in (0 ..< size).map { examples[(step * size + $0) % examples.count] } },
@@ -361,6 +367,13 @@ public final class NFKMLXIPAdapterFineTuning: NSObject {
             precision: options.trainsInHalfPrecision ? .bfloat16 : .float32)
         try NFKMLXIPAdapter.save(net, to: outputURL)
         return losses.map { NSNumber(value: $0) }
+    }
+
+    /// Converts what the release holds to bfloat16. The adapter stays float32, and a new one starts from the released
+    /// float32 projections.
+    static func halveReleased(_ net: NFKMLXIPAdapterNet) {
+        NFKMLXIPAdapter.freeze(net)
+        NFKMLXStableDiffusionTrainingRunner.halve(net) { !$0.trainableParameters().isEmpty }
     }
 
     /// The examples and the empty caption's states; the reader they come from is released on return.

@@ -589,6 +589,34 @@ final class NFKMLXStableDiffusionTrainingTests: XCTestCase {
         XCTAssertNotNil(result.output(forKey: NFKOutputImage))
     }
 
+    /// The Objective-C entry over the release, in float32 and with the UNet held in bfloat16.
+    func testTheEntryHoldsTheReleaseInLessMemoryAtHalfPrecision() throws {
+        try requireMLXRuntime()
+        guard let path = NFKMLXValidationConfig.environment["IK_VAL_SD15_DIR"] else {
+            throw XCTSkip("set IK_VAL_SD15_DIR to the stable-diffusion-v1-5 directory")
+        }
+        let picture = try ramp(width: 256, height: 256)
+        var peaks = [Int]()
+        for half in [false, true] {
+            let options = NFKMLXStableDiffusionFineTuneOptions(), directory = try scratchDirectory()
+            (options.steps, options.batchSize, options.resolution, options.trainsInHalfPrecision) = (3, 1, 256, half)
+            NFKMLXGPU.clearCache()
+            NFKMLXGPU.resetPeakMemory()
+            let losses = try autoreleasepool {
+                try NFKMLXStableDiffusionFineTuning.fineTune(
+                    model: .stableDiffusion15, directoryURL: URL(fileURLWithPath: path), images: [picture],
+                    captions: ["a color ramp"], options: options, outputDirectoryURL: directory)
+            }
+            peaks.append(NFKMLXGPU.peakMemory)
+            XCTAssertEqual(losses.count, 3)
+            XCTAssertTrue(losses.allSatisfy { $0.floatValue.isFinite })
+            let file = directory.appendingPathComponent("pytorch_lora_weights.safetensors")
+            XCTAssertTrue(try MLX.loadArrays(url: file).values.allSatisfy { $0.dtype == .float32 })
+        }
+        print("sd entry: peak \(peaks[0] >> 20) MB in float32, \(peaks[1] >> 20) MB in bfloat16")
+        XCTAssertLessThan(peaks[1], peaks[0])
+    }
+
     func testTheReleasedInpainterLearnsAPicture() throws {
         try requireMLXRuntime()
         guard let path = NFKMLXValidationConfig.environment["IK_VAL_SD_INPAINT_DIR"] else {

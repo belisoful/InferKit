@@ -146,7 +146,7 @@ public final class NFKMLXTrainingEngine: NSObject, NFKTrainingEngine, Sendable {
 
     /// Runs `body` with MLX's buffer cache held at zero on the GPU. The trainer holds it for its steps alone, and
     /// an encoder that reads images of several sizes would fill it before the first one.
-    private static func withoutBufferCache(_ body: () throws -> Void) throws {
+    static func withoutBufferCache<T>(_ body: () throws -> T) rethrows -> T {
         guard NFKMLXGPU.metalLibraryURL != nil, NFKMLXDevice.currentType == .gpu else { return try body() }
         // Changing the limit trims the cache, which must not happen under work the GPU still reads.
         NFKMLXGPU.synchronize()
@@ -156,7 +156,7 @@ public final class NFKMLXTrainingEngine: NSObject, NFKTrainingEngine, Sendable {
             NFKMLXGPU.synchronize()
             NFKMLXGPU.setCacheLimit(limit)
         }
-        try body()
+        return try body()
     }
 
     private static func finish(_ run: NFKMLXTrainingRun, with outcome: Result<Void, Error>) {

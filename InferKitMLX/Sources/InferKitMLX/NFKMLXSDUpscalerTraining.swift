@@ -303,7 +303,9 @@ extension NFKMLXSDUpscaler {
         }
         let large = try images.map { try NFKMLXImageBridge.cgImage(fromValue: $0) }
         let small = try smallImages?.map { try NFKMLXImageBridge.cgImage(fromValue: $0) }
-        let examples = try encoded(large, small, captions, directoryURL: directoryURL, options: options)
+        let examples = try NFKMLXTrainingEngine.withoutBufferCache {
+            try encoded(large, small, captions, directoryURL: directoryURL, options: options)
+        }
         let unet = try network(directoryURL: directoryURL)
         let sampler = NFKMLXBatchSampler(count: examples.count, batchSize: max(options.batchSize, 1), seed: options.seed)
         let losses = try fineTune(

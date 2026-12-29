@@ -446,9 +446,11 @@ extension NFKMLXMarigold {
     /// Each picture as it is and, where the options ask, mirrored. The autoencoder is released on return.
     private static func encoded(_ pictures: [CGImage], _ maps: [CGImage], directoryURL: URL,
                                 options: NFKMLXMarigoldFineTuneOptions) throws -> [NFKMLXMarigoldTrainingExample] {
-        let reader = try NFKMLXMarigoldExampleReader(directoryURL: directoryURL, resolution: options.resolution)
-        let examples = try zip(pictures, maps).flatMap { picture, map in
-            try (options.mirrors ? [false, true] : [false]).map { try reader.example(image: picture, depthImage: map, flipped: $0) }
+        let examples = try NFKMLXTrainingEngine.withoutBufferCache {
+            let reader = try NFKMLXMarigoldExampleReader(directoryURL: directoryURL, resolution: options.resolution)
+            return try zip(pictures, maps).flatMap { picture, map in
+                try (options.mirrors ? [false, true] : [false]).map { try reader.example(image: picture, depthImage: map, flipped: $0) }
+            }
         }
         NFKMLXGPU.clearCache()
         return examples
