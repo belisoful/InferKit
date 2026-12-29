@@ -59,7 +59,9 @@ What the engine owns, so that no recipe repeats it:
   pixels, 8.5 s and 5.7 s at 768). The cause is not known.
 - **What recipes share.** `NFKMLXTrainingRecipeSupport.swift` describes the settings nearly every run takes, and finds
   the weights file of a model whose release is one file, given as the file or its folder.
-- **Items.** The encoded items sit in the temporary directory, one file each, and go when the run ends.
+- **Items.** The encoded items sit in the temporary directory, one file each, and go when the run ends. A recipe whose
+  items are a few words each reads them into memory with `readItems`, since a lexicon would write over 100,000 files.
+  `NFKMLXError.trainingDataMismatch` thrown while an item is read becomes the unusable-item error with its index.
 
 ## Customization is part of parity
 

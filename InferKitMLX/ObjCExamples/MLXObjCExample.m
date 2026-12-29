@@ -997,6 +997,9 @@
 	XCTAssertEqual(options.steps, 20000);
 	XCTAssertEqual(options.batchSize, 128);
 
+	NFKTrainingRecipe *recipe = [NFKMLXTrainingEngine.sharedEngine recipeWithIdentifier:@"fastspeech2-voice/pronunciation"];
+	XCTAssertEqualObjects(recipe.outputPorts.firstObject.key, NFKOutputText);
+
 	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/lexicon.txt"];
 	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
 	NSArray<NSString *> *symbols = @[ @"<blank>", @"<unk>", @"K" ];

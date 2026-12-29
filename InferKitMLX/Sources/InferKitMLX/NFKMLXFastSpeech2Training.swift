@@ -294,9 +294,7 @@ extension NFKMLXFastSpeech2 {
     /// The ids the acoustic model reads for a phoneme sequence, closed by the vocabulary's `<sos/eos>`. A symbol outside
     /// `vocab.json` throws. Introduced in InferKit 0.4.0.
     public static func tokens(phonemes: [String], vocabularyURL: URL) throws -> [Int] {
-        guard let vocabulary = try JSONSerialization.jsonObject(with: Data(contentsOf: vocabularyURL)) as? [String: Int] else {
-            throw NFKMLXError.unsupportedConfiguration("\(vocabularyURL.lastPathComponent) is not a symbol → id map")
-        }
+        let vocabulary = try vocabulary(contentsOf: vocabularyURL)
         let ids = try phonemes.map { symbol -> Int in
             guard let id = vocabulary[symbol] else {
                 throw NFKMLXError.trainingDataMismatch("\"\(symbol)\" is not one of the voice's phoneme symbols")

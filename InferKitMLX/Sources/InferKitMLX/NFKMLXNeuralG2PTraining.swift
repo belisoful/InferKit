@@ -135,6 +135,25 @@ extension NFKMLXNeuralG2P {
             observer: observer)
     }
 
+    /// The ids of a word's letters and of its phonemes. A word the model cannot learn throws.
+    func ids(_ entry: NFKMLXPronunciation) throws -> (letters: [Int], phonemes: [Int32]) {
+        let configuration = model.configuration
+        let letters = Self.graphemeIDs(word: entry.word.lowercased())
+        guard !letters.isEmpty else {
+            throw NFKMLXError.trainingDataMismatch("\"\(entry.word)\" holds no letter")
+        }
+        let phonemes = try entry.phonemes.map { symbol -> Int32 in
+            guard let id = phonemeID(symbol), id != configuration.startToken, id != configuration.endToken else {
+                throw NFKMLXError.trainingDataMismatch("\"\(symbol)\", in \"\(entry.word)\", is not one of the model's phoneme symbols")
+            }
+            return Int32(id)
+        }
+        guard phonemes.count < configuration.maxLength else {
+            throw NFKMLXError.trainingDataMismatch("\"\(entry.word)\" has \(phonemes.count) phonemes, past the model's \(configuration.maxLength - 1)")
+        }
+        return (letters, phonemes)
+    }
+
     /// Words and phonemes as the network reads them: the letters and which are letters, the phonemes behind the start token, and
     /// the phonemes before the end token with which of them are phonemes.
     func batch(_ pronunciations: [NFKMLXPronunciation]) throws -> [MLXArray] {
@@ -142,22 +161,8 @@ extension NFKMLXNeuralG2P {
             throw NFKMLXError.trainingDataMismatch("a step needs at least one word")
         }
         let configuration = model.configuration
-        let spelled = pronunciations.map { Self.graphemeIDs(word: $0.word.lowercased()) }
-        let said = try pronunciations.map { entry -> [Int32] in
-            let ids = try entry.phonemes.map { symbol -> Int32 in
-                guard let id = phonemeID(symbol), id != configuration.startToken, id != configuration.endToken else {
-                    throw NFKMLXError.trainingDataMismatch("\"\(symbol)\", in \"\(entry.word)\", is not one of the model's phoneme symbols")
-                }
-                return Int32(id)
-            }
-            guard ids.count < configuration.maxLength else {
-                throw NFKMLXError.trainingDataMismatch("\"\(entry.word)\" has \(ids.count) phonemes, past the model's \(configuration.maxLength - 1)")
-            }
-            return ids
-        }
-        if let index = spelled.firstIndex(where: \.isEmpty) {
-            throw NFKMLXError.trainingDataMismatch("\"\(pronunciations[index].word)\" holds no letter")
-        }
+        let entries = try pronunciations.map(ids)
+        let spelled = entries.map(\.letters), said = entries.map(\.phonemes)
         let rows = pronunciations.count, letters = spelled.map(\.count).max() ?? 0, length = (said.map(\.count).max() ?? 0) + 1
         let start = Int32(configuration.startToken), end = Int32(configuration.endToken)
         var graphemes = [Int32](), isLetter = [Bool](), inputs = [Int32](), targets = [Int32](), isTarget = [Bool]()

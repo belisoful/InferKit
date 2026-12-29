@@ -204,24 +204,37 @@ final class NFKMLXTrainingRun: @unchecked Sendable {
 
     /// Reads and encodes every item. `encode` answers the arrays a step needs of one item.
     func prepareItems(_ encode: (NFKTrainingItem, Int) throws -> [String: MLXArray]) throws -> NFKMLXTrainingItemStore {
-        let source = request.items
-        let count = Int(source.trainingItemCount)
-        try begin(.preparingItems, count: count)
         let store = try NFKMLXTrainingItemStore()
-        for index in 0 ..< count {
-            try verify()
-            try autoreleasepool {
-                try store.append(try encoded(source, at: index, encode))
-            }
+        try eachItem(encode) { arrays in
+            try store.append(arrays)
             if let failure = NFKMLXErrorScope.failure { throw failure }
             job.reportPreparedItemsByteCount(store.byteCount)
-            job.reportCompletedCount(index + 1)
         }
         return store
     }
 
-    private func encoded(_ source: NFKTrainingItemSource, at index: Int,
-                         _ encode: (NFKTrainingItem, Int) throws -> [String: MLXArray]) throws -> [String: MLXArray] {
+    /// Reads every item into memory, for a recipe whose items are a few words of text.
+    func readItems<Value>(_ read: (NFKTrainingItem, Int) throws -> Value) throws -> [Value] {
+        var values = [Value]()
+        try eachItem(read) { values.append($0) }
+        return values
+    }
+
+    private func eachItem<Value>(_ read: (NFKTrainingItem, Int) throws -> Value, keep: (Value) throws -> Void) throws {
+        let source = request.items
+        let count = Int(source.trainingItemCount)
+        try begin(.preparingItems, count: count)
+        for index in 0 ..< count {
+            try verify()
+            try autoreleasepool {
+                try keep(try value(source, at: index, read))
+            }
+            job.reportCompletedCount(index + 1)
+        }
+    }
+
+    private func value<Value>(_ source: NFKTrainingItemSource, at index: Int,
+                              _ read: (NFKTrainingItem, Int) throws -> Value) throws -> Value {
         let item: NFKTrainingItem
         do {
             item = try source.trainingItem(at: UInt(index))
@@ -232,9 +245,11 @@ final class NFKMLXTrainingRun: @unchecked Sendable {
             throw Self.error(.unusableItem, problem.message, problems: [problem])
         }
         do {
-            return try encode(item, index)
+            return try read(item, index)
         } catch let error as NFKMLXError {
-            throw error
+            guard case .trainingDataMismatch(let reason) = error else { throw error }
+            throw Self.unusable(index, code: NFKTrainingProblemUnreadableValue, key: "items",
+                                underlying: Self.error(.unusableItem, reason, underlying: error))
         } catch {
             throw Self.unusable(index, code: NFKTrainingProblemUnreadableValue, key: "items", underlying: error)
         }

@@ -7717,6 +7717,9 @@ NFKMLXNeuralG2PFineTuneOptions *lexiconOptions = [[NFKMLXNeuralG2PFineTuneOption
 
 - The first two symbols are the start and end tokens. The voice's `<blank>` and `<unk>` hold those places.
 - Saved as `g2p.safetensors` in the voice's release directory, the file lets the voice read text.
+- `NFKMLXTrainingEngine` runs the same recipe as `fastspeech2-voice/pronunciation`, given the voice's release directory. An
+  item holds a word under `NFKInputPrompt` and its phonemes, separated by spaces, under `NFKOutputText`. A run continues from
+  the directory's `g2p.safetensors` where there is one.
 
 ### Teaching the FastSpeech2 voice your own recordings
 

@@ -501,11 +501,7 @@ public final class NFKMLXVoice {
         try NFKMLXFastSpeech2.loadWeights(into: acoustic, from: acousticURL)
         let vocoder = NFKMLXHiFiGANNet(NFKMLXHiFiGANConfiguration())
         try NFKMLXHiFiGAN.loadWeights(into: vocoder, from: vocoderURL)
-        let data = try Data(contentsOf: vocabularyURL)
-        guard let vocabulary = try JSONSerialization.jsonObject(with: data) as? [String: Int] else {
-            throw NFKMLXError.unsupportedConfiguration(
-                "\(vocabularyURL.lastPathComponent) is not a symbol → id map")
-        }
+        let vocabulary = try NFKMLXFastSpeech2.vocabulary(contentsOf: vocabularyURL)
         return NFKMLXVoice(acoustic: acoustic, vocoder: vocoder, vocabulary: vocabulary)
     }
 

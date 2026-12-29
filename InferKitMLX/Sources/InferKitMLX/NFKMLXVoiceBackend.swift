@@ -78,11 +78,24 @@ extension NFKMLXFastSpeech2 {
 
     /// A G2P model whose ids name `voice`'s vocabulary symbols.
     static func g2p(weightsURL: URL, voice: NFKMLXVoice) throws -> NFKMLXNeuralG2P {
-        var symbols = [String](repeating: "<unk>", count: (voice.vocabulary.values.max() ?? -1) + 1)
-        for (symbol, id) in voice.vocabulary where id >= 0 {
+        try NFKMLXNeuralG2P.g2p(weightsURL: weightsURL, phonemeSymbols: phonemeSymbols(voice.vocabulary))
+    }
+
+    /// The symbol of each id in a voice's vocabulary.
+    static func phonemeSymbols(_ vocabulary: [String: Int]) -> [String] {
+        var symbols = [String](repeating: "<unk>", count: (vocabulary.values.max() ?? -1) + 1)
+        for (symbol, id) in vocabulary where id >= 0 {
             symbols[id] = symbol
         }
-        return try NFKMLXNeuralG2P.g2p(weightsURL: weightsURL, phonemeSymbols: symbols)
+        return symbols
+    }
+
+    /// The symbol → id map a voice's `vocab.json` holds.
+    static func vocabulary(contentsOf url: URL) throws -> [String: Int] {
+        guard let vocabulary = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Int] else {
+            throw NFKMLXError.unsupportedConfiguration("\(url.lastPathComponent) is not a symbol → id map")
+        }
+        return vocabulary
     }
 
     /// The combined checkpoint and vocabulary a voice release directory holds.

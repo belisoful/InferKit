@@ -43,6 +43,7 @@ public final class NFKMLXTrainingEngine: NSObject, NFKTrainingEngine, Sendable {
         NFKMLXStableDiffusionTrainingRunner(model: .stableDiffusion15, displayName: "Stable Diffusion 1.5",
                                             memory: .stableDiffusion15),
         NFKMLXChronosTrainingRunner(),
+        NFKMLXNeuralG2PTrainingRunner(),
     ]
 
     /// Every run of the process, one after another: the cache policy a run sets is the process's own.
