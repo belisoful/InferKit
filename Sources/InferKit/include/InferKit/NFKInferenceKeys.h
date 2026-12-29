@@ -455,6 +455,30 @@ extern NSString * const NFKUsageOutputTokens;
 /*! How many of the output tokens went to reasoning (NSNumber). */
 extern NSString * const NFKUsageReasoningTokens;
 
+/*! What the run cost in money, where the provider's reply states it (NSDictionary keyed by NFKCostAmount,
+	NFKCostCurrency, NFKCostBasis, and NFKCostIsPartial). OpenRouter, xAI, Perplexity's Agent API, and Black
+	Forest Labs state one. A run whose provider states no cost leaves the output absent, which does not mean
+	it was free. Introduced in InferKit 0.4.0. */
+extern NSString * const NFKOutputCost;
+/*! The amount in the currency's main unit, dollars and not cents (NSNumber). It is an NSDecimalNumber as a
+	backend reports it, so amounts add up exactly. Introduced in InferKit 0.4.0. */
+extern NSString * const NFKCostAmount;
+/*! The ISO currency code, upper case (NSString). Introduced in InferKit 0.4.0. */
+extern NSString * const NFKCostCurrency;
+/*! How far the amount can be trusted, one of the NFKCostBasis values (NSString). Introduced in InferKit
+	0.4.0. */
+extern NSString * const NFKCostBasis;
+/*! "charged": what the provider says it charged the account for the run. */
+extern NSString * const NFKCostBasisCharged;
+/*! "list_price": the provider's published price for the run. An account's discounts can make its invoice
+	lower. */
+extern NSString * const NFKCostBasisListPrice;
+/*! "estimated": worked out from prices and counts. */
+extern NSString * const NFKCostBasisEstimated;
+/*! YES when part of the spend is missing from the amount (NSNumber), as when one turn of a tool run states
+	no cost. Absent otherwise. Introduced in InferKit 0.4.0. */
+extern NSString * const NFKCostIsPartial;
+
 /*! The family of the loaded model, such as "qwen3" or "whisper" (NSString). The NFKModelInfo* keys
 	describe a backend's loaded model under modelInfo; a backend fills the ones it knows and leaves
 	the rest out. Introduced in InferKit 0.4.0. */

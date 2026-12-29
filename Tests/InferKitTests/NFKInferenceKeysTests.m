@@ -41,6 +41,14 @@
 	XCTAssertEqualObjects(NFKUsageCachedTokens, @"cachedTokens");
 	XCTAssertEqualObjects(NFKUsageOutputTokens, @"outputTokens");
 	XCTAssertEqualObjects(NFKUsageReasoningTokens, @"reasoningTokens");
+	XCTAssertEqualObjects(NFKOutputCost, @"cost");
+	XCTAssertEqualObjects(NFKCostAmount, @"amount");
+	XCTAssertEqualObjects(NFKCostCurrency, @"currency");
+	XCTAssertEqualObjects(NFKCostBasis, @"basis");
+	XCTAssertEqualObjects(NFKCostBasisCharged, @"charged");
+	XCTAssertEqualObjects(NFKCostBasisListPrice, @"list_price");
+	XCTAssertEqualObjects(NFKCostBasisEstimated, @"estimated");
+	XCTAssertEqualObjects(NFKCostIsPartial, @"isPartial");
 	XCTAssertEqualObjects(NFKParameterReasoningDeadline, @"reasoningDeadline");
 	XCTAssertEqualObjects(NFKParameterRenewsReasoningDeadline, @"renewsReasoningDeadline");
 	XCTAssertEqualObjects(NFKOutputReasoningDeadline, @"reasoningDeadlineReport");

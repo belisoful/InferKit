@@ -17,6 +17,7 @@
 #import "NFKRemoteBatchPrivate.h"
 #import "NFKRemoteTransportPrivate.h"
 #import "NFKRemoteMediaSupport.h"
+#import "NFKRunCost.h"
 #import "NFKJobGuard.h"
 #import <ImageIO/ImageIO.h>
 
@@ -231,7 +232,7 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 
 - (NSSet<NSString *> *)supportedOutputKeys
 {
-	return [NSSet setWithArray:@[ NFKOutputImage, NFKOutputImages, NFKOutputVideo, NFKOutputVideos, NFKOutputText,
+	return [NSSet setWithArray:@[ NFKOutputImage, NFKOutputImages, NFKOutputVideo, NFKOutputVideos, NFKOutputText, NFKOutputCost,
 								  NFKRemoteBackendRawKey ]];
 }
 
@@ -279,6 +280,7 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 	__block BOOL finished = NO;
 	__block NSString *eventName = nil;
 	__block NSError *reported = nil;
+	__block NSDictionary *usage = nil;
 	void (^cancel)(void) = [self streamRequest:urlRequest lineHandler:^(NSString *line) {
 		// Meta names each event on an event: line. The type inside the data wins where both are present.
 		if ([line hasPrefix:@"event:"]) {
@@ -297,6 +299,7 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 		}
 		if ([type hasSuffix:@".completed"]) {
 			[completed addObject:@{ @"b64_json": event[@"b64_json"] }];
+			usage = [event[@"usage"] isKindOfClass:NSDictionary.class] ? event[@"usage"] : usage;
 			return;
 		}
 		NSData *bytes = [[NSData alloc] initWithBase64EncodedString:event[@"b64_json"] options:NSDataBase64DecodingIgnoreUnknownCharacters];
@@ -312,7 +315,9 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 			}
 			finished = YES;
 			NSError *failure = reported ?: streamError ?: [NFKRemoteTransport errorForResponse:response data:errorBody];
-			NFKInferenceResult *result = failure == nil ? [self resultFromBody:@{ @"data": completed } error:&failure] : nil;
+			NSMutableDictionary *body = [NSMutableDictionary dictionaryWithObject:completed forKey:@"data"];
+			body[@"usage"] = usage;
+			NFKInferenceResult *result = failure == nil ? [self resultFromBody:body error:&failure] : nil;
 			if (result != nil) {
 				[job finishWithResult:result];
 			} else {
@@ -663,6 +668,7 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 		outputs[NFKOutputVideos] = animations;
 	}
 	outputs[NFKOutputText] = vectorSource;
+	outputs[NFKOutputCost] = NFKRemoteReportedCost(body[@"usage"], self.generationsURL ?: self.editsURL);
 	return [NFKInferenceResult resultWithOutputs:outputs];
 }
 

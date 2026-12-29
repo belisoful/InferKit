@@ -16,6 +16,7 @@
 #import "NFKRemoteBatchPrivate.h"
 #import "NFKRemoteMediaSupport.h"
 #import "NFKRemoteTransportPrivate.h"
+#import "NFKRunCost.h"
 
 /*! The contract keys this backend translates; every other parameter goes out under its own name. */
 static NSSet<NSString *> *NFKRemoteVideoMappedParameters(void)
@@ -211,7 +212,7 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 
 - (NSSet<NSString *> *)supportedOutputKeys
 {
-	return [NSSet setWithArray:@[ NFKOutputVideo, NFKOutputVideos ]];
+	return [NSSet setWithArray:@[ NFKOutputVideo, NFKOutputVideos, NFKOutputCost ]];
 }
 
 #pragma mark Validation
@@ -1066,7 +1067,7 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 		*outError = [self failureForStatusResponse:reply]
 			?: [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:@"the reply names no clip that downloads"];
 	}
-	return result;
+	return NFKResultWithCost(result, NFKRemoteReportedCost(reply[@"usage"], self.submitURL));
 }
 
 @end

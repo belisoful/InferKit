@@ -13,6 +13,7 @@
 #import "NFKErrors.h"
 #import "NFKRemoteTransportPrivate.h"
 #import "NFKJobGuard.h"
+#import "NFKRunCost.h"
 #import <objc/runtime.h>
 #import <time.h>
 
@@ -28,6 +29,8 @@ static const void *NFKAsyncFailureKey = &NFKAsyncFailureKey;
 /*! Keeps why resultFromStatusResponse:outputModality: returns nil for this response. The failure lives
 	on the response, so jobs running at once on one backend keep their own. */
 - (void)recordFailure:(NSError *)failure forStatusResponse:(NSDictionary *)response;
+/*! What the finished job cost, as an NFKOutputCost dictionary, or nil when neither reply states it. */
+- (nullable NSDictionary<NSString *, id> *)costForSubmitResponse:(NSDictionary *)submitResponse statusResponse:(NSDictionary *)statusResponse;
 - (nullable NSError *)failureForStatusResponse:(NSDictionary *)response;
 /*! The error for a finished output that does not arrive: the host it was fetched from, the HTTP status,
 	and cause as the underlying error. The URL's path and query stay out, since they can be a signature. */
@@ -140,7 +143,7 @@ static const void *NFKAsyncFailureKey = &NFKAsyncFailureKey;
 			NFKInferenceResult *result = [self resultFromStatusResponse:statusResponse
 														 outputModality:request.outputModality];
 			if (result != nil) {
-				[job finishWithResult:result];
+				[job finishWithResult:NFKResultWithCost(result, [self costForSubmitResponse:submitResponse statusResponse:statusResponse])];
 			} else {
 				[job finishWithError:[self failureForStatusResponse:statusResponse]
 				 ?: [self errorWithReason:@"the completed job had no usable output"]];
@@ -294,6 +297,11 @@ static const void *NFKAsyncFailureKey = &NFKAsyncFailureKey;
 		return error[@"message"];
 	}
 	return [error isKindOfClass:NSString.class] ? error : nil;
+}
+
+- (nullable NSDictionary<NSString *, id> *)costForSubmitResponse:(NSDictionary *)submitResponse statusResponse:(NSDictionary *)statusResponse
+{
+	return NFKRemoteReportedCost(statusResponse[@"usage"], self.submitURL);
 }
 
 - (nullable NFKInferenceResult *)resultFromStatusResponse:(NSDictionary *)response

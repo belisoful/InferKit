@@ -25,6 +25,7 @@
 #import <InferKit/NFKToolMessages.h>
 #import <InferKit/NFKRemoteFileStore.h>
 #import "NFKRemoteTransportPrivate.h"
+#import "NFKRunCost.h"
 #import "NFKRemoteBatchPrivate.h"
 #import "NFKRemoteModelRules.h"
 #import "NFKJobGuard.h"
@@ -239,7 +240,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 {
 	return [NSSet setWithArray:@[ NFKOutputText, NFKOutputStructured, NFKOutputReasoning, NFKOutputToolCalls,
 								  NFKOutputAssistantMessage, NFKOutputCitations, NFKOutputServerToolResults,
-								  NFKOutputImage, NFKOutputImages, NFKOutputResponseIdentifier, NFKOutputUsage, NFKOutputFinishReason,
+								  NFKOutputImage, NFKOutputImages, NFKOutputResponseIdentifier, NFKOutputUsage, NFKOutputCost, NFKOutputFinishReason,
 								  NFKOutputReasoningDeadline, NFKOutputToolTurnLimitReached, NFKRemoteBackendRawKey ]];
 }
 
@@ -1210,6 +1211,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 		if (counts != nil) {
 			outputs[NFKOutputUsage] = counts;
 		}
+		outputs[NFKOutputCost] = NFKRemoteReportedCost(usage, self.endpointURL);
 	}
 	// An incomplete reply says why under incomplete_details: max_output_tokens or content_filter.
 	NSDictionary *incomplete = [reply[@"incomplete_details"] isKindOfClass:NSDictionary.class] ? reply[@"incomplete_details"] : nil;

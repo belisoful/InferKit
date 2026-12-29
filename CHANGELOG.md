@@ -32,6 +32,17 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKit (core)
 
+#### A result reports what the run cost
+
+- `NFKOutputCost` holds the amount, the currency, and the basis: charged, list price, or estimated. OpenRouter,
+  xAI, Perplexity's Agent API, and Black Forest Labs state a cost, for text, images, and video. Where a provider
+  states none the output is absent, which does not mean the run was free.
+- `NFKToolLoop` reports what all its turns cost together, and marks the sum with `NFKCostIsPartial` when a turn
+  states no cost.
+- Amounts are `NSDecimalNumber` values and add up exactly. Usage summed over the turns of a Responses run keeps
+  fractions, which were cut off before.
+- The server's chat route passes a charged cost on as `usage.cost`.
+
 #### The core compiles for the Simulator
 
 - The Simulator SDK declares none of VideoToolbox's frame-processor configurations, because every

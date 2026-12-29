@@ -1214,6 +1214,16 @@ final class InferKitSwiftExamples: XCTestCase {
         XCTAssertEqual(usage?[NFKUsageReasoningTokens], 5)
         XCTAssertNil(usage?[NFKUsageCachedTokens], "an unreported count is absent, not zero")
         XCTAssertNotNil(result.output(forKey: NFKOutputReasoning))
+        XCTAssertNil(result.output(forKey: NFKOutputCost), "unknown, not free")
+
+        let paid = NFKInferenceResult(outputs: [
+            NFKOutputCost: [NFKCostAmount: NSDecimalNumber(string: "0.0037756"), NFKCostCurrency: "USD",
+                            NFKCostBasis: NFKCostBasisCharged] as [String: Any],
+        ])
+        let cost = paid.output(forKey: NFKOutputCost) as? [String: Any]
+        XCTAssertEqual(cost?[NFKCostAmount] as? NSDecimalNumber, NSDecimalNumber(string: "0.0037756"))
+        XCTAssertEqual(cost?[NFKCostBasis] as? String, NFKCostBasisCharged)
+        XCTAssertNil(cost?[NFKCostIsPartial])
     }
 
     // MARK: Where Core ML runs (Docs/examples.md: Where Core ML actually runs)

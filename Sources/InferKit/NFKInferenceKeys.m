@@ -127,6 +127,14 @@ NSString * const NFKFinishReasonToolCalls	= @"tool_calls";
 NSString * const NFKFinishReasonContentFilter	= @"content_filter";
 NSString * const NFKFinishReasonDeadline		= @"deadline";
 
+NSString * const NFKOutputCost				= @"cost";
+NSString * const NFKCostAmount				= @"amount";
+NSString * const NFKCostCurrency			= @"currency";
+NSString * const NFKCostBasis				= @"basis";
+NSString * const NFKCostBasisCharged		= @"charged";
+NSString * const NFKCostBasisListPrice		= @"list_price";
+NSString * const NFKCostBasisEstimated		= @"estimated";
+NSString * const NFKCostIsPartial			= @"isPartial";
 NSString * const NFKUsageInputTokens		= @"inputTokens";
 NSString * const NFKUsageCachedTokens		= @"cachedTokens";
 NSString * const NFKUsageOutputTokens		= @"outputTokens";

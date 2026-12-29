@@ -288,6 +288,7 @@ static NSDictionary<NSString *, NSString *> *NFKResultKeyValueTypes(void)
 			NFKOutputReasoning:						NFKModelValueTypeText,
 			NFKOutputReasoningDeadline:				NFKModelValueTypeJSON,
 			NFKOutputUsage:							NFKModelValueTypeJSON,
+			NFKOutputCost:							NFKModelValueTypeJSON,
 			NFKOutputFinishReason:					NFKModelValueTypeText,
 		};
 	});

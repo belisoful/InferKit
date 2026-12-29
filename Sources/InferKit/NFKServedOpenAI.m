@@ -478,6 +478,12 @@ static NSString *NFKServedExtensionForMediaType(NSString * _Nullable mediaType, 
 	if (usage[NFKUsageReasoningTokens] != nil) {
 		wire[@"completion_tokens_details"] = @{ @"reasoning_tokens": usage[NFKUsageReasoningTokens] };
 	}
+	// OpenRouter's field, which clients read as dollars charged, so a list price or an estimate stays out.
+	NSDictionary *cost = [result outputForKey:NFKOutputCost];
+	if ([cost isKindOfClass:NSDictionary.class] && [cost[NFKCostBasis] isEqual:NFKCostBasisCharged]
+		&& [cost[NFKCostCurrency] isEqual:@"USD"] && cost[NFKCostIsPartial] == nil) {
+		wire[@"cost"] = cost[NFKCostAmount];
+	}
 	return wire;
 }
 

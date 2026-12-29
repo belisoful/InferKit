@@ -1113,6 +1113,16 @@ static NFKMesh *ExampleSheetMesh(void)
 	XCTAssertEqualObjects(usage[NFKUsageInputTokens], @11);
 	XCTAssertEqualObjects(usage[NFKUsageReasoningTokens], @5);
 	XCTAssertNil(usage[NFKUsageCachedTokens], @"an unreported count is absent");
+
+	NFKInferenceResult *paid = [NFKInferenceResult resultWithOutputs:@{ NFKOutputText: @"Paid for.",
+		NFKOutputCost: @{ NFKCostAmount: [NSDecimalNumber decimalNumberWithString:@"0.0037756"], NFKCostCurrency: @"USD",
+						  NFKCostBasis: NFKCostBasisCharged } }];
+	NSDictionary *cost = [paid outputForKey:NFKOutputCost];
+	XCTAssertEqualObjects([cost[NFKCostAmount] stringValue], @"0.0037756");
+	XCTAssertEqualObjects(cost[NFKCostCurrency], @"USD");
+	XCTAssertTrue([cost[NFKCostBasis] isEqual:NFKCostBasisCharged]);
+	XCTAssertFalse([cost[NFKCostIsPartial] boolValue]);
+	XCTAssertNil([result outputForKey:NFKOutputCost], @"unknown, not free");
 	XCTAssertGreaterThan([[result outputForKey:NFKOutputReasoning] length], 0);
 }
 

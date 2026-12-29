@@ -63,9 +63,11 @@ and returns an [`NFKInferenceResult`](../Sources/InferKit/include/InferKit/NFKIn
   dictionary), `NFKOutputEmbedding`, `NFKOutputImage`, `NFKOutputAudio`, `NFKOutputVideo`, and the
   typed lists (`NFKOutputDetections`, `NFKOutputPose`, `NFKOutputClassifications`,
   `NFKOutputSegments`). A reasoning model adds `NFKOutputReasoning` (the chain it showed) and
-  `NFKOutputUsage` (what the turn cost, keyed by `NFKUsageInputTokens`, `NFKUsageCachedTokens`,
+  `NFKOutputUsage` (the turn's token counts, keyed by `NFKUsageInputTokens`, `NFKUsageCachedTokens`,
   `NFKUsageOutputTokens`, and `NFKUsageReasoningTokens`). A count the provider leaves out is absent
-  rather than zero.
+  rather than zero. A run whose provider states its price adds `NFKOutputCost`: the amount
+  (`NFKCostAmount`), its currency (`NFKCostCurrency`), and whether it was charged, is a list price, or is
+  an estimate (`NFKCostBasis`). See [What a run cost](#what-a-run-cost).
 
 A generated movie, and the WAV file LTX-2 returns beside its movie, is written to the temporary directory
 under a unique name. The caller owns the file: move it to keep it, or delete it once it is used.
@@ -857,6 +859,24 @@ OpenRouter, llama.cpp, vLLM; the on-device reranker's shape), and `NFKRemoteMode
 backends that do not generate: Jev, OpenAI's Decisions API, and Gemini's Decisions API answer typed
 questions about a state, with the probabilities behind each answer, at the latency and price of a
 classifier.
+
+### What a run cost
+
+A result carries `NFKOutputCost` where the provider's reply states a price:
+
+| Provider | Runs | Basis |
+|---|---|---|
+| OpenRouter | text, images, video | `NFKCostBasisCharged` |
+| xAI | text, images, video | `NFKCostBasisCharged` |
+| Black Forest Labs | images, video | `NFKCostBasisCharged` |
+| Perplexity (Agent API) | text | `NFKCostBasisListPrice`: an account's discounts can make its invoice lower |
+
+- The amount is in dollars, exact to the digit the provider wrote.
+- Every other provider states no cost in its reply, so the output is absent. An absent cost means unknown, not free.
+- A failed run has no result, so anything the provider charged for it is not reported here.
+- `NFKToolLoop` adds up the turns of its run. `NFKCostIsPartial` marks a sum that misses a turn.
+- What the account spent over days or by model comes from `NFKRemoteUsageReporter`, which reads the provider's own
+  reports.
 
 **More input while the model works.** `submitSteerableJobForRequest:` on `NFKRemoteResponsesBackend` runs
 a request over OpenAI's WebSocket and returns an `NFKSteerableInferenceJob`. It is an `NFKInferenceJob`
@@ -1662,7 +1682,7 @@ Each of these unlocks a category rather than a model.
   (`std_bias`/`std_scale` after the pooler, which no released size enables) is implemented and exercised
   at the tiny configuration, so nothing in the family remains.
 
-- **A cost gate for paid generation — planned, not started.** A remote image or video run spends money,
+- **A cost gate for paid generation — one part of four shipped.** A remote image or video run spends money,
   and nothing today prices it before it runs or limits it. Four parts, on the backend and provider path:
   - Quote: an optional backend method, beside `tokenCountForRequest:error:`, estimates a request's cost from
     its model, duration, resolution, and count, in a named currency, and states when it cannot estimate.
@@ -1671,8 +1691,8 @@ Each of these unlocks a category rather than a model.
     can show it.
   - Cap: an opt-in request parameter holds a per-call limit. A quote over the limit, or a run with a limit
     and no quote, is refused before any spend. Without the parameter a run behaves as it does today.
-  - Actual: the result reports what the run cost where the provider says, with the duration and frame rate
-    it delivered, which can differ from the request.
+  - Actual — SHIPPED: `NFKOutputCost` reports what a run cost where the provider's reply states it. The
+    duration and frame rate the provider delivered, which can differ from the request, are open.
 
   Approving a spend and keeping a budget across calls stay with the application, which holds the user and
   the session. Local models cost nothing here and need no quote.

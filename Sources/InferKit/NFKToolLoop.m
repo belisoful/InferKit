@@ -8,6 +8,7 @@
 #import "NFKInferenceKeys.h"
 #import "NFKErrors.h"
 #import "NFKJobGuard.h"
+#import "NFKRunCost.h"
 
 @implementation NFKToolInvocation
 
@@ -41,6 +42,8 @@
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *messages;
 @property (nonatomic, strong) NSMutableArray<NFKToolInvocation *> *invocations;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *usage;
+@property (nonatomic, copy, nullable) NSDictionary<NSString *, id> *cost;
+@property (nonatomic, assign) BOOL hasTurnWithoutCost;
 @property (nonatomic, strong) NSLock *lock;
 @property (nonatomic, strong, nullable) NFKInferenceJob *currentTurnJob;
 @end
@@ -123,7 +126,7 @@
 - (NSSet<NSString *> *)supportedOutputKeys
 {
 	NSSet *keys = [self.backend respondsToSelector:@selector(supportedOutputKeys)] ? self.backend.supportedOutputKeys : [NSSet set];
-	return [keys setByAddingObjectsFromArray:@[ NFKOutputMessages, NFKOutputToolInvocations, NFKOutputUsage,
+	return [keys setByAddingObjectsFromArray:@[ NFKOutputMessages, NFKOutputToolInvocations, NFKOutputUsage, NFKOutputCost,
 												NFKOutputToolTurnLimitReached ]];
 }
 
@@ -189,6 +192,7 @@
 			return nil;
 		}
 		[self addUsageOf:result to:run.usage];
+		[self addCostOf:result to:run];
 		NSDictionary *assistant = [NFKToolMessages assistantMessageForResult:result];
 		[run.messages addObject:assistant];
 
@@ -345,6 +349,16 @@
 	}
 }
 
+- (void)addCostOf:(NFKInferenceResult *)result to:(NFKToolLoopRun *)run
+{
+	NSDictionary *cost = [result outputForKey:NFKOutputCost];
+	if (![cost isKindOfClass:NSDictionary.class]) {
+		run.hasTurnWithoutCost = YES;
+		return;
+	}
+	run.cost = run.cost != nil ? NFKRunCostAdding(run.cost, cost) : cost;
+}
+
 - (NFKInferenceResult *)finalResultFrom:(NFKInferenceResult *)result run:(NFKToolLoopRun *)run reachedLimit:(BOOL)reachedLimit
 {
 	NSMutableDictionary *outputs = [result.outputs mutableCopy];
@@ -354,6 +368,9 @@
 	}
 	if (run.usage.count > 0) {
 		outputs[NFKOutputUsage] = [run.usage copy];
+	}
+	if (run.cost != nil) {
+		outputs[NFKOutputCost] = run.hasTurnWithoutCost ? NFKRunCostAdding(run.cost, nil) : run.cost;
 	}
 	if (reachedLimit) {
 		outputs[NFKOutputToolTurnLimitReached] = @YES;

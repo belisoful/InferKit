@@ -192,8 +192,8 @@ The causes and their fixes:
   dictionary literal) the same way, as 25-row dictionaries one `Dictionary(uniqueKeysWithValues:)` joins.
 
 1. `swift build` + `swift test` on the host — **0 warnings**, all tests green. Grep the log for
-   `warning:` without a `tail`; a tail has hidden warnings before. The core suite has 2613 tests
-   (2026-12-28): the Objective-C `- (void)test` methods under `Tests/` (2474) and in
+   `warning:` without a `tail`; a tail has hidden warnings before. The core suite has 2630 tests
+   (2026-12-28): the Objective-C `- (void)test` methods under `Tests/` (2491) and in
    `Examples/NFKExamples.m` (73, the `InferKitExamples` target), plus the `func test` methods in
    `SwiftExamples/` (66).
 2. `xcodebuild build` for a `generic/platform=iOS` destination (cross-platform compile), for

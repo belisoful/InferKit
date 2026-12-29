@@ -13,6 +13,7 @@
 #import <InferKit/NFKVideoAsset.h>
 #import "NFKRemoteMediaSupport.h"
 #import "NFKRemoteTransportPrivate.h"
+#import "NFKRunCost.h"
 
 /*! The contract keys the backend translates; every other parameter goes out under its own name. */
 static NSDictionary<NSString *, NSString *> *NFKBlackForestLabsParameterNames(void)
@@ -372,6 +373,19 @@ static NSSet<NSString *> *NFKBlackForestLabsFailedStatuses(void)
 }
 
 #pragma mark Result
+
+- (NSSet<NSString *> *)supportedOutputKeys
+{
+	return [super.supportedOutputKeys setByAddingObject:NFKOutputCost];
+}
+
+// A credit is one US cent. A job of open length holds credits when it is submitted, and its finished
+// status states what it settled at.
+- (nullable NSDictionary<NSString *, id> *)costForSubmitResponse:(NSDictionary *)submitResponse statusResponse:(NSDictionary *)statusResponse
+{
+	return NFKRunCostInDollars(statusResponse[@"cost"], -2, NFKCostBasisCharged)
+		?: NFKRunCostInDollars(submitResponse[@"cost"], -2, NFKCostBasisCharged);
+}
 
 - (nullable NFKInferenceResult *)resultFromStatusResponse:(NSDictionary *)response
 											 outputModality:(NFKModality)outputModality

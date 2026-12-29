@@ -17,6 +17,7 @@
 #import "NFKToolMessageSupport.h"
 #import "NFKJobGuard.h"
 #import "NFKRemoteTransportPrivate.h"
+#import "NFKRunCost.h"
 #import "NFKRemoteBatchPrivate.h"
 #import "NFKRemoteModelRules.h"
 
@@ -65,6 +66,7 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 @property (nonatomic, strong) NSMutableString *text;
 @property (nonatomic, strong) NSMutableString *reasoning;
 @property (nonatomic, copy, nullable) NSDictionary<NSString *, NSNumber *> *usage;
+@property (nonatomic, copy, nullable) NSDictionary<NSString *, id> *cost;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSMutableDictionary *> *toolCallsByIndex;
 @property (nonatomic, strong) NSMutableString *audioBase64;
 @property (nonatomic, strong) NSMutableString *transcript;
@@ -160,7 +162,7 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 
 - (NSSet<NSString *> *)supportedOutputKeys
 {
-	return [NSSet setWithArray:@[ NFKRemoteBackendTextKey, NFKOutputReasoning, NFKOutputUsage, NFKOutputFinishReason,
+	return [NSSet setWithArray:@[ NFKRemoteBackendTextKey, NFKOutputReasoning, NFKOutputUsage, NFKOutputCost, NFKOutputFinishReason,
 								  NFKOutputToolCalls, NFKOutputStructured, NFKOutputAudio,
 								  NFKOutputAssistantMessage, NFKOutputImage, NFKOutputImages,
 								  NFKOutputCitations, NFKOutputServerToolResults, NFKRemoteBackendRawKey ]];
@@ -731,6 +733,7 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 												  raw:responseBody
 												error:outError];
 	result = NFKResultWithFinishReason([self result:result recordingAssistantMessage:message], finishReason);
+	result = NFKResultWithCost(result, NFKRemoteReportedCost(responseBody[@"usage"], self.endpointURL));
 	NSDictionary<NSString *, id> *extras = [self extraOutputsInMessage:message];
 	if (result == nil || extras.count == 0) {
 		return result;
@@ -963,6 +966,7 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 	if (usage != nil) {
 		state.usage = usage;
 	}
+	state.cost = NFKRemoteReportedCost(chunk[@"usage"], self.endpointURL) ?: state.cost;
 
 	NSArray *choices = chunk[@"choices"];
 	NSDictionary *choice = [choices isKindOfClass:NSArray.class] && choices.count > 0 ? choices.firstObject : nil;
@@ -1074,6 +1078,7 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 		turn[@"reasoning_content"] = [state.reasoning copy];
 	}
 	result = NFKResultWithFinishReason([self result:result recordingAssistantMessage:turn], finishReason);
+	result = NFKResultWithCost(result, state.cost);
 	if (result != nil) {
 		[job finishWithResult:result];
 	} else {

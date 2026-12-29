@@ -6,6 +6,7 @@
 #import "NFKResponsesTurns.h"
 #import "NFKResponsesVideoReader.h"
 #import "NFKRemoteTransportPrivate.h"
+#import "NFKRunCost.h"
 #import <InferKit/NFKInferenceKeys.h>
 
 NSString *NFKResponsesFailureReason(NSDictionary *reply)
@@ -24,7 +25,7 @@ static NSDictionary *NFKResponsesAddedUsage(NSDictionary * _Nullable total, NSDi
 	for (NSString *key in usage) {
 		id value = usage[key], earlier = sum[key];
 		if ([value isKindOfClass:NSNumber.class]) {
-			sum[key] = [earlier isKindOfClass:NSNumber.class] ? @([earlier longLongValue] + [value longLongValue]) : value;
+			sum[key] = [earlier isKindOfClass:NSNumber.class] ? NFKRunCostNumberSum(earlier, value) : value;
 		} else if ([value isKindOfClass:NSDictionary.class]) {
 			sum[key] = NFKResponsesAddedUsage([earlier isKindOfClass:NSDictionary.class] ? earlier : nil, value);
 		}

@@ -1636,6 +1636,22 @@ A count the provider leaves out is absent from the dictionary rather than zero, 
 need and treat a missing one as unreported. A streamed reply carries the chain as it grows under
 `NFKOutputReasoning` on the partial result, beside the text.
 
+Reading what a run cost. OpenRouter, xAI, Perplexity's Agent API, and Black Forest Labs state it in the
+reply, and it comes back under `NFKOutputCost` for text, images, and video alike:
+
+```objc
+NFKInferenceResult *paid = [backend runInferenceForRequest:request error:&error];
+NSDictionary *cost = [paid outputForKey:NFKOutputCost];          // nil where the provider states none
+NSDecimalNumber *amount = cost[NFKCostAmount];                   // 0.0037756, exact, in dollars and not cents
+NSString *currency = cost[NFKCostCurrency];                      // "USD"
+BOOL wasCharged = [cost[NFKCostBasis] isEqual:NFKCostBasisCharged];
+BOOL isIncomplete = [cost[NFKCostIsPartial] boolValue];          // a turn of a tool run stated no cost
+```
+
+An absent cost means the provider did not say, so show it as unknown and not as free. A list price
+(`NFKCostBasisListPrice`, Perplexity's) leaves an account's discounts out. `NFKToolLoop` adds up its turns:
+the sum is as certain as its least certain turn.
+
 Reading a failure. The code is the decision, and it is the same code from any engine.
 
 ```objc

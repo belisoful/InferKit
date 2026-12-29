@@ -1468,6 +1468,25 @@ that returns nil for a preset without the API.
     undocumented, so it returns whole as one bucket.
   - No reporting API: Groq, Together, Gemini.
 
+**What a run cost (`NFKOutputCost`, `NFKRunCost.m`; provider docs read 2026-12-28).**
+
+- xAI: `usage.cost_in_usd_ticks` on chat, Responses, images, and finished videos. 10^10 ticks are one dollar,
+  charged after discounts.
+- OpenRouter: `usage.cost` in dollars, charged, on chat (the last chunk of a stream), images, and videos. With
+  `is_byok` the figure is OpenRouter's fee alone and `cost_details.upstream_inference_cost` is what the account's
+  own provider key was charged; the two are added.
+- Perplexity: `usage.cost.total_cost`, a list price before discounts, or an estimate on the Agent API. Its billing
+  console holds the charged amount.
+- Black Forest Labs: `cost` in credits on the submit reply, one credit being a cent. A video of automatic duration
+  holds credits at submit and the finished status states the settled cost, which wins.
+- A plain `usage.cost` number is read from OpenRouter's hosts alone, since another service can count it in cents or
+  credits. An app that reaches OpenRouter through its own proxy therefore sees no cost.
+- fal states no cost in a reply. OpenAI, Anthropic, Gemini, DeepSeek, and Together publish prices on documentation
+  pages.
+- The chat route answers `usage.cost` for a charged, complete, dollar amount only, since a client reads that field
+  as OpenRouter's. The native route carries the whole dictionary.
+- No live call has confirmed the fields; each is read from the provider's reference.
+
 **Video styles (`NFKRemoteVideoAPIStyle`, 2026-09-22).** `backendForProvider:` picks gemini →
 Sora-compatible, openai → OpenAI, xai / together / openrouter → their own, and nil for every other
 preset; `backendForProvider:apiStyle:apiKey:modelName:` reaches Gemini's native Veo. Moving the default between
@@ -1806,7 +1825,8 @@ answers the Responses API's reply, so `NFKRemoteResponsesBackend` serves it in
   `fetch_url_results`, `finance_results`, `people_search_results`, `sandbox_results {code, stdout,
   stderr, exit_code}`, `tool_search_output`. Those come back under `NFKOutputServerToolResults`, with
   `input` from `queries` / `code` / `urls` and `output` from `results` / `stdout`. `usage` adds
-  `input_tokens_details.cache_read_input_tokens` and a `cost` breakdown, which are not read.
+  `input_tokens_details.cache_read_input_tokens`, which is not read, and a `cost` breakdown, whose
+  `total_cost` is read as a list price ("What a run cost").
 - Streaming is the Responses event set (`response.output_text.delta`, `response.completed`) plus
   `response.reasoning.*` progress events that carry no delta.
 - A background job (`background: true`) is polled at `GET /v1/agent/{id}` and cancelled with

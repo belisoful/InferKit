@@ -7,6 +7,8 @@
 #import "NFKRemoteMediaSupport.h"
 #import "NFKWireValueObjects.h"
 #import "NFKValueFiles.h"
+#import "NFKRunCost.h"
+#import <InferKit/NFKInferenceKeys.h>
 #import <InferKit/NFKAudioAsset.h>
 #import <InferKit/NFKVideoAsset.h>
 #import <InferKit/NFKImageCoding.h>
@@ -296,7 +298,21 @@ static NSSet<Class> *NFKWireArchiveDecodingClasses(void)
 		return nil;
 	}
 	NSDictionary *outputs = [self dictionaryFromJSONDictionary:body[@"outputs"] error:outError];
-	return outputs != nil ? [NFKInferenceResult resultWithOutputs:outputs] : nil;
+	return outputs != nil ? [NFKInferenceResult resultWithOutputs:[self outputsWithDecimalCost:outputs]] : nil;
+}
+
+/*! outputs with the cost's amount as the NSDecimalNumber the key promises, which JSON reads as a double. */
+- (NSDictionary *)outputsWithDecimalCost:(NSDictionary *)outputs
+{
+	NSDictionary *cost = [outputs[NFKOutputCost] isKindOfClass:NSDictionary.class] ? outputs[NFKOutputCost] : nil;
+	NSDecimalNumber *amount = NFKRunCostDecimal(cost[NFKCostAmount]);
+	if (amount == nil) {
+		return outputs;
+	}
+	NSMutableDictionary *decimal = [cost mutableCopy], *corrected = [outputs mutableCopy];
+	decimal[NFKCostAmount] = amount;
+	corrected[NFKOutputCost] = decimal;
+	return corrected;
 }
 
 - (nullable NSDictionary *)JSONDictionaryForDictionary:(NSDictionary *)dictionary error:(NSError * _Nullable *)outError
