@@ -356,8 +356,9 @@ final class NFKMLXT5Gemma2TrainingTests: XCTestCase {
         let net = try NFKMLXT5Gemma2.network(weightsURL: nil, configuration: configuration)
         randomizeProjector(net)
         let pixels = MLXRandom.uniform(low: -1, high: 1, [1, 64, 64, 3])
-        let towerBefore = net.encoder.vision!.parameters().flattened()[0].1
-        let feedForwardBefore = net.decoder.layers[0].feedForward.parameters().flattened()[0].1
+        // Copies, since a run writes its updates into the arrays the network holds.
+        let towerBefore = net.encoder.vision!.parameters().flattened()[0].1 * 1
+        let feedForwardBefore = net.decoder.layers[0].feedForward.parameters().flattened()[0].1 * 1
         eval(towerBefore, feedForwardBefore)
         let before = try NFKMLXT5Gemma2.loss(net, input: input, labels: labels, pixels: [pixels]).item(Float.self)
         let losses = try NFKMLXT5Gemma2.fineTune(net, examples: { _ in (self.input, self.labels, [pixels]) }, rank: 4,

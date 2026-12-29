@@ -2408,7 +2408,8 @@ final class NFKMLXTranslationTests: XCTestCase {
                                           source sourceIds: [Int32], target targetIds: [Int32],
                                           file: StaticString = #filePath, line: UInt = #line) throws {
         let net = try network(nil)
-        let encoderBefore = net.encoder!.layers[0].fc1.weight
+        // A copy, since a run writes its updates into the arrays the network holds.
+        let encoderBefore = net.encoder!.layers[0].fc1.weight * 1
         eval(encoderBefore)
         let source = MLXArray(sourceIds)
         let target = MLXArray(targetIds)

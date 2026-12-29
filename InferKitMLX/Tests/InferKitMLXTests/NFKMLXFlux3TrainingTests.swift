@@ -160,8 +160,9 @@ final class NFKMLXFlux3TrainingTests: XCTestCase {
         try requireMLXRuntime()
         MLXRandom.seed(5)
         let net = NFKMLXFlux3TransformerNet(baseGeometry)
-        eval(net)
-        let original = net.parameters().flattened()
+        // Copies, since a run writes its updates into the arrays the network holds.
+        let original = net.parameters().flattened().map { ($0.0, $0.1 * 1) }
+        eval(net, original.map(\.1))
         let example = NFKMLXFlux3TrainingExample(latents: MLXRandom.normal([6, 8]), text: MLXRandom.normal([5, 24]),
                                                  height: 2, width: 3)
         let losses = try NFKMLXFlux3.fineTune(net, examples: { _ in [example, example] }, steps: 3, seed: 7)

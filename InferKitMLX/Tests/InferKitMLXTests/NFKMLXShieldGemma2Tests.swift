@@ -158,8 +158,9 @@ final class NFKMLXShieldGemma2Tests: XCTestCase {
     func testFineTuningAdaptsTheDecoderAndRoundTripsThroughTheFactory() throws {
         let backend = try backend()
         let pixels = MLXRandom.uniform(low: -1, high: 1, [1, 64, 64, 3])
-        let towerBefore = backend.model.vision!.parameters().flattened()[0].1
-        let feedForwardBefore = backend.model.decoder.layers[0].feedForward.parameters().flattened()[0].1
+        // Copies, since a run writes its updates into the arrays the network holds.
+        let towerBefore = backend.model.vision!.parameters().flattened()[0].1 * 1
+        let feedForwardBefore = backend.model.decoder.layers[0].feedForward.parameters().flattened()[0].1 * 1
         eval(towerBefore, feedForwardBefore)
         let before = try backend.loss(pixels: pixels, policy: "a", violates: true).item(Float.self)
         let losses = try backend.fineTune(examples: { _ in (pixels, "harm", true) }, rank: 4,

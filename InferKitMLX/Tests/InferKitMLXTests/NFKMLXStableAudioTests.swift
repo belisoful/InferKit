@@ -281,7 +281,8 @@ final class NFKMLXStableAudioTests: XCTestCase {
             return loss.item(Float.self)
         }
         let before = evaluate()
-        let baseBefore = net.parameters().flattened().filter { !$0.0.contains("lora") }
+        // Copies, since a run writes its updates into the arrays the network holds.
+        let baseBefore = net.parameters().flattened().filter { !$0.0.contains("lora") }.map { ($0.0, $0.1 * 1) }
         eval(baseBefore.map(\.1))
         let losses = try NFKMLXStableAudio.fineTune(net, examples: { _ in examples }, trainable: .lora(rank: 4, alpha: 4),
                                                     objective: objective, learningRate: 3e-3, weightDecay: 0,

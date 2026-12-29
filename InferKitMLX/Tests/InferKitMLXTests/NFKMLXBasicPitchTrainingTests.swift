@@ -148,7 +148,9 @@ final class NFKMLXBasicPitchTrainingTests: XCTestCase {
         let net = trainableNet()
         net.unfreeze()
         net.noteOut.freeze()
-        let frozenBefore = net.noteOut.weight
+        // A copy, since an update writes into the arrays the network holds.
+        let frozenBefore = net.noteOut.weight * 1
+        eval(frozenBefore)
         net.unitNormalizeKernels()
         eval(net)
         for (name, convolution) in net.constrainedConvolutions where name != "note_out" {

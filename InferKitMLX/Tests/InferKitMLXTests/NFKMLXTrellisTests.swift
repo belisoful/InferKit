@@ -745,7 +745,8 @@ final class NFKMLXTrellisTests: XCTestCase {
         configuration.conditionWidth = 16
         MLXRandom.seed(11)
         let flow = try NFKMLXTrellis.structureFlow(weightsURL: nil, configuration: configuration)
-        let frozenBefore = flow.inputLayer.weight
+        // A copy, since a run writes its updates into the arrays the network holds.
+        let frozenBefore = flow.inputLayer.weight * 1
         eval(frozenBefore)
         let example = NFKMLXTrellisStructureExample(condition: MLXRandom.normal([1, 7, 16], key: MLXRandom.key(1)),
                                                     latent: MLXRandom.normal([1, 4, 4, 4, 2], key: MLXRandom.key(2)))

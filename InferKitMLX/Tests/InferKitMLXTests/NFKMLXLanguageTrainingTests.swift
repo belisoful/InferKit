@@ -155,7 +155,8 @@ final class NFKMLXLanguageTrainingTests: XCTestCase {
         try requireMLXRuntime()
         let config = denseConfiguration
         let net = try NFKMLXLanguage.network(weightsURL: nil, configuration: config)
-        let feedForwardBefore = net.model.layers[0].feedForward.parameters().flattened()[0].1
+        // A copy, since a run writes its updates into the arrays the network holds.
+        let feedForwardBefore = net.model.layers[0].feedForward.parameters().flattened()[0].1 * 1
         eval(feedForwardBefore)
         let objective = NFKMLXCausalLanguageObjective()
         let before = objective(net, tokens, promptLength: 3).item(Float.self)
@@ -189,8 +190,9 @@ final class NFKMLXLanguageTrainingTests: XCTestCase {
         try requireMLXRuntime()
         let config = hybridConfiguration
         let net = try NFKMLXHybridLanguage.network(weightsURL: nil, configuration: config)
-        let decayBefore = net.model.layers[0].linearAttention!.decayLog
-        let convolutionBefore = net.model.layers[0].linearAttention!.convolution.weight
+        // Copies, since a run writes its updates into the arrays the network holds.
+        let decayBefore = net.model.layers[0].linearAttention!.decayLog * 1
+        let convolutionBefore = net.model.layers[0].linearAttention!.convolution.weight * 1
         eval(decayBefore, convolutionBefore)
         let objective = NFKMLXCausalLanguageObjective()
         let before = objective(net, tokens, promptLength: 3).item(Float.self)
@@ -218,7 +220,8 @@ final class NFKMLXLanguageTrainingTests: XCTestCase {
         try requireMLXRuntime()
         let config = gemmaConfiguration
         let net = try NFKMLXGemma3Language.network(weightsURL: nil, configuration: config)
-        let embeddingBefore = net.embedTokens.weight
+        // A copy, since a run writes its updates into the arrays the network holds.
+        let embeddingBefore = net.embedTokens.weight * 1
         eval(embeddingBefore)
         let objective = NFKMLXCausalLanguageObjective()
         let before = objective(net, tokens, promptLength: 3).item(Float.self)

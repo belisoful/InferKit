@@ -65,7 +65,8 @@ final class NFKMLXNemotronTrainingTests: XCTestCase {
         let config = tinyConfiguration
         let net = try NFKMLXNemotronH.network(weightsURL: nil, configuration: config)
         let mamba = net.model.layers[0].mixer as! NFKMLXMamba2Mixer
-        let mambaBefore = mamba.inProjection.weight
+        // A copy, since a run writes its updates into the arrays the network holds.
+        let mambaBefore = mamba.inProjection.weight * 1
         eval(mambaBefore)
         let tokens = MLXArray([Int32(3), 17, 42, 99, 7, 61])
         let objective = NFKMLXNemotronObjective()

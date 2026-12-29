@@ -313,7 +313,8 @@ final class NFKMLXLoRATests: XCTestCase {
             XCTAssertLessThan((q - f).abs().max().item(Float.self), 1e-5 * max(1, f.abs().max().item(Float.self)),
                               "\(key) gradient")
         }
-        let weightBefore = adapter.weight
+        // A copy, since a run writes its updates into the arrays the network holds.
+        let weightBefore = adapter.weight * 1
         let optimizer = AdamW(learningRate: 1e-2)
         let step = valueAndGrad(model: quantized) { (m: QuantizedBlock, inputs: [MLXArray]) in
             [mean(square(m(inputs[0]) - inputs[1]))]

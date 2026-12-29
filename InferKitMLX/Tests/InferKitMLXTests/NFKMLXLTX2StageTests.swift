@@ -664,7 +664,8 @@ extension NFKMLXLTX2StageTests {
             prompt: "x"), "eight frames is not 8k + 1")
 
         let net = try NFKMLXLTX2Generator.network(directoryURL: release)
-        let frozen = net.projIn.weight
+        // A copy, since a run writes its updates into the arrays the network holds.
+        let frozen = net.projIn.weight * 1
         let losses = try NFKMLXLTX2Generator.fineTune(net, examples: { _ in [example] }, trainable: .lora(rank: 4, alpha: 4),
                                                       learningRate: 1e-2, steps: 3, seed: 1)
         XCTAssertEqual(losses.count, 3)
