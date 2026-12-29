@@ -69,10 +69,10 @@ struct NFKMLXTrainingMemoryRecord: Sendable {
 
     static let rank = 4
 
-    /// On an M1 Max, over 3:2 pictures.
+    /// On an M1 Max, over 3:2 pictures and 200 steps, rounded up. A run of a few steps peaks lower.
     static let stableDiffusion15 = NFKMLXTrainingMemoryRecord(
-        smaller: Peak(resolution: 512, float32: 5_210_000_000, bfloat16: 3_900_000_000),
-        larger: Peak(resolution: 768, float32: 5_830_000_000, bfloat16: 4_810_000_000), bytesPerRank: 3_190_000)
+        smaller: Peak(resolution: 512, float32: 6_220_000_000, bfloat16: 4_230_000_000),
+        larger: Peak(resolution: 768, float32: 6_290_000_000, bfloat16: 4_810_000_000), bytesPerRank: 3_190_000)
 
     /// The recorded peak, or one between the two by the pixels a step reads. Past the larger there is no estimate.
     func estimate(resolution: Int, batchSize: Int, rank: Int, half: Bool) -> NFKTrainingMemoryEstimate {

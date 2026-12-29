@@ -52,11 +52,15 @@ What the engine owns, so that no recipe repeats it:
   and the batches by size are the engine's own. diffusers' Stable Diffusion trainer cuts squares, and the recipe's
   measured parity covers its training step on given latents, not the choice of sizes.
 - **Half precision.** The trainer converts a float32 network for the run and keeps the float32 weights to
-  restore, so its run holds one and a half times the frozen weights: 7.07 GB on Stable Diffusion 1.5 at 512
-  pixels, where a float32 run peaks at 5.21 GB. A runner that writes adapters alone converts the frozen network
-  itself, one layer at a time (`NFKMLXStableDiffusionTrainingRunner.halve`), and trains the same numbers:
-  3.90 GB at 512 pixels. Its steps take 1.4 to 1.5 times as long as float32's on an M1 Max (2.1 s and 1.5 s at 512
-  pixels, 8.5 s and 5.7 s at 768). The cause is not known.
+  restore, so its run holds one and a half times the frozen weights: 7.07 GB over a few steps of Stable Diffusion
+  1.5 at 512 pixels, where float32 takes 5.21 GB. A runner that writes adapters alone converts the frozen network
+  itself, one layer at a time (`NFKMLXStableDiffusionTrainingRunner.halve`), and trains the same numbers in 3.90 GB.
+- **A few steps understate a run's memory.** Over 200 steps the Stable Diffusion 1.5 adapters peak at 6.22 GB at 512
+  pixels and 6.29 GB at 768 in float32, and at 4.23 GB and 4.81 GB in half precision. The recipe's estimate states
+  those. The memory in use stays level from step 25 on. A stated figure is the larger of the process's footprint and
+  MLX's own peak, rounded up.
+- **Half-precision steps are slower.** They take 1.4 to 1.5 times as long as float32's on an M1 Max (2.1 s and 1.5 s at
+  512 pixels, 8.5 s and 5.7 s at 768). The cause is not known.
 - **Text length and memory.** The ModernBERT recipe cuts a pair to 512 tokens by default, where the reference reads 8,192:
   8 pairs of 512 tokens peak at 10.42 GB, and 8 pairs of 2,048 tokens pass 27 GB within the first steps. One pair of 2,048
   tokens takes 9.95 GB, two take 17.78 GB, and two with recomputed blocks 4.89 GB for steps a quarter longer. The direct call

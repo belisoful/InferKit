@@ -183,19 +183,19 @@ final class NFKMLXStableDiffusionTrainingRunnerTests: XCTestCase {
             return (estimate.peakByteCount?.intValue, estimate.basis)
         }
         let half = NFKMLXTrainingSettingKey.halfPrecision
-        XCTAssertEqual(estimate([:]).bytes, 5_210_000_000)
+        XCTAssertEqual(estimate([:]).bytes, 6_220_000_000)
         XCTAssertEqual(estimate([:]).basis, NFKTrainingMemoryBasisMeasured)
-        XCTAssertEqual(estimate([half: true]).bytes, 3_900_000_000)
+        XCTAssertEqual(estimate([half: true]).bytes, 4_230_000_000)
         XCTAssertEqual(estimate([NFKTrainingSettingResolution: 768, half: true]).bytes, 4_810_000_000)
 
         for settings in [[NFKTrainingSettingResolution: 640], [NFKTrainingSettingBatchSize: 2]] {
             let between = estimate(settings)
             XCTAssertEqual(between.basis, NFKTrainingMemoryBasisApproximate)
             let bytes = try XCTUnwrap(between.bytes)
-            XCTAssertTrue((5_210_000_001 ..< 5_830_000_000).contains(bytes), "\(bytes)")
+            XCTAssertTrue((6_220_000_001 ..< 6_290_000_000).contains(bytes), "\(bytes)")
         }
-        XCTAssertEqual(estimate([NFKTrainingSettingRank: 5]).bytes, 5_213_190_000)
-        XCTAssertEqual(estimate([NFKTrainingSettingResolution: 256]).bytes, 5_210_000_000)
+        XCTAssertEqual(estimate([NFKTrainingSettingRank: 5]).bytes, 6_223_190_000)
+        XCTAssertEqual(estimate([NFKTrainingSettingResolution: 256]).bytes, 6_220_000_000)
         XCTAssertNil(estimate([NFKTrainingSettingResolution: 1024]).bytes)
         XCTAssertEqual(estimate([NFKTrainingSettingBatchSize: 3]).basis, NFKTrainingMemoryBasisUnknown)
     }
@@ -282,18 +282,6 @@ final class NFKMLXStableDiffusionTrainingRunnerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: request.outputURL.path))
     }
 
-    /// The process's highest memory footprint since it started, as the kernel records it.
-    private static var footprintPeak: Int64 {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
-        let status = withUnsafeMutablePointer(to: &info) { pointer in
-            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-            }
-        }
-        return status == KERN_SUCCESS ? info.ledger_phys_footprint_peak : -1
-    }
-
     /// A wide and an upright picture trained on the released weights, with each run's memory printed for the
     /// recipe's estimate. IK_SD15_LORA_PRECISIONS names the runs in order ("float", "half", or both, separated by
     /// a comma), and IK_SD15_LORA_RESOLUTION the resolution.
@@ -334,7 +322,7 @@ final class NFKMLXStableDiffusionTrainingRunnerTests: XCTestCase {
             peaks[precision] = NFKMLXGPU.peakMemory
             print("MEMORY sd15-lora \(resolution)px batch 1 \(precision): active before \(gigabytes(before)) GB, peak "
                   + "\(gigabytes(NFKMLXGPU.peakMemory)) GB (by step \(record.peaks.map(gigabytes))), active after "
-                  + "\(gigabytes(after)) GB, process peak \(Self.footprintPeak) bytes, encoding "
+                  + "\(gigabytes(after)) GB, process peak \(NFKMLXTrainingMemoryProbe.footprintPeak) bytes, encoding "
                   + "\(String(format: "%.1f", record.encodingSeconds ?? -1)) s, seconds \(job.stepReports.map { String(format: "%.1f", $0.duration) })")
             XCTAssertLessThan(after - before, 100_000_000, "a finished run gives its memory back")
             let catalog = NFKModelCatalog()
@@ -347,6 +335,61 @@ final class NFKMLXStableDiffusionTrainingRunnerTests: XCTestCase {
             XCTAssertLessThan(half, float)
         }
     }
+
+    /// A long run over four picture sizes with checkpoints, whose footprint and step time are printed for every 25
+    /// steps. IK_SD15_LORA_LONG_STEPS states the steps and IK_SD15_LORA_CHECKPOINTS the interval, 0 for none.
+    /// IK_SD15_LORA_RESOLUTION sets the resolution, and IK_SD15_LORA_LONG_PRECISION "half" trains in bfloat16.
+    func testALongReleasedRunHoldsItsMemoryAndPace() throws {
+        try requireMLXRuntime()
+        let environment = ProcessInfo.processInfo.environment
+        guard let steps = environment["IK_SD15_LORA_LONG_STEPS"].flatMap({ Int($0) }),
+              let path = NFKMLXValidationConfig.environment["IK_VAL_SD15_DIR"] else {
+            throw XCTSkip("set IK_SD15_LORA_LONG_STEPS, and IK_VAL_SD15_DIR to the stable-diffusion-v1-5 directory")
+        }
+        let interval = environment["IK_SD15_LORA_CHECKPOINTS"].flatMap { Int($0) } ?? 100
+        let sizes = [(1500, 900), (900, 1350), (900, 1150), (900, 1500)]
+        let items = try (0 ..< 28).map { index in
+            let size = sizes[index % sizes.count]
+            return NFKTrainingItem(inputs: [NFKInputPrompt: "two flat colors"], outputs: [
+                NFKOutputImage: try picture(width: size.0, height: size.1, red: CGFloat(index) / 28)])
+        }
+        let request = NFKTrainingRequest(recipeIdentifier: Self.recipeName, modelURL: URL(fileURLWithPath: path),
+                                         items: NFKTrainingItemList(items: items),
+                                         outputURL: directory.appendingPathComponent("long.safetensors"))
+        let resolution = environment["IK_SD15_LORA_RESOLUTION"].flatMap { Int($0) } ?? 512
+        let half = environment["IK_SD15_LORA_LONG_PRECISION"] == "half"
+        request.settings = [NFKTrainingSettingSteps: steps, NFKTrainingSettingResolution: resolution,
+                            NFKMLXTrainingSettingKey.halfPrecision: half]
+        if interval > 0 {
+            request.checkpointDirectoryURL = directory.appendingPathComponent("long-checkpoints")
+            request.checkpointInterval = interval
+        }
+        NFKMLXGPU.clearCache()
+        NFKMLXGPU.resetPeakMemory()
+        let record = RunRecord()
+        print("MEMORY sd15-lora long \(resolution)px \(half ? "half" : "float"): process peak before \(NFKMLXTrainingMemoryProbe.footprintPeak) bytes")
+        let job = try NFKMLXTrainingEngine.shared.startTraining(request)
+        job.stepHandler = { _, report in
+            record.noteActive()
+            if (report.index + 1) % 25 == 0 {
+                print("MEMORY sd15-lora long step \(report.index + 1): process peak \(NFKMLXTrainingMemoryProbe.footprintPeak) bytes, "
+                      + "MLX peak \(NFKMLXGPU.peakMemory), active \(NFKMLXGPU.activeMemory)")
+            }
+        }
+        finish(job, within: 3600)
+        XCTAssertNil(job.error)
+        XCTAssertEqual(job.stepReports.count, steps)
+        // A sample can fall inside the next step, so the lowest of each half is compared.
+        let active = record.active, middle = active.count / 2
+        XCTAssertLessThan(try XCTUnwrap(active[middle...].min()), try XCTUnwrap(active[..<middle].min()) + 50_000_000,
+                          "a run holds no more memory at its end than at its start")
+        let seconds = job.stepReports.map(\.duration)
+        for start in stride(from: 0, to: seconds.count, by: 25) {
+            let window = seconds[start ..< min(start + 25, seconds.count)].sorted()
+            print("MEMORY sd15-lora long steps from \(start): median \(window[window.count / 2]) s, longest \(window[window.count - 1]) s")
+        }
+        print("MEMORY sd15-lora long end: process peak \(NFKMLXTrainingMemoryProbe.footprintPeak) bytes, MLX peak \(NFKMLXGPU.peakMemory)")
+    }
 }
 
 /// The peak memory as of each step and the time the items took, recorded on the job's handler queue.
@@ -354,15 +397,22 @@ private final class RunRecord: @unchecked Sendable {
     private let lock = NSLock()
     private let start = Date()
     private var recorded = [Int]()
+    private var activeBytes = [Int]()
     private var encoded: TimeInterval?
 
     var peaks: [Int] { lock.withLock { recorded } }
+    var active: [Int] { lock.withLock { activeBytes } }
     /// From the start to the first report after the last item; nil when none came.
     var encodingSeconds: TimeInterval? { lock.withLock { encoded } }
 
     func notePeak() {
         let peak = NFKMLXGPU.peakMemory
         lock.withLock { recorded.append(peak) }
+    }
+
+    func noteActive() {
+        let bytes = NFKMLXGPU.activeMemory
+        lock.withLock { activeBytes.append(bytes) }
     }
 
     func note(_ phase: NFKTrainingPhase) {
