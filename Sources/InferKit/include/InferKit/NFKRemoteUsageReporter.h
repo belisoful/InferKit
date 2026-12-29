@@ -70,6 +70,7 @@ NS_ASSUME_NONNULL_BEGIN
 	@constant   NFKRemoteUsageAPIStyleOpenRouter OpenRouter's credits, key, and activity.
 	@constant   NFKRemoteUsageAPIStyleDeepSeek DeepSeek's user balance.
 	@constant   NFKRemoteUsageAPIStyleMistral Mistral's admin usage.
+	@constant   NFKRemoteUsageAPIStyleBlackForestLabs Black Forest Labs' credits.
 	Introduced in InferKit 0.4.0.
 */
 typedef NS_ENUM(NSInteger, NFKRemoteUsageAPIStyle) {
@@ -79,6 +80,7 @@ typedef NS_ENUM(NSInteger, NFKRemoteUsageAPIStyle) {
 	NFKRemoteUsageAPIStyleOpenRouter,
 	NFKRemoteUsageAPIStyleDeepSeek,
 	NFKRemoteUsageAPIStyleMistral,
+	NFKRemoteUsageAPIStyleBlackForestLabs,
 };
 
 /*!
@@ -86,7 +88,7 @@ typedef NS_ENUM(NSInteger, NFKRemoteUsageAPIStyle) {
 	@abstract   Reads usage, spend, and balance from a hosted service's reporting API. Read only.
 	@discussion Most of these calls take an administrative key (Anthropic sk-ant-admin…, an OpenAI admin
 				key, an xAI management key, an OpenRouter management key, a Mistral admin key); DeepSeek's
-				balance and OpenRouter's key usage take the ordinary one. An administrative key controls
+				balance, Black Forest Labs' credits, and OpenRouter's key usage take the ordinary one. An administrative key controls
 				the whole organization, so it does not belong in a shipped binary: an app that offers
 				usage reporting takes the key from its own user at run time and keeps it in the
 				keychain. No member, workspace, or key management is offered.
@@ -100,7 +102,7 @@ typedef NS_ENUM(NSInteger, NFKRemoteUsageAPIStyle) {
 @interface NFKRemoteUsageReporter : NSObject
 
 /*! The reporting root: …/v1 for Anthropic, OpenAI, and OpenRouter; https://management-api.x.ai/v1;
-	https://api.deepseek.com; https://api.mistral.ai/v1/admin. */
+	https://api.deepseek.com; https://api.mistral.ai/v1/admin; https://api.bfl.ai/v1. */
 @property (nonatomic, copy, nullable) NSURL *endpointURL;
 
 /*! The wire shape the reporter speaks. */
@@ -118,7 +120,7 @@ typedef NS_ENUM(NSInteger, NFKRemoteUsageAPIStyle) {
 /*! The session used for the calls. Defaults to the shared session. */
 @property (nonatomic, strong) NSURLSession *session;
 
-/*! A reporter for the provider: anthropic, openai, xai, openrouter, deepseek, and mistral serve one;
+/*! A reporter for the provider: anthropic, openai, xai, openrouter, deepseek, mistral, and bfl serve one;
 	every other preset returns nil. */
 + (nullable instancetype)reporterForProvider:(NFKRemoteProvider *)provider apiKey:(nullable NSString *)apiKey;
 
@@ -137,7 +139,8 @@ typedef NS_ENUM(NSInteger, NFKRemoteUsageAPIStyle) {
 				elsewhere.
 	@param      outError On failure, the reason.
 	@discussion xAI reports usage in dollars per day; OpenRouter its last 30 days of activity, one
-				bucket per day; Mistral one month, the month of startDate. DeepSeek reports no usage.
+				bucket per day; Mistral one month, the month of startDate. DeepSeek and Black
+				Forest Labs report no usage.
 */
 - (nullable NSArray<NFKUsageBucket *> *)usageFromDate:(NSDate *)startDate
 											   toDate:(nullable NSDate *)endDate
@@ -153,7 +156,7 @@ typedef NS_ENUM(NSInteger, NFKRemoteUsageAPIStyle) {
 											  error:(NSError * _Nullable *)outError;
 
 /*! What the account has left: OpenRouter's credits, DeepSeek's balance per currency, xAI's prepaid
-	balance. */
+	balance, and Black Forest Labs' credits in dollars (a credit is a cent). */
 - (nullable NSArray<NFKAccountBalance *> *)balancesWithError:(NSError * _Nullable *)outError;
 
 /*! The transport seam. The default delegates to NFKRemoteTransport; a test overrides it. */

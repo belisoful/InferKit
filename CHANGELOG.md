@@ -51,6 +51,8 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   DeepSeek text models as their own pages stated them, with the page and the day. A price announced for a later
   day holds from that day.
 - `NFKRemoteModel` carries the price OpenRouter's list gives each model.
+- `NFKRemoteUsageReporter` reads the credits left at Black Forest Labs, in dollars.
+- A balance or a cost it reports keeps the digits the service wrote. 70.4 could come back as 70.40000000000001.
 - `NFKPricedBackend` runs any backend at a price. Every result gains a cost, `quoteForRequest:error:` gives the most a
   run can cost before it starts, and `maximumCost` refuses a run that can cost more, or whose cost cannot be known,
   with `kNFKError_InferenceCostLimitExceeded`.

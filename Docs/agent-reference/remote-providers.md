@@ -1448,6 +1448,8 @@ that returns nil for a preset without the API.
   direct search; Mistral `/libraries`, documents only by multipart upload, no direct search.
 - `NFKRemoteUsageReporter` contracts. Money is normalized to dollars, time to `NSDate`, and every page
   (`has_more` / `next_page` → `page`) is read.
+  - Black Forest Labs: `GET v1/credits` with `x-key` answers `{credits}`, one credit being a cent. It has no usage or
+    spend route. Not confirmed against a live call.
   - Anthropic: `x-api-key` + `anthropic-version`; `organizations/usage_report/messages` (`starting_at`
     / `ending_at` RFC 3339, `bucket_width` 1d / 1h / 1m, repeated `group_by[]`); `cost_report` (1d
     only, `amount` a decimal string in cents, divided by 100); `usage_report/claude_code` takes

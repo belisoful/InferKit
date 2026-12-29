@@ -8,6 +8,7 @@
 #import <InferKit/NFKRemoteTransport.h>
 #import <InferKit/NFKErrors.h>
 #import "NFKRemoteTransportPrivate.h"
+#import "NFKRunCost.h"
 
 static NSISO8601DateFormatter *NFKUsageTimestampFormatter(void)
 {
@@ -46,7 +47,7 @@ static NSDate * _Nullable NFKUsageDate(id value)
 static NSDecimalNumber *NFKUsageDecimal(id value)
 {
 	if ([value isKindOfClass:NSNumber.class]) {
-		return [NSDecimalNumber decimalNumberWithDecimal:[value decimalValue]];
+		return NFKRunCostDecimal(value) ?: NSDecimalNumber.zero;
 	}
 	if ([value isKindOfClass:NSString.class]) {
 		NSDecimalNumber *number = [NSDecimalNumber decimalNumberWithString:value locale:@{ NSLocaleDecimalSeparator: @"." }];
@@ -134,6 +135,7 @@ static NSArray *NFKUsageArray(id value)
 		@"openrouter": @[ @(NFKRemoteUsageAPIStyleOpenRouter), @"https://openrouter.ai/api/v1" ],
 		@"deepseek": @[ @(NFKRemoteUsageAPIStyleDeepSeek), @"https://api.deepseek.com" ],
 		@"mistral": @[ @(NFKRemoteUsageAPIStyleMistral), @"https://api.mistral.ai/v1/admin" ],
+		@"bfl": @[ @(NFKRemoteUsageAPIStyleBlackForestLabs), @"https://api.bfl.ai/v1" ],
 	};
 	NSArray *route = routes[provider.identifier];
 	if (route == nil) {
@@ -207,6 +209,8 @@ static NSArray *NFKUsageArray(id value)
 		}
 		case NFKRemoteUsageAPIStyleDeepSeek:
 			return [self fail:outError code:kNFKError_InferenceUnsupported reason:@"DeepSeek reports a balance but no usage"];
+		case NFKRemoteUsageAPIStyleBlackForestLabs:
+			return [self fail:outError code:kNFKError_InferenceUnsupported reason:@"Black Forest Labs reports its credits but no usage"];
 	}
 	return nil;
 }
@@ -263,6 +267,7 @@ static NSArray *NFKUsageArray(id value)
 		}
 		case NFKRemoteUsageAPIStyleDeepSeek:
 		case NFKRemoteUsageAPIStyleMistral:
+		case NFKRemoteUsageAPIStyleBlackForestLabs:
 			return [self fail:outError code:kNFKError_InferenceUnsupported reason:@"this service reports no spend over an API"];
 	}
 	return nil;
@@ -306,6 +311,17 @@ static NSArray *NFKUsageArray(id value)
 			// xAI records credit as a negative number of cents.
 			NSDecimalNumber *cents = NFKUsageDecimal(NFKUsageDictionary(reply[@"total"])[@"val"]);
 			NSDecimalNumber *dollars = [cents decimalNumberByDividingBy:[NSDecimalNumber decimalNumberWithString:@"-100"]];
+			return @[ [[NFKAccountBalance alloc] initWithAmount:dollars currency:@"USD" raw:reply] ];
+		}
+		case NFKRemoteUsageAPIStyleBlackForestLabs: {
+			NSDictionary *reply = [self JSONAt:@"credits" query:nil method:@"GET" body:nil error:outError];
+			if (reply == nil) {
+				return nil;
+			}
+			if (![reply[@"credits"] isKindOfClass:NSNumber.class]) {
+				return [self fail:outError code:kNFKError_InferenceBackendFailure reason:@"the reply carries no credits"];
+			}
+			NSDecimalNumber *dollars = [NFKUsageDecimal(reply[@"credits"]) decimalNumberByMultiplyingByPowerOf10:-2];
 			return @[ [[NFKAccountBalance alloc] initWithAmount:dollars currency:@"USD" raw:reply] ];
 		}
 		default:
@@ -488,6 +504,8 @@ static NSArray *NFKUsageArray(id value)
 	}
 	if (self.apiStyle == NFKRemoteUsageAPIStyleAnthropic) {
 		[NFKRemoteTransport authorizeRequest:request apiKey:self.apiKey style:NFKRemoteAPIStyleAnthropicMessages];
+	} else if (self.apiStyle == NFKRemoteUsageAPIStyleBlackForestLabs) {
+		[NFKRemoteTransport authorizeRequest:request apiKey:self.apiKey style:NFKRemoteAPIStyleBlackForestLabs];
 	} else if (self.apiStyle == NFKRemoteUsageAPIStyleMistral) {
 		if (self.apiKey.length > 0) {
 			[request setValue:self.apiKey forHTTPHeaderField:@"x-api-key"];

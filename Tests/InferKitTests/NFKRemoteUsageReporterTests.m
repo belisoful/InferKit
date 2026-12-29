@@ -170,6 +170,27 @@
 	XCTAssertEqual(error.code, kNFKError_InferenceUnsupported);
 }
 
+- (void)testBlackForestLabsCreditsAreCents
+{
+	NFKScriptedUsageReporter *reporter = [self reporterFor:NFKRemoteProvider.blackForestLabs];
+	[reporter.replies addObject:@"{\"credits\":1234.5}"];
+	NSError *error = nil;
+	XCTAssertEqualObjects([reporter balancesWithError:&error].firstObject.amount, [NSDecimalNumber decimalNumberWithString:@"12.345"], @"%@", error);
+	XCTAssertEqualObjects(reporter.requests[0].URL.absoluteString, @"https://api.bfl.ai/v1/credits");
+	XCTAssertEqualObjects([reporter.requests[0] valueForHTTPHeaderField:@"x-key"], @"admin");
+	XCTAssertNil([reporter balancesWithError:&error], @"a reply without credits is no balance of zero");
+	XCTAssertEqual(error.code, kNFKError_InferenceBackendFailure);
+	XCTAssertNil([reporter costsFromDate:[NSDate date] toDate:nil groupBy:nil error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceUnsupported);
+}
+
+- (void)testABalanceKeepsTheDigitsTheServiceWrote
+{
+	NFKScriptedUsageReporter *reporter = [self reporterFor:NFKRemoteProvider.openRouter];
+	[reporter.replies addObject:@"{\"data\":{\"total_credits\":70.4,\"total_usage\":0}}"];
+	XCTAssertEqualObjects([reporter balancesWithError:NULL].firstObject.amount, [NSDecimalNumber decimalNumberWithString:@"70.4"]);
+}
+
 - (void)testOpenRouterActivityBecomesDailyBuckets
 {
 	NFKScriptedUsageReporter *reporter = [self reporterFor:NFKRemoteProvider.openRouter];

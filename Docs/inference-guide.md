@@ -224,7 +224,7 @@ companion packages add engines the core cannot host, without raising the core's 
 | `NFKRemoteRetrievalStore` | core | OpenAI vector stores, xAI collections, Gemini file search stores, Mistral libraries | Create, fill, list, and delete stores; search → `NFKRetrievalMatch`es where the service searches directly. A storage object, not a backend. |
 | `NFKPricedBackend` | core | Any backend, at a price | Quotes a run, refuses one over a limit, and reports what it cost. |
 | `NFKModelPrice` | core | OpenAI, Anthropic, xAI, Gemini, DeepSeek, OpenRouter | A model's token prices, and what a run's token counts come to. |
-| `NFKRemoteUsageReporter` | core | Anthropic, OpenAI, xAI, OpenRouter, DeepSeek, Mistral reporting | Usage buckets, spend in dollars, and balances. Read only; most calls take an administrative key the app's user supplies. |
+| `NFKRemoteUsageReporter` | core | Anthropic, OpenAI, xAI, OpenRouter, DeepSeek, Mistral, Black Forest Labs reporting | Usage buckets, spend in dollars, and balances. Read only; most calls take an administrative key the app's user supplies. |
 | `NFKRemoteModerationBackend` | core | An OpenAI-compatible moderation endpoint | Text (and an image) → per-category `NFKClassification`s and the verdict under `NFKOutputStructured`. |
 | `NFKRemoteReranker` | core | A hosted rerank endpoint | Query + documents → scores; the same shape as the on-device reranker. A scoring object, not a backend. |
 | `NFKRemoteInferKitBackend` | core | A model another InferKit process serves | The whole request and result cross the server's native route. |
