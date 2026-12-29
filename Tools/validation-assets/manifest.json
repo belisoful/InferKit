@@ -6682,6 +6682,35 @@
       "note": "Stable Fast 3D (stabilityai/stable-fast-3d, Stability AI Community License, gated: accept the terms on Hugging Face), 4.02 GB float32: one checkpoint holding the camera embedder, the modulated DINOv2-large tokenizer, the triplane token bank, the two-stream backbone, the upsampler, the decoder heads, the OpenCLIP ViT-B/32 material estimator (with its unused text tower), and the illumination head. The tetrahedral grid `160_tets.npz` comes from the release's code repository at ff21fc4 (sha256 1f4be37efc604d28d55a1a78c2aabefeeab7e63149f541aa45f9dd858ee35bb9) and sits beside the checkpoint. The parity record comes from `run_reference.py sf3d --plate subject --size 512 --checkpoint <this directory>` under the `sf3d` oracle environment. `run_reference.py sf3d_twins` with the same arguments probes the reference's own sensitivity: its downstream from its scene code perturbed four times at 1.42e-6 relative, which moves 18 to 33 atlas faces."
     },
     {
+      "key": "SPAR3D",
+      "repo": "stabilityai/stable-point-aware-3d",
+      "revision": "5699918cb34f55cd7d828493d2725f3038313761",
+      "directory": "spar3d",
+      "files": [
+        "LICENSE.md",
+        "README.md",
+        "config.yaml",
+        "model.safetensors"
+      ],
+      "inputs": [
+        {
+          "file": "160_tets.npz",
+          "url": "https://raw.githubusercontent.com/Stability-AI/stable-point-aware-3d/fdc311b16809e6a8adc2f5a3407ebb3db1a95bd1/load/tets/160_tets.npz",
+          "bytes": 15408790
+        }
+      ],
+      "config": {
+        "IK_VAL_SPAR3D": "",
+        "IK_PARITY_SPAR3D": "spar3d/spar3d-reference.safetensors",
+        "IK_PARITY_SPAR3D_FLOOR_PDIFF": "spar3d/spar3d-floor-pdiff.safetensors",
+        "IK_PARITY_SPAR3D_FLOOR_CHAIN": "spar3d/spar3d-floor-chain.safetensors",
+        "IK_PARITY_SPAR3D_FLOOR_MAIN": "spar3d/spar3d-floor-main.safetensors",
+        "IK_PARITY_SPAR3D_FLOOR_ESTIMATORS": "spar3d/spar3d-floor-estimators.safetensors",
+        "IK_PARITY_SPAR3D_FLOOR_ESTIMATORS_ORDERS": "spar3d/spar3d-floor-estimators-orders.safetensors"
+      },
+      "note": "Stable Point-Aware 3D (stabilityai/stable-point-aware-3d, Stability AI Community License, gated: accept the terms on Hugging Face), 7.33 GB: one checkpoint holding Stable Fast 3D's reconstruction network (camera embedder, modulated DINOv2-large tokenizer, triplane token bank, two-stream backbone, upsampler, decoder heads) with the point tokenizer, the point-diffusion stage (its own camera embedder and DINOv2-large tokenizer, and the Point-E denoiser), the AlphaCLIP ViT-L/14@336px material estimator (447 tensors with its unused text tower, 292 of them float16), and the RENI++ illumination estimator; the rest is float32. The tetrahedral grid `160_tets.npz` comes from the release's code repository at fdc311b (the same file as SF3D's, sha256 1f4be37efc604d28d55a1a78c2aabefeeab7e63149f541aa45f9dd858ee35bb9) and sits beside the checkpoint. The parity record comes from `run_reference.py spar3d --plate subject --size 512 --checkpoint <this directory>` under the `spar3d` oracle environment. The float64 floors come from `spar3d_floor_pdiff`, `spar3d_floor_chain`, `spar3d_floor_main`, and `spar3d_floor_estimators` with the same arguments, each reading the parity record through IK_PARITY_SPAR3D. The estimators' summation-order reruns come from `spar3d_floor_orders` with the same arguments."
+    },
+    {
       "key": "TRELLIS_IMAGE_LARGE",
       "repo": "microsoft/TRELLIS-image-large",
       "revision": "25e0d31ffbebe4b5a97464dd851910efc3002d96",
@@ -7691,6 +7720,19 @@
       "modes": [
         "sf3d",
         "sf3d_twins"
+      ]
+    },
+    "spar3d": {
+      "interpreter": "~/.inferkit-validation/spar3dvenv/bin/python3",
+      "why": "Stable Point-Aware 3D's `spar3d` package (IK_SPAR3D_SRC, the repository at fdc311b, stored at /Volumes/InferKit Models/inferkit-validation/sources/refsrc/spar3d-fdc311b) needs the sf3d environment's pins, OpenAI CLIP at d05afc4 (MIT) and AlphaCLIP at ef9262b (Apache-2.0) with loralib 0.1.2, setuptools below 81, and the repository's own `texture_baker` and `uv_unwrapper` extensions, whose unwrapper differs from SF3D's in the padding of the remaining islands. The extensions are built for the CPU (USE_METAL=0) with `-ffp-contract=off`, so their float32 arithmetic is unfused as on an x86 build. The script stubs `transparent_background`, which only background removal calls, builds both DINOv2-large tokenizers from their configuration and AlphaCLIP from the release's own tensors (the release's `load_model` overwrites all three), takes the material estimator's Apple branch (float32), and runs on the CPU (SPAR3D_USE_CPU=1). OpenAI's ViT-L-14-336px.pt is not needed.",
+      "rebuild": "python3.12 -m venv ~/.inferkit-validation/spar3dvenv && ~/.inferkit-validation/spar3dvenv/bin/pip install -r <(~/.inferkit-validation/sf3dvenv/bin/pip freeze | grep -v -e '@ file:' -e '^setuptools==') 'setuptools<81' loralib==0.1.2 && ~/.inferkit-validation/spar3dvenv/bin/pip install --no-deps 'git+https://github.com/openai/CLIP.git@d05afc436d78f1c48dc0dbf8e5980a9d471f35f6' 'git+https://github.com/SunzeY/AlphaCLIP.git@ef9262bc539728bf8ef2dfe9c402ae12bbfcd9ff' && for extension in texture_baker uv_unwrapper; do cp -R \"/Volumes/InferKit Models/inferkit-validation/sources/refsrc/spar3d-fdc311b/$extension\" \"$TMPDIR/$extension\" && (cd \"$TMPDIR/$extension\" && CFLAGS=-ffp-contract=off CXXFLAGS=-ffp-contract=off USE_METAL=0 USE_CUDA=0 USE_NATIVE_ARCH=0 CPPFLAGS=-I/opt/homebrew/opt/libomp/include LDFLAGS='-L/opt/homebrew/opt/libomp/lib -Wl,-rpath,/opt/homebrew/opt/libomp/lib' ~/.inferkit-validation/spar3dvenv/bin/pip install --no-build-isolation --no-deps .); done",
+      "modes": [
+        "spar3d",
+        "spar3d_floor_pdiff",
+        "spar3d_floor_chain",
+        "spar3d_floor_main",
+        "spar3d_floor_estimators",
+        "spar3d_floor_orders"
       ]
     },
     "trellis": {

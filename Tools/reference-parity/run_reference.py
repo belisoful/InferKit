@@ -35215,6 +35215,766 @@ def run_sf3d_twins(image, checkpoint):
 CHECKPOINT_MODELS["sf3d_twins"] = run_sf3d_twins
 
 
+SPAR3D_DENOISER_BLOCKS = (0, 11, 23)
+SPAR3D_POINT_BLOCKS = (0, 5, 11)
+
+
+def _spar3d_reference():
+    """Puts the `spar3d` package on the path, on the CPU. The package comes from IK_SPAR3D_SRC (the repository at
+    fdc311b, stored at <validation root>/sources/refsrc/spar3d-fdc311b). `spar3d.utils` imports
+    `transparent_background` for background removal, which does not run here; where the environment lacks it, it
+    is stubbed."""
+    import importlib.util
+    import types
+    os.environ["SPAR3D_USE_CPU"] = "1"
+    source = os.environ.get("IK_SPAR3D_SRC") or os.path.join(VALIDATION_ROOT, "sources", "refsrc", "spar3d-fdc311b")
+    if source not in sys.path:
+        sys.path.insert(0, source)
+    if "transparent_background" not in sys.modules and importlib.util.find_spec("transparent_background") is None:
+        stub = types.ModuleType("transparent_background")
+        stub.Remover = None
+        sys.modules["transparent_background"] = stub
+    return source
+
+
+def _spar3d_model(checkpoint):
+    """`SPAR3D.from_pretrained` on the release directory (`config.yaml` + `model.safetensors`), on the CPU, with
+    the report of the model's tensors against the release's: the names the release lacks and the names the
+    model lacks, each sorted. The release loads with `strict=False`, so the report is the only record of a gap.
+    A tensor the model holds under several names (each DINOv2 tokenizer registers its modulations twice) is
+    stored under one of them, so a name counts as present when any name of the same tensor is stored.
+
+    Both DINOv2 tokenizers build from facebook/dinov2-large's configuration alone. `alpha_clip.load` builds the
+    material estimator's AlphaCLIP ViT-L/14@336px from the release's own `image_estimator.model.*` tensors, with
+    OpenAI's attention names restored so `build_model` counts the layers, and casts it to float32 as `load` casts
+    a CPU model. The release's `load_model` then overwrites every tensor it holds, which covers each network the
+    pipeline runs. The estimator takes its Apple branch (`get_device() == "mps"`): float32 inputs into the
+    float32 tower that `load` leaves on a Mac. Its other branch passes half inputs, which only a tower `load`
+    left in half (a CUDA model) accepts. The `texture_baker` and `uv_unwrapper` extensions are built for the CPU
+    with `-ffp-contract=off`, so their float32 arithmetic is unfused, as on an x86 build."""
+    import importlib
+    from safetensors import safe_open
+    _spar3d_reference()
+    directory = checkpoint if os.path.isdir(checkpoint) else os.path.dirname(checkpoint)
+    weights = os.path.join(directory, "model.safetensors")
+    from transformers.models.dinov2.configuration_dinov2 import Dinov2Config
+    dinov2 = importlib.import_module("spar3d.models.tokenizers.dinov2")
+    large = Dinov2Config(hidden_size=1024, num_hidden_layers=24, num_attention_heads=16, image_size=518,
+                         patch_size=14, layerscale_value=1.0, mlp_ratio=4, layer_norm_eps=1e-6,
+                         hidden_act="gelu", use_swiglu_ffn=False, qkv_bias=True)
+    dinov2.Dinov2Model.from_pretrained = classmethod(lambda cls, *args, **kwargs: cls(large))
+    import alpha_clip
+    from alpha_clip.model import build_model
+
+    def released_alpha_clip(name, download_root=None, **kwargs):
+        prefix = "image_estimator.model."
+        state = {}
+        with safe_open(weights, "pt") as handle:
+            for key in handle.keys():
+                if not key.startswith(prefix):
+                    continue
+                local = key[len(prefix):]
+                if local.startswith("visual."):
+                    local = local.replace(".attn.in_proj.", ".attn.in_proj_")
+                state[local] = handle.get_tensor(key)
+        assert "visual.proj" in state, "the release carries no AlphaCLIP visual tower"
+        return build_model(state).float(), None
+
+    alpha_clip.load = released_alpha_clip
+    estimator = importlib.import_module("spar3d.models.image_estimator.clip_based_estimator")
+    estimator.get_device = lambda: "mps"
+    from spar3d.system import SPAR3D
+    model = SPAR3D.from_pretrained(directory, config_name="config.yaml", weight_name="model.safetensors").eval()
+    with safe_open(weights, "pt") as handle:
+        stored = set(handle.keys())
+    state = model.state_dict(keep_vars=True)
+    names_of = {}
+    for name, tensor in state.items():
+        names_of.setdefault(id(tensor), set()).add(name)
+    missing = sorted(name for name, tensor in state.items() if not names_of[id(tensor)] & stored)
+    return model, missing, sorted(stored - set(state))
+
+
+def _spar3d_camera(model):
+    """The conditioning camera `run_image` builds: the default pose and the normalized intrinsics, as a batch of
+    one view."""
+    from spar3d.utils import create_intrinsic_from_fov_rad, default_cond_c2w
+    side = model.cfg.cond_image_size
+    intrinsic, intrinsic_normed = create_intrinsic_from_fov_rad(model.cfg.default_fovy_rad, side, side)
+    return {"c2w_cond": default_cond_c2w(model.cfg.default_distance).view(1, 1, 4, 4),
+            "intrinsic_cond": intrinsic.view(1, 1, 3, 3),
+            "intrinsic_normed_cond": intrinsic_normed.view(1, 1, 3, 3)}
+
+
+def _spar3d_output_rotation():
+    """`generate_mesh`'s output rotation, -90 degrees about x then 90 degrees about y, as one 4x4 matrix."""
+    import trimesh
+    rotation = trimesh.transformations.rotation_matrix(np.radians(-90), [1, 0, 0])
+    rotation2 = trimesh.transformations.rotation_matrix(np.radians(90), [0, 1, 0])
+    return rotation2 @ rotation
+
+
+def run_spar3d(image, checkpoint):
+    """Stable Point-Aware 3D end to end, seam by seam, on the subject plate given an alpha that cuts out its
+    ellipse, following `run.py` and `SPAR3D.run_image` at a 1024 texture, no remeshing, and the illumination
+    estimate on. `run.py` passes `run_image` a list of images, so the batch is stacked; `forward_pdiff_cond`
+    then adds the view axis to every entry, and `get_scene_codes` reads the batch it leaves. The sampler's
+    initial noise is drawn under seed 0 and passed through `sample_batch_progressive`'s own `noise` argument;
+    the guided model reads only the first half of its doubled batch, so the draw for the second half the
+    unseeded path makes changes nothing.
+
+    The record holds:
+      - framing: `input_alpha`, `framed` (`foreground_crop` at 1.3, `run.py`'s default), `rgb_cond` and
+        `mask_cond` (`prepare_image`: Pillow's default resize to 512, then the mid-gray composite),
+        `conditioning` and `conditioning_mask` (the antialiased resize);
+      - point diffusion: `pdiff.camera_embedding` [768] and `pdiff.image_tokens` [1297, 1024]; the spaced
+        schedule, `schedule.timestep_map` [32], and its float64 `schedule.alphas_cumprod`,
+        `schedule.alphas_cumprod_prev`, `schedule.sqrt_recip_alphas_cumprod`, and
+        `schedule.sqrt_recipm1_alphas_cumprod` [32] as their int64 bit patterns (MLX's reader refuses F64); `noise` [1, 6, 512]; the denoiser's calls as
+        `steps.x` (its input, the guided batch of two), `steps.t` (the mapped timesteps), and `steps.out`
+        [32, 2, 6, 512]; call 0's `call0.time_embed` [2, 1024], `call0.cond_embed` [2, 1297, 1024],
+        `call0.input_proj` [2, 512, 1024], `call0.ln_pre`, `call0.block{0,11,23}`, and `call0.ln_post`
+        [2, 1810, 1024]; each step's `steps.xstart` and `steps.xprev` [32, 1, 6, 512], unscaled as the sampler
+        yields them; `samples` [512, 6] (the last `xstart`, channels last) and `pc_cond` [512, 6] (after
+        `normalize_pc_bbox`); `point_colors_8bit` [512, 3], the colors `run_image`'s point cloud exports;
+      - the reconstruction: `camera_embedding` [768], `point.linear_in`, `point.block{0,5,11}` [512, 512],
+        `point_tokens` [512, 1024], `image_tokens` [1297, 1024], `triplane_tokens` [27648, 1024], and the
+        scene codes (the `output`, channels last);
+      - the material estimator: `clip.image` [336, 336, 3] and `clip.alpha` [336, 336] (the tower's inputs,
+        normalized), `clip.features` [768], `roughness` and `metallic` (one each), and each head's Beta
+        parameters as `roughness.alpha`, `roughness.beta`, `metallic.alpha`, and `metallic.beta`;
+      - the illumination estimator: `reni.pooled` [512], `reni.latents` [49, 3], `reni.rotation` [3, 3] (after
+        the output rotation), `reni.scale` [1], and `illumination` [64, 128, 3];
+      - the surface, unwrap, bake, and export seams `run_sf3d` records, under the same names. The released
+        mesh applies the composed output rotation once, as `generate_mesh` does.
+    The report of tensors the release lacks prints and is recorded as `report.missing` and
+    `report.unexpected` (counts) with the names in the metadata."""
+    from PIL import Image
+    import torch.nn.functional as F
+    import trimesh
+
+    model, missing, unexpected = _spar3d_model(checkpoint)
+    print(f"spar3d: {len(missing)} model tensors absent from the release: {missing}")
+    print(f"spar3d: {len(unexpected)} release tensors absent from the model: {unexpected}")
+    from spar3d.utils import foreground_crop, normalize_pc_bbox
+    from spar3d.models.utils import scale_tensor, dilate_fill, normalize
+    height, width = image.shape[:2]
+    y, x = np.mgrid[0:height, 0:width].astype(np.float32)
+    inside = (((y - height / 2) / (height * 0.3)) ** 2 + ((x - width / 2) / (width * 0.22)) ** 2) <= 1.0
+    alpha = inside.astype(np.float32)
+    rgba = np.concatenate([image, alpha[..., None]], axis=-1)
+    framed_pil = foreground_crop(Image.fromarray((rgba * 255.0).astype(np.uint8)), 1.3)
+    framed = np.array(framed_pil).astype(np.float32) / 255.0
+    mask_cond, rgb_cond = model.prepare_image(framed_pil)
+    side = model.cfg.cond_image_size
+    bake_resolution = 1024
+    captured = {}
+    calls = {"x": [], "t": [], "out": []}
+    hooks = []
+
+    def tensor_of(output):
+        return output[0] if isinstance(output, tuple) else output
+
+    def keep(module, name):
+        hooks.append(module.register_forward_hook(
+            lambda m, i, o: captured.__setitem__(name, tensor_of(o).detach().clone())))
+
+    def first_call(module, name):
+        def hook(m, i, o):
+            if not calls["x"]:
+                captured[name] = tensor_of(o).detach().clone()
+        hooks.append(module.register_forward_hook(hook))
+
+    def denoiser_call(module, args, kwargs, output):
+        calls["x"].append(args[0].detach().clone())
+        calls["t"].append(args[1].detach().clone())
+        calls["out"].append(output.detach().clone())
+
+    def tower_inputs(module, args, output):
+        captured["clip.image"] = args[0][0].permute(1, 2, 0).detach().clone()
+        captured["clip.alpha"] = args[1][0, 0].detach().clone()
+        captured["clip.features"] = output[0].detach().clone()
+
+    denoiser = model.pdiff_backbone
+    keep(model.pdiff_camera_embedder, "pdiff.camera_embedding")
+    first_call(denoiser.denoiser.time_embed, "call0.time_embed")
+    first_call(denoiser.cond_embed, "call0.cond_embed")
+    first_call(denoiser.denoiser.input_proj, "call0.input_proj")
+    first_call(denoiser.denoiser.ln_pre, "call0.ln_pre")
+    for index in SPAR3D_DENOISER_BLOCKS:
+        first_call(denoiser.denoiser.backbone.resblocks[index], f"call0.block{index}")
+    first_call(denoiser.denoiser.ln_post, "call0.ln_post")
+    hooks.append(denoiser.register_forward_hook(denoiser_call, with_kwargs=True))
+    keep(model.camera_embedder, "camera_embedding")
+    keep(model.point_embedder.linear_in, "point.linear_in")
+    for index in SPAR3D_POINT_BLOCKS:
+        keep(model.point_embedder.model.transformer_blocks[index], f"point.block{index}")
+    keep(model.point_embedder, "point_tokens")
+    keep(model.image_tokenizer, "image_tokens")
+    keep(model.backbone, "triplane_tokens")
+    hooks.append(model.image_estimator.model.visual.register_forward_hook(tower_inputs))
+    keep(model.global_estimator.fc_rotations, "reni.rotation6d")
+    keep(model.global_estimator.fc_scale, "reni.scale")
+    hooks.append(model.global_estimator.fc_latents.register_forward_hook(
+        lambda m, i, o: captured.__setitem__("reni.pooled", i[0][0].detach().clone())))
+    hooks.append(model.global_estimator.reni_env_map.register_forward_hook(
+        lambda m, i, o: captured.update({"reni.latents": i[0][0].detach().clone(),
+                                         "reni.rotation": i[1][0].detach().clone()})))
+
+    with torch.no_grad():
+        batch = {"rgb_cond": rgb_cond[None], "mask_cond": mask_cond[None], **_spar3d_camera(model)}
+        batch["rgb_cond"] = model.image_processor(batch["rgb_cond"], side)
+        batch["mask_cond"] = model.image_processor(batch["mask_cond"], side)
+        conditioning = batch["rgb_cond"][0].clone()
+        conditioning_mask = batch["mask_cond"][0].clone()
+
+        cond_tokens = model.forward_pdiff_cond(batch)
+        torch.manual_seed(0)
+        noise = torch.randn(1, 6, 512)
+        xstarts, xprevs = [], []
+        for step in model.sampler.sample_batch_progressive(1, cond_tokens, noise=noise.clone(), device=model.device):
+            xstarts.append(step["xstart"].clone())
+            xprevs.append(step["xprev"].clone())
+        samples = xstarts[-1].permute(0, 2, 1).float()
+        pc_cond = normalize_pc_bbox(samples)
+        batch["pc_cond"] = pc_cond
+        scene_codes, direct_codes = model.get_scene_codes(batch)
+
+        output_rotation = _spar3d_output_rotation()
+        estimated = model.image_estimator(torch.cat([batch["rgb_cond"], batch["mask_cond"]], dim=-1))
+        rotation = torch.tensor(output_rotation).to(dtype=torch.float32)[:3, :3].unsqueeze(0)
+        illumination = model.global_estimator(direct_codes, rotation=rotation)["illumination"]
+
+        helper = model.isosurface_helper
+        grid = scale_tensor(helper.grid_vertices, helper.points_range, model.bbox)
+        decoded = model.decoder(model.query_triplane(grid, scene_codes[0]), include=["vertex_offset", "density"])
+        mesh = model.triplane_to_meshes(scene_codes)[0]
+        extracted_positions = mesh.v_pos.clone()
+        extracted_faces = mesh.t_pos_idx.clone()
+        smooth_normals = mesh.v_nrm.clone()
+
+        unwrapper = mesh.unwrapper
+        aligned_positions, aligned_normals = unwrapper._align_mesh_with_main_axis(mesh.v_pos, mesh.v_nrm)
+        bounds = torch.stack([aligned_positions.min(dim=0).values, aligned_positions.max(dim=0).values], dim=0)
+        box_uv, box_index = unwrapper._box_assign_vertex_to_cube_face(
+            aligned_positions, aligned_normals, mesh.t_pos_idx, bounds)
+        rotated_uv = unwrapper._rotate_uv_slices_consistent_space(
+            aligned_positions, aligned_normals, mesh.t_pos_idx, box_uv.clone(), box_index)
+        atlas_index = unwrapper._assign_faces_uv_to_atlas_index(
+            aligned_positions, mesh.t_pos_idx, rotated_uv, box_index)
+        offset_x, offset_y, div_x, div_y = unwrapper._find_slice_offset_and_scale(atlas_index)
+        placed_uv = unwrapper._distribute_individual_uvs_in_atlas(
+            rotated_uv.clone(), atlas_index, offset_x, offset_y, div_x, div_y, 0.02)
+        unique_uv, uv_indices = unwrapper._get_unique_face_uv(placed_uv)
+        direct_uv, direct_indices = unwrapper(mesh.v_pos, mesh.v_nrm, mesh.t_pos_idx, 0.02)
+        assert torch.equal(direct_uv, unique_uv) and torch.equal(direct_indices, uv_indices), \
+            "the staged unwrap differs from Unwrapper.forward"
+
+        mesh.unwrap_uv()
+        rast = model.baker.rasterize(mesh.v_tex, mesh.t_pos_idx, bake_resolution)
+        bake_mask = model.baker.get_mask(rast)
+        gb_pos = model.baker.interpolate(mesh.v_pos, rast, mesh.t_pos_idx)[bake_mask]
+        materials = model.decoder(model.query_triplane(gb_pos, scene_codes[0])[0], exclude=["density", "vertex_offset"])
+        gb_nrm = F.normalize(model.baker.interpolate(mesh.v_nrm, rast, mesh.t_pos_idx)[bake_mask], dim=-1)
+        gb_tng = F.normalize(model.baker.interpolate(mesh.v_tng, rast, mesh.t_pos_idx)[bake_mask], dim=-1)
+        gb_btng = F.normalize(torch.cross(gb_nrm, gb_tng, dim=-1), dim=-1)
+        normal = F.normalize(normalize(materials["perturb_normal"]), dim=-1)
+        tangent_matrix = torch.stack([gb_tng, gb_btng, gb_nrm], dim=-1)
+        normal_tangent = torch.bmm(tangent_matrix.transpose(1, 2), normal.unsqueeze(-1)).squeeze(-1)
+        normal_tangent = (normal_tangent * 0.5 + 0.5).clamp(0, 1)
+        albedo = torch.zeros(bake_resolution, bake_resolution, 3)
+        albedo[bake_mask] = materials["features"].view(-1, 3)
+        bump = torch.zeros(bake_resolution, bake_resolution, 3)
+        bump[bake_mask] = normal_tangent.view(-1, 3)
+
+        def uv_padding(texture):
+            return dilate_fill(texture.permute(2, 0, 1)[None].contiguous(), bake_mask[None, None],
+                               iterations=bake_resolution // 150)[0].permute(1, 2, 0).contiguous()
+
+        albedo_padded = uv_padding(albedo)
+        bump_padded = uv_padding(bump)
+    for hook in hooks:
+        hook.remove()
+    assert len(calls["x"]) == len(xstarts) == len(model.diffusion_spaced.timestep_map), \
+        "the sampler did not call the denoiser once per step"
+
+    # The release builds its trimesh with texture visuals and the default processing, which merges the
+    # vertices that share a position and a texture coordinate; the GLB holds that mesh and the normals
+    # trimesh computes for it. The material it attaches changes no vertex.
+    released = trimesh.Trimesh(vertices=mesh.v_pos.numpy(), faces=mesh.t_pos_idx.numpy(),
+                               visual=trimesh.visual.texture.TextureVisuals(uv=mesh.v_tex.numpy()))
+    released.apply_transform(output_rotation)
+    released.invert()
+
+    diffusion = model.diffusion_spaced
+    schedule = {
+        "schedule.alphas_cumprod": diffusion.alphas_cumprod,
+        "schedule.alphas_cumprod_prev": diffusion.alphas_cumprod_prev,
+        "schedule.sqrt_recip_alphas_cumprod": diffusion.sqrt_recip_alphas_cumprod,
+        "schedule.sqrt_recipm1_alphas_cumprod": diffusion.sqrt_recipm1_alphas_cumprod,
+    }
+    roughness = estimated["roughness_dist"]
+    metallic = estimated["metallic_dist"]
+    extra = {
+        "input_alpha": torch.from_numpy(alpha),
+        "framed": torch.from_numpy(framed),
+        "rgb_cond": rgb_cond,
+        "mask_cond": mask_cond,
+        "conditioning": conditioning,
+        "conditioning_mask": conditioning_mask,
+        "pdiff.camera_embedding": captured["pdiff.camera_embedding"].reshape(-1),
+        "pdiff.image_tokens": cond_tokens[0],
+        "schedule.timestep_map": torch.tensor(diffusion.timestep_map, dtype=torch.int64),
+        **{name: _spar3d_float64_bits(values) for name, values in schedule.items()},
+        "noise": noise,
+        "steps.x": torch.stack(calls["x"]),
+        "steps.t": torch.stack(calls["t"]),
+        "steps.out": torch.stack(calls["out"]),
+        "steps.xstart": torch.stack(xstarts),
+        "steps.xprev": torch.stack(xprevs),
+        **{name: captured[name] for name in captured if name.startswith("call0.")},
+        "samples": samples[0],
+        "pc_cond": pc_cond[0],
+        "point_colors_8bit": torch.from_numpy((pc_cond[0, :, 3:6] * 255).numpy().astype(np.uint8).astype(np.int64)),
+        "camera_embedding": captured["camera_embedding"].reshape(-1),
+        "point.linear_in": captured["point.linear_in"][0],
+        **{f"point.block{i}": captured[f"point.block{i}"][0] for i in SPAR3D_POINT_BLOCKS},
+        "point_tokens": captured["point_tokens"][0],
+        "image_tokens": captured["image_tokens"].reshape(-1, captured["image_tokens"].shape[-1]).permute(1, 0),
+        "triplane_tokens": captured["triplane_tokens"][0].permute(1, 0),
+        "clip.image": captured["clip.image"],
+        "clip.alpha": captured["clip.alpha"],
+        "clip.features": captured["clip.features"],
+        "roughness": estimated["decoder_roughness"].reshape(-1),
+        "metallic": estimated["decoder_metallic"].reshape(-1),
+        "roughness.alpha": roughness.concentration1.reshape(-1),
+        "roughness.beta": roughness.concentration0.reshape(-1),
+        "metallic.alpha": metallic.concentration1.reshape(-1),
+        "metallic.beta": metallic.concentration0.reshape(-1),
+        "reni.pooled": captured["reni.pooled"],
+        "reni.rotation6d": captured["reni.rotation6d"].reshape(-1),
+        "reni.latents": captured["reni.latents"],
+        "reni.rotation": captured["reni.rotation"],
+        "reni.scale": captured["reni.scale"].reshape(-1),
+        "illumination": illumination[0],
+        "grid_density": decoded["density"].reshape(-1),
+        "grid_vertex_offset": decoded["vertex_offset"].reshape(-1, 3),
+        "extracted_positions": extracted_positions,
+        "extracted_faces": extracted_faces,
+        "smooth_normals": smooth_normals,
+        "aligned_positions": aligned_positions,
+        "box_uv": box_uv,
+        "box_index": box_index,
+        "rotated_uv": rotated_uv,
+        "atlas_index": atlas_index,
+        "placed_uv": placed_uv.reshape(-1, 3, 2),
+        "unique_uv": unique_uv,
+        "uv_indices": uv_indices,
+        "split_positions": mesh.v_pos,
+        "split_normals": mesh.v_nrm,
+        "split_tangents": mesh.v_tng,
+        "texture_coordinates": mesh.v_tex,
+        "rasterized": rast,
+        "baked_positions": gb_pos,
+        "albedo_texels": materials["features"],
+        "perturbed_normals": materials["perturb_normal"],
+        "tangent_normals": normal_tangent,
+        "albedo": albedo,
+        "bump": bump,
+        "albedo_padded": albedo_padded,
+        "bump_padded": bump_padded,
+        "released_positions": torch.from_numpy(np.asarray(released.vertices, dtype=np.float32)),
+        "released_faces": torch.from_numpy(np.asarray(released.faces, dtype=np.int64)),
+        "released_uv": torch.from_numpy(np.asarray(released.visual.uv, dtype=np.float32)),
+        "released_normals": torch.from_numpy(np.asarray(released.vertex_normals, dtype=np.float32)),
+        "bake_resolution": torch.tensor([float(bake_resolution)]),
+        "report.missing": torch.tensor([len(missing)]),
+        "report.unexpected": torch.tensor([len(unexpected)]),
+    }
+    globals()["_extra"] = {k: v.detach().contiguous().clone() for k, v in extra.items()}
+    globals()["_metadata"] = {"spar3d.missing": ",".join(missing), "spar3d.unexpected": ",".join(unexpected)}
+    return scene_codes[0].permute(0, 2, 3, 1).contiguous()
+
+
+CHECKPOINT_MODELS["spar3d"] = run_spar3d
+
+
+def _spar3d_float64():
+    """Float64 forms of the steps the reference computes in float32 regardless of its input on the CPU: the
+    denoiser's timestep sinusoid (`timestep_embedding` builds its frequencies in float32 and multiplies the
+    integer timesteps into them), the sampler's coefficients (`_extract_into_tensor` rounds the float64
+    schedule to float32), and AlphaCLIP's layer norm (its `LayerNorm` casts the input to float32). A floor run
+    is float64 throughout, so each replaces the reference's for the process."""
+    if globals().get("_SPAR3D_FLOAT64"):
+        return
+    globals()["_SPAR3D_FLOAT64"] = True
+    import alpha_clip.model
+    from spar3d.models.diffusion import gaussian_diffusion
+    from spar3d.models.transformers import point_diffusion
+
+    def timestep_embedding(timesteps, dim, max_period=10000):
+        half = dim // 2
+        frequencies = torch.exp(-math.log(max_period) * torch.arange(0, half, dtype=torch.float64) / half)
+        arguments = timesteps[:, None].double() * frequencies[None]
+        return torch.cat([torch.cos(arguments), torch.sin(arguments)], dim=-1)
+
+    def extract(values, timesteps, broadcast_shape):
+        result = torch.from_numpy(np.asarray(values, dtype=np.float64))[timesteps]
+        while result.ndim < len(broadcast_shape):
+            result = result[..., None]
+        return result + torch.zeros(broadcast_shape, dtype=torch.float64)
+
+    point_diffusion.timestep_embedding = timestep_embedding
+    gaussian_diffusion._extract_into_tensor = extract
+    alpha_clip.model.LayerNorm.forward = torch.nn.LayerNorm.forward
+
+
+def _spar3d_exact_directions(env_map):
+    """Sets the RENI++ environment map's `sample_directions` to their float64 values. `configure` computes them
+    in float32 and stores them as a parameter, so widening the module keeps float32's rounding of each
+    direction. This recomputes them as `configure` does, from the same coordinate grid and with the same swap
+    to z up, under a float64 default."""
+    from spar3d.models.illumination.reni import env_map as reni_env_map
+    resolution = (env_map.cfg.resolution, env_map.cfg.resolution * 2)
+    default = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float64)
+    try:
+        directions = reni_env_map._direction_from_coordinate(reni_env_map._get_sample_coordinates(resolution))
+    finally:
+        torch.set_default_dtype(default)
+    directions = directions.view(-1, 3)
+    directions = torch.stack([directions[:, 0], -directions[:, 2], directions[:, 1]], -1)
+    assert directions.dtype == torch.float64 and directions.shape == env_map.sample_directions.shape
+    env_map.sample_directions.data = directions
+
+
+def _spar3d_float64_bits(values):
+    """Float64 values as their int64 bit patterns: MLX's safetensors reader refuses an F64 array, and the
+    Swift test reads the bits back with `Double(bitPattern:)`."""
+    return torch.from_numpy(np.asarray(values, dtype=np.float64).copy()).view(torch.int64)
+
+
+def _spar3d_query_triplane(model, positions, triplanes):
+    """`SPAR3D.query_triplane` for one unbatched grid `positions` [N, 3] and planes `triplanes` [3, Cp, Hp, Wp] at
+    their own type: the same scaling, plane pairs, and bilinear `grid_sample` with `align_corners=True`, without
+    the reference's two `.float()` casts, so a float64 floor samples in float64. At float32 it returns the
+    reference's own result."""
+    import torch.nn.functional as F
+    from spar3d.models.utils import scale_tensor
+    radius = model.cfg.radius
+    scaled = scale_tensor(positions, (-radius, radius), (-1, 1))
+    indices = torch.stack((scaled[..., [0, 1]], scaled[..., [0, 2]], scaled[..., [1, 2]]), dim=0).to(triplanes.dtype)
+    out = F.grid_sample(triplanes, indices[:, None], align_corners=True, mode="bilinear")   # [3, Cp, 1, N]
+    return out[:, :, 0].permute(2, 0, 1).reshape(1, positions.shape[0], -1)
+
+
+def _spar3d_floor(checkpoint, part):
+    """The reference's own float32-against-float64 spread at the seams the SPAR3D tests compare: the release's
+    code rerun in float64 (`_spar3d_float64`, the networks the part reads widened by `_trellis_widen`) on the
+    inputs the float32 record (IK_PARITY_SPAR3D) holds. Each seam's float64 result is recorded as its float32
+    rounding under the record's name and the float32 residual under `<name>.residual`, and its distance from the
+    record prints. A part fits one run's time and memory:
+      - "pdiff": the point-diffusion camera embedder and DINOv2 tokenizer from `conditioning`
+        (`pdiff.camera_embedding`, `pdiff.image_tokens`), then the denoiser on each recorded call (`steps.out`,
+        from `steps.x`, `steps.t`, and the record's `pdiff.image_tokens` against the zero condition) with call
+        0's inner seams (`call0.*`);
+      - "chain": the guided DDIM chain from `noise` and the record's `pdiff.image_tokens` (`steps.xstart`,
+        `steps.xprev`, `samples`, `pc_cond`);
+      - "main": the camera embedder (`camera_embedding`), the DINOv2 tokenizer from `conditioning` and the
+        record's `camera_embedding` (`image_tokens`), the point tokenizer from `pc_cond` (`point.linear_in`,
+        `point.block{0,5,11}`, `point_tokens`), the backbone from the record's `image_tokens` and
+        `point_tokens` (`triplane_tokens`), and the upsampler from the record's `triplane_tokens` (the scene
+        codes, under `output`), and the decoder's density and vertex offset on the tetrahedral grid from the
+        record's scene codes (`grid_density`, `grid_vertex_offset`);
+      - "estimators": the material estimator from `conditioning` and `conditioning_mask` (`clip.features`,
+        `roughness`, `metallic`, the four Beta parameters) and the illumination estimator from the record's
+        `triplane_tokens` (`reni.*`, `illumination`), its sampling directions recomputed in float64
+        (`_spar3d_exact_directions`).
+    The surface, unwrap, and bake run in float32 on the recorded grid values, so their seams need no floor."""
+    import gc
+    from einops import rearrange
+    from safetensors.torch import load_file
+    model, _, _ = _spar3d_model(checkpoint)
+    _spar3d_float64()
+    from spar3d.utils import normalize_pc_bbox
+    from spar3d.models.utils import scale_tensor
+    record = load_file(_trellis_setting("IK_PARITY_SPAR3D"))
+    keeps = {"pdiff": ("pdiff_camera_embedder", "pdiff_image_tokenizer", "pdiff_backbone"),
+             "chain": ("pdiff_backbone",),
+             "main": ("camera_embedder", "image_tokenizer", "point_embedder", "tokenizer", "backbone",
+                      "post_processor", "decoder"),
+             "estimators": ("image_estimator", "global_estimator", "tokenizer")}[part]
+    networks = ("image_tokenizer", "point_embedder", "tokenizer", "camera_embedder", "backbone", "post_processor",
+                "decoder", "image_estimator", "global_estimator", "pdiff_image_tokenizer", "pdiff_camera_embedder",
+                "pdiff_backbone")
+    for name in networks:
+        if name in keeps:
+            setattr(model, name, _trellis_widen(getattr(model, name)))
+        else:
+            setattr(model, name, None)
+    if "pdiff_backbone" not in keeps:
+        model.sampler = None
+    gc.collect()
+    extra = {}
+
+    def recorded(name):
+        return record[name].double()
+
+    def put(seam, value, source=None):
+        exact = value.detach().double()
+        extra[seam] = exact.float()
+        extra[seam + ".residual"] = (exact - exact.float().double()).float()
+        reference = record[source or seam].double()
+        if exact.numel() <= 8:
+            spread = ((reference.reshape(-1) - exact.reshape(-1)).abs() / exact.reshape(-1).abs()).max().item()
+            print(f"spar3d floor {seam}: largest relative error {spread:.4e}")
+        else:
+            print(f"spar3d floor {seam}: {_trellis_separation(reference, exact):.4e}")
+
+    def conditioning_batch():
+        camera = {key: value.double() for key, value in _spar3d_camera(model).items()}
+        return {"rgb_cond": recorded("conditioning")[None, None], "mask_cond": recorded("conditioning_mask")[None, None],
+                **camera}
+
+    def guided_condition():
+        tokens = recorded("pdiff.image_tokens")[None]
+        return torch.cat([tokens, torch.zeros_like(tokens)], dim=0)
+
+    with torch.no_grad():
+        if part == "pdiff":
+            captured = {}
+            handle = model.pdiff_camera_embedder.register_forward_hook(
+                lambda m, i, o: captured.__setitem__("camera", o))
+            tokens = model.forward_pdiff_cond(conditioning_batch())
+            handle.remove()
+            put("pdiff.camera_embedding", captured["camera"].reshape(-1))
+            put("pdiff.image_tokens", tokens[0])
+            denoiser = model.pdiff_backbone
+            inner = {}
+            handles = []
+
+            def seam(module, name):
+                handles.append(module.register_forward_hook(lambda m, i, o: inner.__setitem__(name, o)))
+
+            seam(denoiser.denoiser.time_embed, "call0.time_embed")
+            seam(denoiser.cond_embed, "call0.cond_embed")
+            seam(denoiser.denoiser.input_proj, "call0.input_proj")
+            seam(denoiser.denoiser.ln_pre, "call0.ln_pre")
+            for index in SPAR3D_DENOISER_BLOCKS:
+                seam(denoiser.denoiser.backbone.resblocks[index], f"call0.block{index}")
+            seam(denoiser.denoiser.ln_post, "call0.ln_post")
+            condition = guided_condition()
+            outputs = []
+            for call in range(record["steps.x"].shape[0]):
+                outputs.append(denoiser(recorded("steps.x")[call], record["steps.t"][call], condition=condition))
+                if call == 0:
+                    for handle in handles:
+                        handle.remove()
+                    for name, value in inner.items():
+                        put(name, value)
+            put("steps.out", torch.stack(outputs))
+        elif part == "chain":
+            xstarts, xprevs = [], []
+            for step in model.sampler.sample_batch_progressive(1, recorded("pdiff.image_tokens")[None],
+                                                               noise=recorded("noise"), device=torch.device("cpu")):
+                xstarts.append(step["xstart"])
+                xprevs.append(step["xprev"])
+            put("steps.xstart", torch.stack(xstarts))
+            put("steps.xprev", torch.stack(xprevs))
+            samples = xstarts[-1].permute(0, 2, 1)
+            put("samples", samples[0])
+            put("pc_cond", normalize_pc_bbox(samples)[0])
+        elif part == "main":
+            batch = conditioning_batch()
+            put("camera_embedding", model.camera_embedder(**batch).reshape(-1))
+            image_tokens = model.image_tokenizer(rearrange(batch["rgb_cond"], "B Nv H W C -> B Nv C H W"),
+                                                 modulation_cond=recorded("camera_embedding")[None, None])
+            put("image_tokens", image_tokens.reshape(-1, image_tokens.shape[-1]).permute(1, 0))
+            inner = {}
+            embedder = model.point_embedder
+            handles = [embedder.linear_in.register_forward_hook(lambda m, i, o: inner.__setitem__("point.linear_in", o))]
+            for index in SPAR3D_POINT_BLOCKS:
+                handles.append(embedder.model.transformer_blocks[index].register_forward_hook(
+                    lambda m, i, o, index=index: inner.__setitem__(f"point.block{index}", o[0] if isinstance(o, tuple) else o)))
+            point_tokens = embedder(recorded("pc_cond")[None])
+            for handle in handles:
+                handle.remove()
+            put("point.linear_in", inner["point.linear_in"][0])
+            for index in SPAR3D_POINT_BLOCKS:
+                put(f"point.block{index}", inner[f"point.block{index}"][0])
+            put("point_tokens", point_tokens[0])
+            cross = torch.cat([recorded("image_tokens")[None], recorded("point_tokens")[None]], dim=1)
+            tokens = model.backbone(model.tokenizer(1), encoder_hidden_states=cross, modulation_cond=None)
+            put("triplane_tokens", tokens[0].permute(1, 0))
+            direct = model.tokenizer.detokenize(recorded("triplane_tokens").permute(1, 0)[None])
+            put("scene_codes", model.post_processor(direct)[0].permute(0, 2, 3, 1), source="output")
+            helper = model.isosurface_helper
+            codes = record["output"].permute(0, 3, 1, 2)
+            narrow = scale_tensor(helper.grid_vertices, helper.points_range, model.bbox.float())
+            if not torch.equal(_spar3d_query_triplane(model, narrow, codes), model.query_triplane(narrow, codes)):
+                raise SystemExit("spar3d floor: the plane sampling does not reproduce query_triplane in float32")
+            grid = scale_tensor(helper.grid_vertices.double(), helper.points_range, model.bbox.double())
+            decoded = model.decoder(_spar3d_query_triplane(model, grid, codes.double()),
+                                    include=["vertex_offset", "density"])
+            put("grid_density", decoded["density"].reshape(-1))
+            put("grid_vertex_offset", decoded["vertex_offset"].reshape(-1, 3))
+        elif part == "estimators":
+            _spar3d_exact_directions(model.global_estimator.reni_env_map)
+            _spar3d_estimator_seams(model, recorded, put, torch.float64)
+        else:
+            raise SystemExit(f"no spar3d floor part {part}")
+    globals()["_extra"] = {k: v.detach().contiguous().clone() for k, v in extra.items()}
+    return torch.zeros(1)
+
+
+def _spar3d_estimator_seams(model, value, put, dtype):
+    """The material and illumination estimators' seams from the record's inputs, `value(name)` each read at
+    `dtype`: the material estimator from `conditioning` and `conditioning_mask` (`clip.features`, `roughness`,
+    `metallic`, the four Beta parameters) and the illumination estimator from `triplane_tokens` (`reni.*`,
+    `illumination`). `put(seam, tensor)` receives each."""
+    captured = {}
+    estimator = model.image_estimator
+    handle = estimator.model.visual.register_forward_hook(lambda m, i, o: captured.__setitem__("features", o))
+    estimated = estimator(torch.cat([value("conditioning"), value("conditioning_mask")], dim=-1)[None, None])
+    handle.remove()
+    put("clip.features", captured["features"][0])
+    put("roughness", estimated["decoder_roughness"].reshape(-1))
+    put("metallic", estimated["decoder_metallic"].reshape(-1))
+    for head in ("roughness", "metallic"):
+        put(f"{head}.alpha", estimated[f"{head}_dist"].concentration1.reshape(-1))
+        put(f"{head}.beta", estimated[f"{head}_dist"].concentration0.reshape(-1))
+    reni = model.global_estimator
+    handles = [
+        reni.fc_latents.register_forward_hook(lambda m, i, o: captured.__setitem__("pooled", i[0])),
+        reni.fc_rotations.register_forward_hook(lambda m, i, o: captured.__setitem__("rotation6d", o)),
+        reni.fc_scale.register_forward_hook(lambda m, i, o: captured.__setitem__("scale", o)),
+        reni.reni_env_map.register_forward_hook(
+            lambda m, i, o: captured.update({"latents": i[0], "rotation": i[1]})),
+    ]
+    direct = model.tokenizer.detokenize(value("triplane_tokens").permute(1, 0)[None])
+    rotation = torch.tensor(_spar3d_output_rotation(), dtype=dtype)[:3, :3].unsqueeze(0)
+    illumination = reni(direct, rotation=rotation)["illumination"]
+    for handle in handles:
+        handle.remove()
+    put("reni.pooled", captured["pooled"][0])
+    put("reni.rotation6d", captured["rotation6d"].reshape(-1))
+    put("reni.latents", captured["latents"][0])
+    put("reni.rotation", captured["rotation"][0])
+    put("reni.scale", captured["scale"].reshape(-1))
+    put("illumination", illumination[0])
+
+
+def run_spar3d_floor_orders(image, checkpoint):
+    """The estimators' spread over summation orders (IK_PARITY_SPAR3D_FLOOR_ESTIMATORS_ORDERS; `image` unused):
+    `_spar3d_estimator_seams` in float32 on the parity record's inputs, once as torch sums, which must reproduce
+    the record, then once per rerun of `_SUMMATION_RERUNS` with every linear, layer norm, and convolution of the
+    two estimators summing in that rerun's orders (`_set_orders`) and the attention in its products and softmax
+    orders (`_ordered_attention`, with `nn.MultiheadAttention`'s fused path off so the CLIP tower's attention
+    reaches it). The RENI estimator's mean over the plane (`x.mean(dim=[-2, -1])`) sums in the rerun's moment
+    order. The RENI heads read the record's `reni.pooled`, as the test feeds them, so the rerun of a seam
+    after the pooling holds that seam's own reductions. Each seam of each rerun is recorded as
+    `<seam>.order.<name>`. A single number's float32 run can
+    land near the float64 result by chance; the farthest rerun is the bar such a seam is held to."""
+    from safetensors.torch import load_file
+    model, _, _ = _spar3d_model(checkpoint)
+    record = load_file(_trellis_setting("IK_PARITY_SPAR3D"))
+    keeps = ("image_estimator", "global_estimator", "tokenizer")
+    for name in ("image_tokenizer", "point_embedder", "camera_embedder", "backbone", "post_processor", "decoder",
+                 "pdiff_image_tokenizer", "pdiff_camera_embedder", "pdiff_backbone"):
+        setattr(model, name, None)
+    model.sampler = None
+    estimators = [getattr(model, name) for name in keeps]
+    torch.backends.mha.set_fastpath_enabled(False)
+    extra = {}
+
+    reni = model.global_estimator
+    recorded_pooled = record["reni.pooled"].float()[None]
+    torch_mean = torch.Tensor.mean
+
+    def plane_mean(moments):
+        def mean(self, *args, **kwargs):
+            dim = kwargs.get("dim", args[0] if args else None)
+            if self.dim() != 4 or list(dim or ()) != [-2, -1] or len(args) > 1 or set(kwargs) - {"dim"}:
+                return torch_mean(self, *args, **kwargs)
+            terms = self.reshape(*self.shape[:2], -1)
+            return (_moment_sum(terms, moments) / terms.shape[-1]).to(self.dtype)
+        return mean
+
+    def seams(spec):
+        found, pooled = {}, {}
+        moments = (spec or (None, None, None))[1]
+
+        def substitute(module, args):
+            pooled.setdefault("own", args[0].detach().float().clone())
+            return (recorded_pooled,)
+
+        def ordered_pooling(module, args):
+            torch.Tensor.mean = plane_mean(moments)
+
+        def torch_pooling(module, args, output):
+            torch.Tensor.mean = torch_mean
+
+        for network in estimators:
+            _set_orders(network, spec)
+        handles = [layer.register_forward_pre_hook(substitute)
+                   for layer in (reni.fc_latents, reni.fc_rotations, reni.fc_scale)]
+        if moments not in (None, "mlx"):
+            handles += [reni.register_forward_pre_hook(ordered_pooling), reni.register_forward_hook(torch_pooling)]
+        try:
+            with torch.no_grad(), _ordered_attention(spec):
+                _spar3d_estimator_seams(model, lambda name: record[name].float(),
+                                        lambda seam, value: found.__setitem__(seam, value.detach().float().clone()),
+                                        torch.float32)
+        finally:
+            torch.Tensor.mean = torch_mean
+            for handle in handles:
+                handle.remove()
+            for network in estimators:
+                _set_orders(network, None)
+        found["reni.pooled"] = pooled["own"][0]
+        return found
+
+    own = seams(None)
+    for seam, value in own.items():
+        if not torch.equal(value, record[seam].float()):
+            raise SystemExit(f"spar3d orders: torch's own rerun does not reproduce the record's {seam}")
+    for name, spec in _SUMMATION_RERUNS:
+        for seam, value in seams(spec).items():
+            extra[f"{seam}.order.{name}"] = value
+            if value.numel() <= 8:
+                gap = ((value.double() - own[seam].double()).abs() / own[seam].double().abs()).max().item()
+                print(f"spar3d orders {seam} {name}: largest relative difference from torch's order {gap:.4e}")
+    globals()["_extra"] = {k: v.contiguous() for k, v in extra.items()}
+    return torch.zeros(1)
+
+
+def run_spar3d_floor_pdiff(image, checkpoint):
+    """`_spar3d_floor`'s point-diffusion tokenizer and denoiser calls. `image` unused."""
+    return _spar3d_floor(checkpoint, "pdiff")
+
+
+def run_spar3d_floor_chain(image, checkpoint):
+    """`_spar3d_floor`'s guided chain. `image` unused."""
+    return _spar3d_floor(checkpoint, "chain")
+
+
+def run_spar3d_floor_main(image, checkpoint):
+    """`_spar3d_floor`'s reconstruction network. `image` unused."""
+    return _spar3d_floor(checkpoint, "main")
+
+
+def run_spar3d_floor_estimators(image, checkpoint):
+    """`_spar3d_floor`'s material and illumination estimators. `image` unused."""
+    return _spar3d_floor(checkpoint, "estimators")
+
+
+CHECKPOINT_MODELS["spar3d_floor_pdiff"] = run_spar3d_floor_pdiff
+CHECKPOINT_MODELS["spar3d_floor_chain"] = run_spar3d_floor_chain
+CHECKPOINT_MODELS["spar3d_floor_main"] = run_spar3d_floor_main
+CHECKPOINT_MODELS["spar3d_floor_estimators"] = run_spar3d_floor_estimators
+CHECKPOINT_MODELS["spar3d_floor_orders"] = run_spar3d_floor_orders
+
+
 def _trellis_setting(key):
     """A path from ~/.inferkit-validation.json, the key file winning over the environment."""
     with open(os.path.expanduser("~/.inferkit-validation.json")) as handle:
