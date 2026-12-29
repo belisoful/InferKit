@@ -2546,6 +2546,11 @@
 	XCTAssertEqualWithAccuracy(options.learningRate, 5e-5f, 1e-12);
 	XCTAssertEqualWithAccuracy(options.weightDecay, 0.01f, 1e-9);
 	XCTAssertEqual(options.surfacePoints, 20480);
+	for (NSString *identifier in @[ @"triposg/lora", @"triposg-scribble/lora", @"midi-3d/lora" ]) {
+		NFKTrainingRecipe *recipe = [NFKMLXTrainingEngine.sharedEngine recipeWithIdentifier:identifier];
+		XCTAssertEqualObjects(recipe.outputKind, NFKTrainingOutputKindAdapter);
+		XCTAssertEqualObjects([recipe settingWithKey:NFKTrainingSettingRank].defaultValue, @16);
+	}
 	XCTAssertEqual(options.latentDraw, NFKMLXTripoSGLatentDrawSample);
 	XCTAssertEqual(options.precision, NFKMLXTripoSGPrecisionFloat32);
 	options.precision = NFKMLXTripoSGPrecisionBfloat16;

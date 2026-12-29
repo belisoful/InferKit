@@ -232,7 +232,7 @@ public enum NFKMLXTripoSGTraining {
     /// The customization path is five calls: ``NFKMLXTripoSGPipeline/trainingConditions(images:prompts:)`` for the
     /// images, ``surface(of:count:seed:)`` and ``NFKMLXTripoSGSurfaceEncoder/latent(of:draw:seed:)`` for the meshes,
     /// ``network(directoryURL:precision:quantizationBits:quantizationGroupSize:)`` to build, this to train, and
-    /// ``saveAdapters(of:to:)`` to write the adapters, which `NFKMLXTripoSGLoadOptions.adapters` and the
+    /// ``saveAdapters(of:to:baseModel:)`` to write the adapters, which `NFKMLXTripoSGLoadOptions.adapters` and the
     /// factory's `adapterURLs:strengths:` hold beside the released transformer.
     ///
     /// - Parameters:
@@ -282,6 +282,22 @@ public enum NFKMLXTripoSGTraining {
     ) throws -> [Float] {
         guard !examples.isEmpty else { throw NFKMLXError.nothingToTrain("no training examples") }
         try verify(examples, for: transformer.configuration)
+        return try fineTune(
+            transformer, example: { examples[$0 % examples.count] }, trainable: trainable, optimizer: optimizer,
+            learningRate: learningRate, weightDecay: weightDecay, steps: steps, seed: seed, clipGradientNorm: clipGradientNorm,
+            recomputesBlocksInBackward: recomputesBlocksInBackward, accumulationSteps: accumulationSteps,
+            learningRateSchedule: learningRateSchedule, checkpoint: checkpoint, observer: observer)
+    }
+
+    /// The run over examples read one at a time: `example` answers the one that batch `step` trains on.
+    @discardableResult
+    static func fineTune(
+        _ transformer: NFKMLXTripoSGTransformer, example: @escaping (Int) throws -> NFKMLXTripoSGTrainingExample,
+        trainable: NFKMLXTripoSGTrainable, optimizer: Optimizer? = nil, learningRate: Float, weightDecay: Float, steps: Int,
+        seed: UInt64, clipGradientNorm: Float?, recomputesBlocksInBackward: Bool, accumulationSteps: Int,
+        learningRateSchedule: NFKMLXLearningRateSchedule? = nil, checkpoint: NFKMLXTrainingCheckpoint?,
+        observer: NFKMLXTrainer.Observer?
+    ) throws -> [Float] {
         let recomputed = transformer.recomputesBlocksInBackward
         transformer.recomputesBlocksInBackward = recomputesBlocksInBackward
         defer { transformer.recomputesBlocksInBackward = recomputed }
@@ -290,7 +306,7 @@ public enum NFKMLXTripoSGTraining {
                 transformer, freezing: { try freeze(transformer, trainable) }, optimizer: optimizer,
                 reference: { NFKMLXReferenceOptimizers.adamW(learningRate: learningRate, weightDecay: weightDecay) },
                 referenceSchedule: { .constant }, steps: steps,
-                arrays: { step in draws(examples[step % examples.count], step: step, seed: seed) },
+                arrays: { step in draws(try example(step), step: step, seed: seed) },
                 loss: { net, arrays in
                     NFKMLXTripoSGObjective.loss(net, x0: arrays[0], noise: arrays[1], timesteps: arrays[2], sigmas: arrays[3],
                                                 condition: arrays[4], secondCondition: arrays.count > 5 ? arrays[5] : nil)
@@ -321,8 +337,9 @@ public enum NFKMLXTripoSGTraining {
     /// Writes the transformer's adapters to `url` in diffusers' layout: `transformer.<module>.lora_A.weight`
     /// `[rank, inputs]` and `lora_B.weight` `[outputs, rank]`, with the rank, alpha, and target modules in the
     /// `lora_adapter_metadata` diffusers reads back. The base stays as the release ships it, so the file is the
-    /// whole of the run; a run over a packed base writes the same file.
-    public static func saveAdapters(of transformer: NFKMLXTripoSGTransformer, to url: URL) throws {
+    /// whole of the run; a run over a packed base writes the same file. `baseModel`, the repository of the base, is
+    /// recorded under PEFT's `base_model_name_or_path`.
+    public static func saveAdapters(of transformer: NFKMLXTripoSGTransformer, to url: URL, baseModel: String? = nil) throws {
         var arrays = [String: MLXArray]()
         var rank = 0, alpha: Float = 0
         var targets = Set<String>()
@@ -338,8 +355,9 @@ public enum NFKMLXTripoSGTraining {
         guard !arrays.isEmpty else {
             throw NFKMLXError.loRANotApplicable("the transformer holds no adapter to save")
         }
-        let configuration: [String: Any] = ["transformer.r": rank, "transformer.lora_alpha": alpha,
+        var configuration: [String: Any] = ["transformer.r": rank, "transformer.lora_alpha": alpha,
                                             "transformer.target_modules": targets.sorted()]
+        configuration["transformer.base_model_name_or_path"] = baseModel
         let text = String(decoding: try JSONSerialization.data(withJSONObject: configuration, options: [.sortedKeys]), as: UTF8.self)
         try MLX.save(arrays: arrays, metadata: ["format": "pt", "lora_adapter_metadata": text], url: url)
     }
@@ -547,7 +565,7 @@ extension NFKMLXDiTAdapters {
     static let tripoSGStreamRefusal = "TripoSG holds adapters beside layers held in memory; load it with a residency that holds every block"
 
     /// Holds adapters beside TripoSG's transformer, named as diffusers names it (the layout
-    /// ``NFKMLXTripoSGTraining/saveAdapters(of:to:)`` writes). A transformer that reads blocks from the release on
+    /// ``NFKMLXTripoSGTraining/saveAdapters(of:to:baseModel:)`` writes). A transformer that reads blocks from the release on
     /// each pass is refused: a held detour wraps the layer the stream writes weights into.
     @discardableResult
     static func hold(_ adapters: [NFKMLXTripoSGAdapter], in transformer: NFKMLXTripoSGTransformer) throws -> [Float] {

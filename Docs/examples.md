@@ -8176,6 +8176,11 @@ reference's arithmetic; for a 16 GB machine the transformer loads at bfloat16
 train over it. A backend that holds adapters holds every transformer block, so it is held or staged, never
 streamed.
 
+`NFKMLXTrainingEngine` runs the same recipe as `triposg/lora` and `triposg-scribble/lora`, with progress, checkpoints, and
+resuming. An item holds an object's picture under `NFKInputImage`, scribble's prompt under `NFKInputPrompt`, and its mesh
+under `NFKOutputMesh`. `midi-3d/lora` trains MIDI-3D on scenes: the picture, its segmentation under `NFKInputMask`, and one
+mesh for each object under `NFKOutputMeshes`, in ascending order of the segmentation's levels.
+
 ## Dynamic backend discovery (optional engines)
 
 `NFKDynamicBackend` (core) activates a heavier engine only when its classes are linked into the build,

@@ -70,6 +70,10 @@ What the engine owns, so that no recipe repeats it:
   can train its heads alone keeps the comparison of finished runs over those.
 - **What recipes share.** `NFKMLXTrainingRecipeSupport.swift` describes the settings nearly every run takes, and finds
   the weights file of a model whose release is one file, given as the file or its folder.
+- **Encoders that load in stages.** A pipeline built for its conditions alone loads each encoder once per call, which is
+  once per item here. The TripoSG and MIDI-3D runners build it staged and then hold its stages
+  (`staging.setResident(true, releasing: [])`), so an encoder loads at the first item and stays until the items are done.
+  Building it resident would load the transformer too.
 - **Items.** The encoded items sit in the temporary directory, one file each, and go when the run ends. A recipe whose
   items are a few words each reads them into memory with `readItems`, since a lexicon would write over 100,000 files.
   `NFKMLXError.trainingDataMismatch` thrown while an item is read becomes the unusable-item error with its index.

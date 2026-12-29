@@ -869,6 +869,7 @@ Runtime:
 - The engine keeps MLX's buffer cache off from the first item. Reading images filled it before: at 768 pixels a Stable
   Diffusion run's process peaks at 5.6 GB, where it peaked at 14.0 GB.
 - `NFKMLXTrainingSettingKey` names the recipe's Min-SNR, noise offset, and half-precision settings.
+- `triposg/lora`, `triposg-scribble/lora`, and `midi-3d/lora` teach the 3D generators an app's own objects and scenes.
 - `gte-reranker-modernbert-base/full` teaches the ModernBERT reranker which documents answer an app's queries. It cuts
   a pair to 512 tokens by default, where the direct call reads up to 8,192.
 - `fastspeech2-voice/pronunciation` teaches the FastSpeech2 voice to read text from words and their phonemes.

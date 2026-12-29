@@ -800,7 +800,7 @@ vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimat
     cross-attention attend in blocks of 512 queries at float32 (`NFKMLXBlockedAttention`). The loss and the
     gradients equal the plain backward's (`testRecomputingTheBlocksKeepsTheLossAndGradients`,
     `testTheBlockedAttentionGivesTheFullAttentionsLossAndGradients`).
-  - The round trip: `saveAdapters(of:to:)` writes diffusers' layout (`transformer.<module>.lora_A.weight`, the
+  - The round trip: `saveAdapters(of:to:baseModel:)` writes diffusers' layout (`transformer.<module>.lora_A.weight`, the
     rank and alpha in `lora_adapter_metadata`). `NFKMLXTripoSGLoadOptions.adapters`, the registry's
     `NFKModelLoadOptionAdapters`, and
     `backendWithVariant:directoryURL:birefnetWeightsURL:residency:adapterURLs:strengths:error:` hold the file

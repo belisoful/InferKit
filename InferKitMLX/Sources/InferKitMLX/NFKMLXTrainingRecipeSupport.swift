@@ -39,6 +39,28 @@ extension NFKModelOption {
                 help: "The bound on the global gradient norm. 0 bounds nothing.", defaultValue: norm, minimum: 0)
     }
 
+    static func trainingRank(_ rank: Int) -> NFKModelOption {
+        .option(NFKTrainingSettingRank, kind: NFKModelOptionKindInteger, title: "Rank",
+                help: "The adapters' size. A higher rank holds more detail and makes a larger file.", defaultValue: rank,
+                minimum: 1, maximum: 128, step: 1)
+    }
+
+    static var trainingAlpha: NFKModelOption {
+        .option(NFKTrainingSettingAlpha, kind: NFKModelOptionKindNumber, title: "Alpha",
+                help: "The adapters' strength is alpha over rank. 0 follows the rank, a strength of 1.", defaultValue: 0,
+                minimum: 0)
+    }
+
+    static func trainingWeightDecay(_ decay: Float) -> NFKModelOption {
+        .option(NFKTrainingSettingWeightDecay, kind: NFKModelOptionKindNumber, title: "Weight decay",
+                help: "AdamW's decoupled weight decay.", defaultValue: Double(decay.description) ?? Double(decay), minimum: 0)
+    }
+
+    static func trainingRecomputesBlocks(_ recomputes: Bool) -> NFKModelOption {
+        .option(NFKMLXTrainingSettingKey.recomputesBlocks, kind: NFKModelOptionKindBoolean, title: "Recompute blocks",
+                help: "Holds one block's activations at a time, for less memory and longer steps.", defaultValue: recomputes)
+    }
+
     static var trainingSeed: NFKModelOption {
         .option(NFKTrainingSettingSeed, kind: NFKModelOptionKindInteger, title: "Seed",
                 help: "The seed of every draw the run makes.", defaultValue: 0)

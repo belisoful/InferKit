@@ -205,7 +205,7 @@ public final class NFKMLXTripoSGFactory: NSObject {
     }
 
     /// A release from its directory at float32 with LoRA adapters held beside the transformer: each a diffusers
-    /// safetensors file (``NFKMLXTripoSGTraining/saveAdapters(of:to:)`` writes one), at the strength in
+    /// safetensors file (``NFKMLXTripoSGTraining/saveAdapters(of:to:baseModel:)`` writes one), at the strength in
     /// `strengths` at its index. The adapters stay unmerged, so they stack, and a request sets each one's strength
     /// through `NFKParameterAdapterStrengths`, an array in the order of `adapterURLs`. A transformer holding
     /// adapters holds every block.

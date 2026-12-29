@@ -45,6 +45,9 @@ public final class NFKMLXTrainingEngine: NSObject, NFKTrainingEngine, Sendable {
         NFKMLXChronosTrainingRunner(),
         NFKMLXNeuralG2PTrainingRunner(),
         NFKMLXModernBERTTrainingRunner(),
+        NFKMLXTripoSGTrainingRunner(variant: .base),
+        NFKMLXTripoSGTrainingRunner(variant: .scribble),
+        NFKMLXMIDI3DTrainingRunner(),
     ]
 
     /// Every run of the process, one after another: the cache policy a run sets is the process's own.

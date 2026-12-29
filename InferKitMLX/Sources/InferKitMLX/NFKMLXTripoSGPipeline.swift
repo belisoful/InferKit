@@ -65,7 +65,7 @@ public struct NFKMLXTripoSGLoadOptions: Sendable, Equatable {
     public var quantizationBits: Int?
     public var quantizationGroupSize = NFKMLXLoadOptions.defaultQuantizationGroupSize
     /// LoRA adapters held unmerged beside the transformer's layers, in load order, each at its strength
-    /// (``NFKMLXTripoSGTraining/saveAdapters(of:to:)`` writes them). A transformer holding adapters holds
+    /// (``NFKMLXTripoSGTraining/saveAdapters(of:to:baseModel:)`` writes them). A transformer holding adapters holds
     /// every block, so it does not stream.
     public var adapters: [NFKMLXTripoSGAdapter] = []
 

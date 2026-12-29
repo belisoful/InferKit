@@ -135,7 +135,7 @@ public enum NFKMLXMIDI3DTraining {
     /// for each scene's photograph, ``NFKMLXTripoSGTraining/surface(of:count:seed:)`` and
     /// ``NFKMLXTripoSGSurfaceEncoder/latent(of:draw:seed:)`` (from ``surfaceEncoder(directoryURL:)``) for its
     /// meshes, ``network(directoryURL:precision:quantizationBits:quantizationGroupSize:)`` to build, this to
-    /// train, and ``NFKMLXTripoSGTraining/saveAdapters(of:to:)`` to write the adapters, which
+    /// train, and ``NFKMLXTripoSGTraining/saveAdapters(of:to:baseModel:)`` to write the adapters, which
     /// `NFKMLXTripoSGLoadOptions.adapters` and the factory's `adapterURLs:strengths:` hold beside the released
     /// transformer.
     ///
@@ -185,6 +185,23 @@ public enum NFKMLXMIDI3DTraining {
     ) throws -> [Float] {
         guard !scenes.isEmpty else { throw NFKMLXError.nothingToTrain("no training scenes") }
         try verify(scenes, instancesPerStep: instancesPerStep, for: transformer.configuration)
+        return try fineTune(
+            transformer, scene: { scenes[$0 % scenes.count] }, trainable: trainable, instancesPerStep: instancesPerStep,
+            optimizer: optimizer, learningRate: learningRate, weightDecay: weightDecay, steps: steps, seed: seed,
+            clipGradientNorm: clipGradientNorm, recomputesBlocksInBackward: recomputesBlocksInBackward,
+            accumulationSteps: accumulationSteps, learningRateSchedule: learningRateSchedule, checkpoint: checkpoint,
+            observer: observer)
+    }
+
+    /// The run over scenes read one at a time: `scene` answers the one that batch `step` trains on.
+    @discardableResult
+    static func fineTune(
+        _ transformer: NFKMLXTripoSGTransformer, scene: @escaping (Int) throws -> NFKMLXMIDI3DTrainingScene,
+        trainable: NFKMLXTripoSGTrainable, instancesPerStep: Int?, optimizer: Optimizer? = nil, learningRate: Float,
+        weightDecay: Float, steps: Int, seed: UInt64, clipGradientNorm: Float?, recomputesBlocksInBackward: Bool,
+        accumulationSteps: Int, learningRateSchedule: NFKMLXLearningRateSchedule? = nil, checkpoint: NFKMLXTrainingCheckpoint?,
+        observer: NFKMLXTrainer.Observer?
+    ) throws -> [Float] {
         let recomputed = transformer.recomputesBlocksInBackward
         transformer.recomputesBlocksInBackward = recomputesBlocksInBackward
         defer { transformer.recomputesBlocksInBackward = recomputed }
@@ -193,7 +210,7 @@ public enum NFKMLXMIDI3DTraining {
                 transformer, freezing: { try NFKMLXTripoSGTraining.freeze(transformer, trainable) }, optimizer: optimizer,
                 reference: { NFKMLXReferenceOptimizers.adamW(learningRate: learningRate, weightDecay: weightDecay) },
                 referenceSchedule: { .constant }, steps: steps,
-                arrays: { step in draws(scenes[step % scenes.count], step: step, seed: seed, instancesPerStep: instancesPerStep) },
+                arrays: { step in draws(try scene(step), step: step, seed: seed, instancesPerStep: instancesPerStep) },
                 loss: { net, arrays in loss(net, arrays: arrays) },
                 clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps,
                 learningRateSchedule: learningRateSchedule, checkpoint: checkpoint, seed: seed, observer: observer)

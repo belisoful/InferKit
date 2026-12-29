@@ -41,6 +41,16 @@ public final class NFKMLXTrainingSettingKey: NSObject {
     @objc public static let maximumTokens = "NFKMLXTrainingMaximumTokens"
     /// Whether the backward pass holds one block's activations at a time (`NSNumber`, a boolean).
     @objc public static let recomputesBlocks = "NFKMLXTrainingRecomputesBlocks"
+    /// Whether the feed-forward layers take adapters beside the attention's (`NSNumber`, a boolean).
+    @objc public static let adaptsFeedForward = "NFKMLXTrainingAdaptsFeedForward"
+    /// How many points are sampled from each mesh's surface (`NSNumber`).
+    @objc public static let surfacePoints = "NFKMLXTrainingSurfacePoints"
+    /// How a mesh's latent is read from the encoder's posterior, one of the setting's choices (`NSString`).
+    @objc public static let latentDraw = "NFKMLXTrainingLatentDraw"
+    /// How many objects of a scene each step trains on; 0 takes each scene as it is (`NSNumber`).
+    @objc public static let objectsPerStep = "NFKMLXTrainingObjectsPerStep"
+    /// BiRefNet's `model.safetensors`, which cuts out the object of a picture without transparency (a path).
+    @objc public static let backgroundRemover = "NFKMLXTrainingBackgroundRemover"
 }
 
 /// The peaks a recipe's runs were recorded at, batch size 1 and rank 4, at two resolutions.
