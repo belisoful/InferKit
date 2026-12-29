@@ -57,6 +57,8 @@ What the engine owns, so that no recipe repeats it:
   itself, one layer at a time (`NFKMLXStableDiffusionTrainingRunner.halve`), and trains the same numbers:
   3.90 GB at 512 pixels. Its steps take 1.4 to 1.5 times as long as float32's on an M1 Max (2.1 s and 1.5 s at 512
   pixels, 8.5 s and 5.7 s at 768). The cause is not known.
+- **What recipes share.** `NFKMLXTrainingRecipeSupport.swift` describes the settings nearly every run takes, and finds
+  the weights file of a model whose release is one file, given as the file or its folder.
 - **Items.** The encoded items sit in the temporary directory, one file each, and go when the run ends.
 
 ## Customization is part of parity

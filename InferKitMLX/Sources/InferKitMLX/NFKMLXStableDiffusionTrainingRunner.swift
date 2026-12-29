@@ -27,6 +27,14 @@ public final class NFKMLXTrainingSettingKey: NSObject {
     /// Whether the passes compute in bfloat16 over float32 adapters (`NSNumber` boolean). It takes less memory, and
     /// on an M1 Max more time.
     @objc public static let halfPrecision = "NFKMLXTrainingHalfPrecision"
+    /// Which parameters train, one of the setting's choices (`NSString`).
+    @objc public static let trainable = "NFKMLXTrainingTrainable"
+    /// The share of activations left out while the run trains (`NSNumber`).
+    @objc public static let dropout = "NFKMLXTrainingDropout"
+    /// The most values a forecaster's window holds before the cut (`NSNumber`).
+    @objc public static let contextLength = "NFKMLXTrainingContextLength"
+    /// How many batches each update averages (`NSNumber`).
+    @objc public static let accumulationSteps = "NFKMLXTrainingAccumulationSteps"
 }
 
 /// The peaks a recipe's runs were recorded at, batch size 1 and rank 4, at two resolutions.

@@ -348,7 +348,7 @@ negatives.
 | `NFKMLXEmbeddingGemma` | ships | probe | public | The same backend adapter over the Dense-projected embedding. The released Dense head stays untouched. |
 | `NFKMLXModernBERTReranker` | ships | full | public | sentence-transformers' `BinaryCrossEntropyLoss` with `training_gooaq_bce.py`'s settings, over the whole network or the head alone (`.head`). |
 | `NFKMLXTimesFM` | ships | LoRA | public | google-research/timesfm's `finetune_lora.py` under transformers' own loss, at measured parity. |
-| `NFKMLXChronos` | ships | full | public | The release's own quantile loss under AutoGluon's trainer settings, over the whole network or the output head alone (`.head`). |
+| `NFKMLXChronos` | ships | full | public | The release's own quantile loss under AutoGluon's trainer settings, over the whole network or the output head alone (`.head`). It also trains under `NFKMLXTrainingEngine` as `chronos-bolt-base/full`. |
 
 ## Speech recognition
 

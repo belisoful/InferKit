@@ -978,6 +978,10 @@
 	XCTAssertEqual(options.horizon, 64);
 	XCTAssertEqual(options.trainable, NFKMLXChronosTrainableEverything);
 
+	NFKTrainingRecipe *recipe = [NFKMLXTrainingEngine.sharedEngine recipesForModelIdentifier:@"chronos-bolt-base"].firstObject;
+	XCTAssertEqualObjects(recipe.inputPorts.firstObject.key, NFKMLXForecastKey.series);
+	XCTAssertEqualObjects([recipe settingWithKey:NFKMLXTrainingSettingKey.trainable].defaultValue, @"everything");
+
 	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/chronos.safetensors"];
 	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
 	NSError *error = nil;

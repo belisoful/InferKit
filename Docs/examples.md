@@ -7686,6 +7686,8 @@ NFKMLXChronos *tunedForecaster = [NFKMLXChronos chronosWithWeightsURL:tunedChron
 - The network has 205 million parameters. Training all of them takes about four times the memory of loading it, and
   `trainable: .head` trains the output block alone.
 - A window needs one value before the cut. Its target may be shorter than 64 values, and then weighs less.
+- `NFKMLXTrainingEngine` runs the same recipe as `chronos-bolt-base/full`, with progress, checkpoints, and resuming. An
+  item holds one series under `NFKMLXForecastKey.series` and no outputs.
 
 ### Teaching the pronunciation model a lexicon
 

@@ -51,6 +51,7 @@ struct NFKMLXTrainingSettings {
     func integer(_ key: String) -> Int { (values[key] as? NSNumber)?.intValue ?? 0 }
     func number(_ key: String) -> Float { (values[key] as? NSNumber)?.floatValue ?? 0 }
     func boolean(_ key: String) -> Bool { (values[key] as? NSNumber)?.boolValue ?? false }
+    func string(_ key: String) -> String { values[key] as? String ?? "" }
     var steps: Int { integer(NFKTrainingSettingSteps) }
     var seed: UInt64 { UInt64(bitPattern: Int64(integer(NFKTrainingSettingSeed))) }
 }
