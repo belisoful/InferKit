@@ -287,13 +287,13 @@ public enum NFKMLXSDLoRA {
 
     /// The kohya spelling joins a module path with underscores, which the module names also contain, so a
     /// path is never recovered by splitting: each layer of the model is spelled the same way and looked up.
-    private static func kohyaSpelling(_ underscored: String) -> String { "kohya:" + underscored }
+    static func kohyaSpelling(_ underscored: String) -> String { "kohya:" + underscored }
 
-    private static func underscored(_ path: String) -> String {
+    static func underscored(_ path: String) -> String {
         path.replacingOccurrences(of: ".", with: "_")
     }
 
-    private static func missingLayerReason(_ spelling: String, component: Component) -> String {
+    static func missingLayerReason(_ spelling: String, component: Component) -> String {
         let name = spelling.hasPrefix("kohya:") ? String(spelling.dropFirst("kohya:".count)) : spelling
         return "the adapter names \(name), which \(component.title) has no layer for: the adapter was trained "
             + "for a different Stable Diffusion geometry"

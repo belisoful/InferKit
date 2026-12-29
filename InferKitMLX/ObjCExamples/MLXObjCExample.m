@@ -2934,6 +2934,25 @@
 	XCTAssertEqual(error.code, NFKTrainingErrorInvalidRequest);
 }
 
+// Docs/examples.md: Training from an app. A merge names what keeps it from running; the merge itself is covered on
+// a tiny release in NFKMLXAdapterMergingTests.
+- (void)testAMergeFromObjectiveCNamesWhatIsMissing
+{
+	NSURL *folder = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]
+							   isDirectory:YES];
+	NSArray<NSURL *> *adapters = @[ [folder URLByAppendingPathComponent:@"style.safetensors"] ];
+	NSArray<NSNumber *> *strengths = @[ @0.8 ];
+	NSURL *merged = [folder URLByAppendingPathComponent:@"merged" isDirectory:YES];
+	NSError *error = nil;
+	XCTAssertFalse([NFKMLXAdapterMerging mergeAdapterURLs:adapters
+												strengths:strengths
+										   intoModelAtURL:[folder URLByAppendingPathComponent:@"model" isDirectory:YES]
+												outputURL:merged
+													error:&error]);
+	XCTAssertNotNil(error.localizedDescription);
+	XCTAssertFalse([NSFileManager.defaultManager fileExistsAtPath:folder.path]);
+}
+
 // Docs/examples.md: Training from an app. The recipe an app lists, the fit it shows for a picture, and a run on
 // the released weights whose adapter draws a picture.
 - (void)testAnImageLoRATrainsFromObjectiveC

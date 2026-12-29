@@ -3572,6 +3572,23 @@ job.completionHandler = ^(NFKTrainingJob *finished) {
   step takes 1.4 to 1.5 times as long on an M1 Max. `memoryEstimateForRequest:` answers for a request's settings.
 - `resumeCheckpointURL` continues a stopped run. It ends where an uninterrupted run ends.
 
+The run writes an adapter. Loaded beside the model it keeps an adjustable strength. `NFKMLXAdapterMerging` writes a
+model that has it built in:
+
+<!-- objc-check: given NSURL *diffusionDirectory; NSURL *styleURL; NSURL *mergedDirectory; -->
+```objc
+[NFKMLXAdapterMerging mergeAdapterURLs:@[ styleURL ]
+                             strengths:@[ @0.8 ]
+                        intoModelAtURL:diffusionDirectory
+                             outputURL:mergedDirectory
+                                 error:&error];
+```
+
+- The output is a release folder in diffusers' layout with the same tensor names. The model's own folder is unchanged.
+- Several adapters merge in one call, each at its own strength, into the UNet and the text encoders.
+- Stable Diffusion 1.5, 2.1, inpainting, and SDXL folders are taken. The merge writes a whole model, so check the free
+  space, and call it off the main thread.
+
 ### ControlNet and LCM — without reimplementing Stable Diffusion
 
 ControlNet and LCM plug into the existing diffusion seam; neither needs a from-scratch SD UNet+VAE.

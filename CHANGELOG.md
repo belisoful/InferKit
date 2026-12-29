@@ -869,6 +869,8 @@ Runtime:
 - The engine keeps MLX's buffer cache off from the first item. Reading images filled it before: at 768 pixels a Stable
   Diffusion run's process peaks at 5.6 GB, where it peaked at 14.0 GB.
 - `NFKMLXTrainingSettingKey` names the recipe's Min-SNR, noise offset, and half-precision settings.
+- `NFKMLXAdapterMerging` writes a copy of a Stable Diffusion release with LoRA adapters merged into its UNet and text
+  encoders, through `mergeAdapterURLs:strengths:intoModelAtURL:outputURL:error:`.
 - `NFKMLXTrainingStep` reports the learning rate, the gradient norm before the clip, and the step's duration.
 - `NFKMLXTrainer.train(arrays:)`, `NFKMLXFineTune.run(arrays:)`, and `NFKMLXFlux3.fineTune(examples:)` take a
   closure that can throw, and an error it throws ends the run.

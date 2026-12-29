@@ -324,6 +324,15 @@ The diffusion backend seam and schedulers, the SD networks and pipelines, IP-Ada
   `set_alpha_to_one` says; and the sampler re-noises every other step with a fresh draw, so the
   record carries the draws (`noises`, a `randn_tensor` hook in the oracle) and the port takes them
   through `NFKLCMScheduler.noise`.
+- `NFKMLXAdapterMerging` — writes a release folder with adapters merged in. It works on the released tensors under
+  their own names and never builds a network, so the output is in diffusers' layout and diffusers reads it. The
+  adapters parse through `NFKMLXSDLoRA.ParsedAdapter`; the spellings come from the file's tensor names, and the
+  original block names from the level counts in `unet/config.json`. The text encoders merge too, because the released
+  files hold `q_proj`, `k_proj`, and `v_proj` apart. Several deltas on one weight sum in float32 and round once,
+  where merging one after another in memory rounds each time. The output leaves out weights the merge does not reach
+  (a top-level `.ckpt`, a merged component's `.fp16` or `.bin` variant), which would hold the unmerged model. Links are
+  followed, since a download cache's snapshot is made of them. It writes beside the output and moves the folder into
+  place last.
 - `NFKMLXSDTextToImageConfiguration.latentConsistency15` — LCM Dreamshaper v7, a whole latent
   consistency model (release `.lcmDreamshaperV7`), drawing 768 pixels by default (the release UNet's
   `sample_size` 96): SD 1.5 geometry plus `time_cond_proj_dim` 256

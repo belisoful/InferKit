@@ -849,6 +849,7 @@ The figures have three limits:
 - ``NFKMLXTrainingEngine``
 - ``NFKMLXTrainingImageFit``
 - ``NFKMLXTrainingSettingKey``
+- ``NFKMLXAdapterMerging``
 - ``NFKMLXFineTune``
 - ``NFKMLXTrainer``
 - ``NFKMLXTrainingCheckpoint``
