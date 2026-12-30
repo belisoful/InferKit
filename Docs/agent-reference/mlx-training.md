@@ -643,6 +643,16 @@ counts below are the ledger's, over its 190 rows.
     halved, the scale doubled after 2,000 clean updates. `valueAndGrad` over an array closure
     differentiates its first argument alone unless `argumentNumbers` names the rest, which is how a
     first version trained the bias only (`testABFloat16RunComputesInHalfAndKeepsFloat32Masters`).
+    A normalization in training mode holds its running statistics in float32, as autocast does, and each checkpoint and
+    the finished network keep them as learned (`testAHalfPrecisionRunKeepsTheStatisticsItLearns`). They counted as frozen
+    until 0.4.0, so every checkpoint put the starting ones back. `NFKMLXHalfFrozenParameters.followModes()` reads each
+    normalization's mode before every forward and casts the statistics of one in evaluation mode, which reads them. A recipe
+    that sets a mode itself does so in `arrays`, not in `loss`: a mode set inside the forward comes after the cast. A layer
+    that reads its statistics in training mode, as RAFT's `NFKRAFTContextNorm` can, casts them to its input's type.
+    `NFKMLXStagedReduction` sums a half-precision batch's statistics in float32, since MLX's GPU accumulates a sum in the
+    input's own type and a 512-pixel picture's squares sum past float16's 65,504. A loss that averages over a picture sums
+    in float32 for the same reason. Over six steps on 512-pixel pictures a bfloat16 run's statistics end within 9e-5 of the
+    largest of float32's.
     A run holds the frozen float32 weights once beside their half-precision copy, 1.5 times their size
     (`testAHalfPrecisionRunHoldsTheFrozenWeightsOnce`). A base loaded at half precision is held once,
     at half the size, so an adapter run saves memory by loading it that way. The Objective-C entries of Stable

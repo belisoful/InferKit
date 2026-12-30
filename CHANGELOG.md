@@ -708,6 +708,15 @@ Runtime:
   the largest of them. `NFKParameterGuidanceScale` and `NFKParameterSeed` set the sampler
   beside Stable Fast 3D's keys.
 
+#### A half-precision fine-tune keeps the normalization statistics it learns
+
+- A `bfloat16` or `float16` run put every normalization's running mean and variance back to their starting values at each
+  checkpoint and at the end. It now keeps them in float32 and leaves them as learned, as a float32 run does. This affects a
+  half-precision fine-tune that trained a network's batch normalizations: BiSeNet, BiRefNet, U²-Net, IS-Net, the pose models,
+  RAFT's first stage, RetinaFace, FastSpeech 2, or the colorizers. The weights it learned were kept.
+- A half-precision batch's mean and variance are summed in float32, as PyTorch sums them. MLX's GPU sums float16 in float16,
+  whose range the squares of a large picture exceed.
+
 #### A half-precision fine-tune starts in less memory
 
 - A run in bfloat16 or float16 over float32 weights held the frozen weights twice while it began, 2.5 times their size with the

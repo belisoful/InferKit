@@ -285,31 +285,86 @@ public enum NFKMLXTrainingPrecision: Sendable, Equatable {
 
 /// The float32 parameters a half-precision run leaves frozen, cast to the half type for the run and
 /// restored to their own values for each checkpoint and at the end.
+///
+/// @discussion A normalization in training mode folds each batch into its running statistics. The network holds those in
+/// float32, as PyTorch's autocast does, and a restore leaves them as the run learned them. In evaluation mode a
+/// normalization reads its statistics, so they are cast with the rest.
 final class NFKMLXHalfFrozenParameters {
+
+    /// One normalization's running statistics.
+    private struct Statistics {
+        let module: Module
+        /// The statistics in float32 and in the half type while the network holds the half ones; nil while it holds the
+        /// float32 ones.
+        var cast: (full: [String: MLXArray], half: [String: MLXArray])?
+    }
+
     private let model: Module
+    private let dtype: DType
     private let originals: [(String, MLXArray)]
     private let halves: [(String, MLXArray)]
+    private var statistics: [Statistics]
 
     init(of model: Module, dtype: DType) {
         self.model = model
+        self.dtype = dtype
         let trainable = Set(model.trainableParameters().flattened().map(\.0))
         // `update(parameters:)` repoints the model's own array objects in place, so the originals are
         // held through objects of their own, which no later update can reach. `stopGradient` makes one
         // on the same buffer, where a copy would hold the frozen weights twice.
         originals = model.parameters().flattened()
-            .filter { !trainable.contains($0.0) && $0.1.dtype == .float32 }
+            .filter { !trainable.contains($0.0) && $0.1.dtype == .float32 && !NFKMLXTrainer.isRunningStatistic($0.0) }
             .map { ($0.0, stopGradient($0.1)) }
         halves = originals.map { ($0.0, $0.1.asType(dtype)) }
         eval(originals.map(\.1) + halves.map(\.1))
+        var seen = Set<ObjectIdentifier>()
+        statistics = ([("", model)] + model.namedModules()).compactMap { _, module in
+            guard NFKMLXTrainer.keepsRunningStatistics(module), seen.insert(ObjectIdentifier(module)).inserted else {
+                return nil
+            }
+            return Statistics(module: module, cast: nil)
+        }
+        followModes()
         apply()
+    }
+
+    /// Gives each normalization the statistics its mode takes. A recipe can change a mode between steps, so this runs
+    /// before every forward.
+    func followModes() {
+        for index in statistics.indices {
+            let module = statistics[index].module
+            if let cast = statistics[index].cast {
+                guard module.training else { continue }
+                module.update(parameters: ModuleParameters.unflattened(cast.full))
+                statistics[index].cast = nil
+            } else if !module.training {
+                let full = Dictionary(uniqueKeysWithValues: module.parameters().flattened()
+                    .filter { NFKMLXTrainer.isRunningStatistic($0.0) && $0.1.dtype == .float32 }
+                    .map { ($0.0, stopGradient($0.1)) })
+                let half = full.mapValues { $0.asType(dtype) }
+                eval(Array(full.values) + Array(half.values))
+                module.update(parameters: ModuleParameters.unflattened(half))
+                statistics[index].cast = (full, half)
+            }
+        }
     }
 
     func apply() {
         model.update(parameters: ModuleParameters.unflattened(halves))
+        for held in statistics {
+            if let cast = held.cast {
+                held.module.update(parameters: ModuleParameters.unflattened(cast.half))
+            }
+        }
     }
 
     func restore() {
         model.update(parameters: ModuleParameters.unflattened(originals))
+        for held in statistics {
+            if let cast = held.cast {
+                held.module.update(parameters: ModuleParameters.unflattened(cast.full))
+            }
+        }
     }
 }
 
@@ -635,6 +690,7 @@ public enum NFKMLXTrainer {
             guard let dtype = precision.dtype else {
                 return fullPrecision(model, arrays)
             }
+            frozen?.followModes()
             return halfPrecisionLossAndGradient(model, arrays, dtype: dtype,
                                                 lossScale: precision == .float16 ? lossScale.scale : 1, loss: loss)
         }
@@ -806,6 +862,11 @@ public enum NFKMLXTrainer {
         return keys.filter { $0 == "running_mean" || $0 == "running_var" }
     }
 
+    /// Whether the parameter at `path` is a normalization's running mean or variance.
+    static func isRunningStatistic(_ path: String) -> Bool {
+        ["running_mean", "running_var"].contains { path == $0 || path.hasSuffix("." + $0) }
+    }
+
     /// Puts the model into training mode, leaving every frozen normalization in evaluation mode.
     ///
     /// @discussion `train(true)` sets the flag on every module in the tree, and freezing does not
@@ -831,7 +892,7 @@ public enum NFKMLXTrainer {
     }
 
     /// Whether `module` holds a running mean or variance of its own.
-    private static func keepsRunningStatistics(_ module: Module) -> Bool {
+    static func keepsRunningStatistics(_ module: Module) -> Bool {
         module is BatchNorm || module.parameters().flattened().contains {
             $0.0 == "running_mean" || $0.0 == "running_var"
         }

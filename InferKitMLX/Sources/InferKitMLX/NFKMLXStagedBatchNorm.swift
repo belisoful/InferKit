@@ -17,29 +17,34 @@ import MLXNN
 /// gradients from 4.3% to 0.27% of float64.
 enum NFKMLXStagedReduction {
 
-    /// Sums `x` over `axes`, last axis first, keeping every dimension.
+    /// Sums `x` over `axes`, last axis first, keeping every dimension. A half-precision sum accumulates and answers in
+    /// float32: MLX's GPU accumulates in the input's own type, and a 512-pixel picture's squares sum past float16's 65,504.
     static func sum(_ x: MLXArray, axes: [Int]) -> MLXArray {
-        axes.sorted().reversed().reduce(x) { $0.sum(axis: $1, keepDims: true) }
+        axes.sorted().reversed().reduce(NFKReferenceRounding.isReduced(x) ? x.asType(.float32) : x) {
+            $0.sum(axis: $1, keepDims: true)
+        }
     }
 
     /// The mean over `axes`, without them.
     static func mean(_ x: MLXArray, axes: [Int]) -> MLXArray {
         let count = axes.reduce(1) { $0 * x.dim($1) }
-        return sum(x, axes: axes).squeezed(axes: axes) / Float(count)
+        return (sum(x, axes: axes).squeezed(axes: axes) / Float(count)).asType(x.dtype)
     }
 
     /// The batch statistics of `x` over every axis but the last, and `x` normalized by them without an
     /// affine, in the corrected two-pass form: the mean is refined by the mean of the deviations from it,
     /// and the variance subtracts that refinement's square. A channel whose values vary far less than
-    /// their mean keeps its variance's digits that way. `mean` and `variance` are `[C]`.
+    /// their mean keeps its variance's digits that way. `mean` and `variance` are `[C]`, in float32 for a half-precision
+    /// `x`, which is normalized in its own type.
     static func normalized(_ x: MLXArray, eps: Float) -> (normalized: MLXArray, mean: MLXArray, variance: MLXArray) {
         let axes = Array(0 ..< x.ndim - 1)
         let count = Float(x.size / x.dim(-1))
-        let estimate = sum(x, axes: axes) / count
+        let estimate = (sum(x, axes: axes) / count).asType(x.dtype)
         let deviation = x - broadcast(estimate, like: x)
         let shift = sum(deviation, axes: axes) / count
         let variance = sum(square(deviation), axes: axes) / count - square(shift)
-        let normalized = (deviation - broadcast(shift, like: x)) * broadcast(rsqrt(variance + eps), like: x)
+        let normalized = (deviation - broadcast(shift.asType(x.dtype), like: x))
+            * broadcast(rsqrt(variance + eps).asType(x.dtype), like: x)
         return (normalized, (estimate + shift).flattened(), variance.flattened())
     }
 

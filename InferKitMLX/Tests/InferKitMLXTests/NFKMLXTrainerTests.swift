@@ -287,6 +287,109 @@ final class NFKMLXTrainerTests: XCTestCase {
         XCTAssertEqual(model.weight.asArray(Float.self), before, "the second restore returns the same values")
     }
 
+    /// A normalization that trains between a frozen one and a head.
+    private final class NormalizedHead: Module {
+        @ModuleInfo(key: "frozen") var frozen = NFKTorchBatchNorm(featureCount: 4)
+        @ModuleInfo(key: "norm") var norm = NFKTorchBatchNorm(featureCount: 4)
+        @ModuleInfo(key: "head") var head = Linear(4, 1)
+        func callAsFunction(_ x: MLXArray) -> MLXArray { head(norm(frozen(x))) }
+    }
+
+    /// Pictures of 512 pixels a side whose channels differ in level and spread. A channel's squares sum past float16's range.
+    private func pictures(_ step: Int) -> MLXArray {
+        let noise = MLXRandom.normal([2, 512, 512, 4], key: MLXRandom.key(UInt64(step)))
+        return noise * MLXArray([1, 0.5, 2, 1] as [Float]) + MLXArray([0, 3, -1, 0.25] as [Float])
+    }
+
+    private func statistics(_ module: Module) -> [String: MLXArray] {
+        Dictionary(uniqueKeysWithValues: module.parameters().flattened().filter { NFKMLXTrainer.isRunningStatistic($0.0) }
+            .map { ($0.0, $0.1 * 1) })
+    }
+
+    func testAHalfPrecisionRunKeepsTheStatisticsItLearns() throws {
+        try requireMLXRuntime()
+        func trained(_ precision: NFKMLXTrainingPrecision, _ checkpoint: NFKMLXTrainingCheckpoint?,
+                     seen: @escaping (NormalizedHead, MLXArray) -> Void = { _, _ in }) throws -> NormalizedHead {
+            let model = NormalizedHead()
+            model.frozen.freeze()
+            // At a rate of zero the statistics depend on the pictures alone.
+            try NFKMLXTrainer.train(
+                model, optimizer: SGD(learningRate: 0), steps: 6, batch: { (self.pictures($0), MLXArray.zeros([1])) },
+                loss: { model, input, _ in
+                    let output = model(input)
+                    seen(model, output)
+                    // Half a million squares sum past float16's 65,504.
+                    return output.asType(.float32).square().mean()
+                }, precision: precision, checkpoint: checkpoint)
+            return model
+        }
+        let expected = statistics(try trained(.float32, nil).norm)
+        for precision in [NFKMLXTrainingPrecision.bfloat16, .float16] {
+            let file = temporaryURL()
+            defer {
+                // XCTest reports the last error thrown, so removing an absent file would hide the one that ended the run.
+                if FileManager.default.fileExists(atPath: file.path) {
+                    try? FileManager.default.removeItem(at: file)
+                }
+            }
+            let model = try trained(precision, NFKMLXTrainingCheckpoint(url: file, everySteps: 2)) { model, output in
+                XCTAssertEqual(output.dtype, precision.dtype, "the statistics leave the forward in the half type")
+                XCTAssertTrue(self.statistics(model.frozen).values.allSatisfy { $0.dtype == precision.dtype })
+                XCTAssertTrue(self.statistics(model.norm).values.allSatisfy { $0.dtype == .float32 })
+            }
+            let learned = statistics(model.norm), stored = try NFKMLXWeights.loadCheckpoint(url: file).arrays
+            for (key, value) in learned {
+                XCTAssertEqual(value.dtype, .float32)
+                let reference = try XCTUnwrap(expected[key])
+                let gap = abs(value - reference).max().item(Float.self)
+                print("half statistics \(precision) \(key): \(gap) of \(abs(reference).max().item(Float.self))")
+                // Each value and each partial result rounds by at most 2⁻⁹ of itself in bfloat16.
+                XCTAssertLessThan(gap, 0.01 * abs(reference).max().item(Float.self), key)
+                XCTAssertEqual(abs(value - (try XCTUnwrap(stored["norm." + key]))).max().item(Float.self), 0, "\(key) in the file")
+            }
+            let start = statistics(NFKTorchBatchNorm(featureCount: 4))
+            for (key, value) in statistics(model.frozen) {
+                XCTAssertEqual(value.dtype, .float32)
+                XCTAssertEqual(abs(value - start[key]!).max().item(Float.self), 0, "the frozen \(key)")
+            }
+        }
+    }
+
+    /// A normalization a recipe puts in evaluation mode between steps keeps what it has learned, reads it in the half type,
+    /// and learns on from it when the mode returns.
+    func testTheHeldStatisticsFollowANormalizationsMode() throws {
+        try requireMLXRuntime()
+        let norm = NFKTorchBatchNorm(featureCount: 4)
+        norm.train(true)
+        let frozen = NFKMLXHalfFrozenParameters(of: norm, dtype: .bfloat16)
+        func step(_ index: Int) -> [String: MLXArray] {
+            frozen.followModes()
+            eval(norm(pictures(index).asType(.bfloat16)))
+            eval(norm)
+            let now = statistics(norm)
+            eval(Array(now.values))
+            return now
+        }
+        let first = step(0)
+        norm.train(false)
+        XCTAssertTrue(step(1).values.allSatisfy { $0.dtype == .bfloat16 })
+        frozen.restore()
+        for (key, value) in statistics(norm) {
+            XCTAssertEqual(abs(value - first[key]!).max().item(Float.self), 0, "\(key) as learned")
+        }
+        frozen.apply()
+        norm.train(true)
+        let resumed = step(2)
+        for (key, value) in resumed {
+            XCTAssertEqual(value.dtype, .float32)
+            XCTAssertGreaterThan(abs(value - first[key]!).max().item(Float.self), 0, "\(key) learns on")
+        }
+        frozen.restore()
+        for (key, value) in statistics(norm) {
+            XCTAssertEqual(abs(value - resumed[key]!).max().item(Float.self), 0, "\(key) after the run")
+        }
+    }
+
     func testAFloat16RunSkipsAnOverflowingUpdateAndHalvesTheScale() throws {
         try requireMLXRuntime()
         let model = Linear(weight: MLXArray([Float(0.5), 0.25, -0.5, 1], [2, 2]), bias: MLXArray.zeros([2]))

@@ -219,7 +219,8 @@ final class NFKRAFTContextNorm: NFKTorchBatchNorm {
         guard let mean = stored["running_mean"], let variance = stored["running_var"], let weight, let bias else {
             return super.callAsFunction(x)
         }
-        return (x - mean) * rsqrt(variance + eps) * weight + bias
+        // A half-precision run keeps the statistics of a normalization in training mode in float32.
+        return (x - mean.asType(x.dtype)) * rsqrt(variance.asType(x.dtype) + eps) * weight + bias
     }
 }
 
