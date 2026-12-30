@@ -824,3 +824,15 @@ NSURLSession * _Nullable NFKRemotePinnedSessionForProvider(NFKRemoteProvider *pr
 	NSString *fingerprint = provider.pinnedCertificateSHA256;
 	return fingerprint != nil ? [NFKRemoteTransport sessionWithPinnedCertificateSHA256:fingerprint] : nil;
 }
+
+NSURLSession *NFKRemoteProbeSession(void)
+{
+	static NSURLSession *session;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+		configuration.URLCache = nil;
+		session = [NSURLSession sessionWithConfiguration:configuration];
+	});
+	return session;
+}

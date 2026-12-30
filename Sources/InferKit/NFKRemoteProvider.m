@@ -522,9 +522,17 @@ static NSString * const NFKOpenCodeSessionHeader = @"x-opencode-session";
 					  timeout:(NSTimeInterval)timeout
 						error:(NSError * _Nullable *)outError
 {
+	return [[self probeCatalogWithAPIKey:apiKey timeout:timeout] isReachableWithError:outError];
+}
+
+- (NFKRemoteModelCatalog *)probeCatalogWithAPIKey:(nullable NSString *)apiKey timeout:(NSTimeInterval)timeout
+{
 	NFKRemoteModelCatalog *catalog = [NFKRemoteModelCatalog catalogForProvider:self apiKey:apiKey];
 	catalog.timeout = timeout;
-	return [catalog isReachableWithError:outError];
+	if (NFKRemotePinnedSessionForProvider(self) == nil) {
+		catalog.session = NFKRemoteProbeSession();
+	}
+	return catalog;
 }
 
 + (NSArray<NFKRemoteProvider *> *)availableProvidersAmong:(NSArray<NFKRemoteProvider *> *)providers

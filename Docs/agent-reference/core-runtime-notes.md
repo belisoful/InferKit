@@ -205,6 +205,9 @@ bridge derives Apple's `LanguageModelCapabilities` from them, and a router picks
 honors the key a request needs. A backend that declares nothing is used the way it always was.
 A third, `supportedOutputKeys` (2026-10-14), lists the `NFKOutput*` keys a backend writes; the model
 catalog derives a descriptor's outputs from it ("Model catalog" below).
+A fourth, `supportedTasks` (2026-12-29), names the `NFKModelTask*` values, for a derived descriptor's tasks.
+`NFKRemoteReranker` declares it, since `NFKOutputStructured` alone does not say what a backend does.
+`NFKPricedBackend` and a backend built with default options pass it on.
 
 - A backend declares only what it acts on. The remote backend declares the keys it translates
   (`NFKParameterTools`, `NFKParameterJSONSchema`, `NFKParameterAudioOutput`,

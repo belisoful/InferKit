@@ -3,13 +3,11 @@
 //  InferKitTests
 //
 //  The rerank request and reply through a stub transport: the scores put back in the documents'
-//  order, the ranking, and the provider factory.
+//  order, the ranking, the backend's request and result, and the provider factory.
 //
 
 #import <XCTest/XCTest.h>
-#import <InferKit/NFKRemoteReranker.h>
-#import <InferKit/NFKRemoteProvider.h>
-#import <InferKit/NFKErrors.h>
+#import <InferKit/InferKit.h>
 
 @interface NFKStubReranker : NFKRemoteReranker
 @property (nonatomic, strong) NSURLRequest *lastRequest;
@@ -106,8 +104,63 @@
 	}
 }
 
+- (NFKInferenceRequest *)requestForDocuments:(id)documents
+{
+	return [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"a barn", NFKInputDocuments: documents }];
+}
+
+- (void)testAsABackendItAnswersScoresRankingUsageAndCost
+{
+	self.reranker.endpointURL = [NSURL URLWithString:@"https://openrouter.ai/api/v1/rerank"];
+	self.reranker.stagedBody = @"{\"results\":[{\"index\":1,\"relevance_score\":0.9},{\"index\":2,\"relevance_score\":0.4},{\"index\":0,\"relevance_score\":0.4}],"
+								"\"usage\":{\"total_tokens\":57,\"search_units\":1,\"cost\":0.0025}}";
+	NSError *error = nil;
+	NFKInferenceResult *result = [self.reranker runInferenceForRequest:[self requestForDocuments:self.documents] error:&error];
+	NSArray *scores = @[ @0.4, @0.9, @0.4 ];
+	NSArray *ranked = @[ @1, @0, @2 ];
+	XCTAssertEqualObjects(result.structured[NFKRerankScores], scores, @"%@", error);
+	XCTAssertEqualObjects(result.structured[NFKRerankRankedIndices], ranked, @"equal scores keep the documents' order");
+	XCTAssertEqualObjects([result outputForKey:NFKOutputUsage], @{ NFKUsageInputTokens: @57 });
+	XCTAssertEqualObjects([result outputForKey:NFKOutputCost][NFKCostAmount], [NSDecimalNumber decimalNumberWithString:@"0.0025"]);
+	XCTAssertEqualObjects([result outputForKey:NFKRemoteBackendRawKey][@"usage"][@"search_units"], @1);
+	XCTAssertEqualObjects([self decodedRequestBody][@"query"], @"a barn");
+}
+
+- (void)testAReplyWithoutUsageStatesNeitherUsageNorCost
+{
+	NFKInferenceResult *result = [self.reranker runInferenceForRequest:[self requestForDocuments:self.documents] error:NULL];
+	XCTAssertNotNil(result.structured);
+	XCTAssertNil([result outputForKey:NFKOutputUsage]);
+	XCTAssertNil([result outputForKey:NFKOutputCost]);
+}
+
+- (void)testTheBackendSendsNothingForNoDocumentsAndRefusesWhatItCannotRead
+{
+	NSError *error = nil;
+	NFKInferenceResult *empty = [self.reranker runInferenceForRequest:[self requestForDocuments:@[]] error:&error];
+	XCTAssertEqualObjects(empty.structured[NFKRerankScores], @[], @"%@", error);
+	XCTAssertEqualObjects(empty.structured[NFKRerankRankedIndices], @[]);
+
+	NSArray *files = @[ [NSURL fileURLWithPath:@"/tmp/a.pdf"] ];
+	XCTAssertNil([self.reranker runInferenceForRequest:[self requestForDocuments:files] error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceUnsupported);
+	XCTAssertNil([self.reranker runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"a barn" }] error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceMissingInput);
+	XCTAssertNil(self.reranker.lastRequest);
+}
+
+- (void)testADerivedDescriptorNamesTheRerankingTask
+{
+	NSArray *tasks = @[ NFKModelTaskReranking ];
+	XCTAssertEqualObjects([NFKModelDescriptor descriptorWithIdentifier:@"r" derivedFromBackend:self.reranker].tasks, tasks);
+	NFKPricedBackend *priced = [[NFKPricedBackend alloc] initWithBackend:self.reranker price:nil];
+	XCTAssertEqualObjects([NFKModelDescriptor descriptorWithIdentifier:@"p" derivedFromBackend:priced].tasks, tasks);
+}
+
 - (void)testTheFactoryDerivesTheRerankURLAndDeclinesAnthropic
 {
+	XCTAssertEqualObjects([NFKRemoteReranker backendForProvider:NFKRemoteProvider.vLLM apiKey:nil modelName:@"m"].modelName, @"m");
+	XCTAssertNil([NFKRemoteReranker backendForProvider:NFKRemoteProvider.openAI apiKey:@"k" modelName:@"m"]);
 	NFKRemoteReranker *together = [NFKRemoteReranker rerankerForProvider:NFKRemoteProvider.together apiKey:@"k" modelName:@"m"];
 	XCTAssertEqualObjects(together.endpointURL.absoluteString, @"https://api.together.xyz/v1/rerank");
 	NFKRemoteReranker *router = [NFKRemoteReranker rerankerForProvider:NFKRemoteProvider.openRouter apiKey:@"k" modelName:@"m"];

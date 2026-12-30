@@ -1190,6 +1190,7 @@ static NFKMesh *ExampleSheetMesh(void)
 
 	NFKRemoteReranker *ranker = [NFKRemoteReranker rerankerForProvider:NFKRemoteProvider.together apiKey:@"k" modelName:@"Salesforce/Llama-Rank-V1"];
 	XCTAssertEqualObjects(ranker.endpointURL.absoluteString, @"https://api.together.xyz/v1/rerank");
+	XCTAssertTrue([ranker conformsToProtocol:@protocol(NFKInferenceBackend)], @"it runs a request as any backend does");
 
 	NFKRemoteModerationBackend *gate = [NFKRemoteModerationBackend backendForProvider:NFKRemoteProvider.openAI apiKey:@"sk-…" modelName:@"omni-moderation-latest"];
 	XCTAssertEqualObjects(gate.endpointURL.absoluteString, @"https://api.openai.com/v1/moderations");

@@ -14,6 +14,10 @@
 #import <InferKit/NFKRemoteTransport.h>
 #import <InferKit/NFKErrors.h>
 
+@interface NFKRemoteProvider (NFKProbeTesting)
+- (NFKRemoteModelCatalog *)probeCatalogWithAPIKey:(nullable NSString *)apiKey timeout:(NSTimeInterval)timeout;
+@end
+
 /*! A catalog whose transport is stubbed: it records every request and returns staged pages in order. */
 @interface NFKStubModelCatalog : NFKRemoteModelCatalog
 @property (nonatomic, strong) NSMutableArray<NSURLRequest *> *requests;
@@ -381,6 +385,36 @@
 	XCTAssertEqualObjects(error.domain, NFKInferenceErrorDomain);
 	XCTAssertEqual(error.code, kNFKError_RemoteUnreachable);
 	XCTAssertEqualObjects([error.userInfo[NSUnderlyingErrorKey] domain], NSURLErrorDomain);
+}
+
+// A stored list must not make a stopped server look alive.
+- (void)testReachabilityIsNeverAnsweredFromACache
+{
+	NFKRemoteProvider *stopped = [NFKRemoteProvider.ollama providerWithBaseURL:[NSURL URLWithString:@"http://127.0.0.1:9/v1"]];
+	NFKRemoteModelCatalog *catalog = [NFKRemoteModelCatalog catalogForProvider:stopped apiKey:nil];
+	NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+	NSURLCache *cache = [[NSURLCache alloc] initWithMemoryCapacity:1 << 20 diskCapacity:0 diskPath:nil];
+	configuration.URLCache = cache;
+	catalog.session = [NSURLSession sessionWithConfiguration:configuration];
+	catalog.timeout = 2.0;
+	NSMutableURLRequest *listing = [NSMutableURLRequest requestWithURL:stopped.modelsURL];
+	[listing setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+	NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:stopped.modelsURL statusCode:200 HTTPVersion:@"HTTP/1.1"
+															headerFields:@{ @"Cache-Control": @"max-age=3600", @"Content-Type": @"application/json" }];
+	[cache storeCachedResponse:[[NSCachedURLResponse alloc] initWithResponse:response data:[@"{\"data\":[]}" dataUsingEncoding:NSUTF8StringEncoding]]
+					forRequest:listing];
+	XCTAssertNotNil([cache cachedResponseForRequest:listing]);
+	XCTAssertFalse([catalog isReachableWithError:NULL]);
+	[catalog.session invalidateAndCancel];
+}
+
+- (void)testAProvidersProbeKeepsNothingOnDisk
+{
+	NFKRemoteModelCatalog *probe = [NFKRemoteProvider.ollama probeCatalogWithAPIKey:nil timeout:2.0];
+	XCTAssertNil(probe.session.configuration.URLCache);
+	XCTAssertNotEqual(probe.session, NSURLSession.sharedSession);
+	XCTAssertEqual(probe.session, [NFKRemoteProvider.lmStudio probeCatalogWithAPIKey:nil timeout:2.0].session);
+	XCTAssertEqual(probe.timeout, 2.0);
 }
 
 #pragma mark A live local runner

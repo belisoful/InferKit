@@ -1115,6 +1115,7 @@ final class InferKitSwiftExamples: XCTestCase {
         XCTAssertEqual(veo?.submitURL?.absoluteString, "https://generativelanguage.googleapis.com/v1beta/models")
         let ranker = NFKRemoteReranker(for: .together, apiKey: "k", modelName: "Salesforce/Llama-Rank-V1")
         XCTAssertEqual(ranker?.endpointURL?.absoluteString, "https://api.together.xyz/v1/rerank")
+        XCTAssertEqual(ranker?.supportedTasks, [NFKModelTaskReranking])
         let gate = NFKRemoteModerationBackend(for: .mistral, apiKey: "k", modelName: "mistral-moderation-latest")
         XCTAssertEqual(gate?.endpointURL?.absoluteString, "https://api.mistral.ai/v1/moderations")
 

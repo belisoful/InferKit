@@ -226,7 +226,7 @@ companion packages add engines the core cannot host, without raising the core's 
 | `NFKModelPrice` | core | OpenAI, Anthropic, xAI, Gemini, DeepSeek, OpenRouter | A model's token prices, and what a run's token counts come to. |
 | `NFKRemoteUsageReporter` | core | Anthropic, OpenAI, xAI, OpenRouter, DeepSeek, Mistral, Black Forest Labs reporting | Usage buckets, spend in dollars, and balances. Read only; most calls take an administrative key the app's user supplies. |
 | `NFKRemoteModerationBackend` | core | An OpenAI-compatible moderation endpoint | Text (and an image) → per-category `NFKClassification`s and the verdict under `NFKOutputStructured`. |
-| `NFKRemoteReranker` | core | A hosted rerank endpoint | Query + documents → scores; the same shape as the on-device reranker. A scoring object, not a backend. |
+| `NFKRemoteReranker` | core | A hosted rerank endpoint | `NFKInputPrompt` + `NFKInputDocuments` in, `NFKRerankScores` and `NFKRerankRankedIndices` under `NFKOutputStructured` out, as the on-device rerankers answer. |
 | `NFKRemoteInferKitBackend` | core | A model another InferKit process serves | The whole request and result cross the server's native route. |
 | `NFKInferenceServer` | core | Hosts any backend for other machines | OpenAI-compatible routes plus a native route. Found by address or Bonjour. A serving object, not a backend. |
 | `NFKAsyncGenerationBackend` | core | A submit → poll → fetch generation service | Subclass and fill in the five request-shape methods. |

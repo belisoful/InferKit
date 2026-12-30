@@ -63,6 +63,19 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - `NFKOutputUsage` counts the tokens written to the provider's cache (`NFKUsageCacheWriteTokens`), and those kept
   for the longer retention (`NFKUsageLongCacheWriteTokens`), for Anthropic, OpenAI, and OpenRouter.
 
+#### A hosted reranker is a backend
+
+- `NFKRemoteReranker` runs a request as the on-device rerankers do: a query and documents in, scores and a ranking
+  out, with the token count, and the cost where OpenRouter states it.
+- `NFKRerankScores` and `NFKRerankRankedIndices` name the two result fields in the core.
+- Documents with equal scores keep their order in a hosted ranking.
+- A backend can name its model's tasks (`supportedTasks`), and a descriptor derived from it carries them.
+
+#### A server check reads no cache
+
+- Checking whether a server answers no longer reads a stored reply, which could report a stopped server as running.
+  A provider's check also opens no cache or cookie store on disk, which could use up its two seconds.
+
 #### The core compiles for the Simulator
 
 - The Simulator SDK declares none of VideoToolbox's frame-processor configurations, because every

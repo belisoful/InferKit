@@ -1788,9 +1788,10 @@ static NSArray<NSString *> *NFKModelDescriptorFields(void)
 			[options addObject:[NFKModelOption optionWithKey:key]];
 		}
 	}
+	NSArray<NSString *> *tasks = [backend respondsToSelector:@selector(supportedTasks)] ? backend.supportedTasks : nil;
 	return [[self alloc] initWithIdentifier:identifier displayName:nil family:[self familyOfBackend:backend]
 									summary:nil engine:NFKModelEnginePlugin registryName:nil providerClassName:nil
-									  tasks:nil inputModalities:nil outputModalities:nil inputs:inputs
+									  tasks:tasks inputModalities:nil outputModalities:nil inputs:inputs
 									outputs:outputs options:options variants:nil license:nil
 							   requirements:nil residencies:nil standIn:NO introducedVersion:nil extensions:nil];
 }

@@ -334,6 +334,13 @@ extern NSString * const NFKOutputText;
 /*! A structured result keyed by field name (NSDictionary): the fields a backend generating to a
 	schema filled, or the named readings an engine produced that have no key of their own. */
 extern NSString * const NFKOutputStructured;
+/*! The NFKOutputStructured field a reranker writes: one relevance score per candidate, in the candidates' order
+	(NSArray<NSNumber *>). A higher score is more relevant. A reranker reads the query under NFKInputPrompt and the
+	candidates under NFKInputDocuments, as NSStrings. Introduced in InferKit 0.4.0. */
+extern NSString * const NFKRerankScores;
+/*! The NFKOutputStructured field a reranker writes: the candidates' indices from most relevant to least
+	(NSArray<NSNumber *>). Equal scores keep the candidates' order. Introduced in InferKit 0.4.0. */
+extern NSString * const NFKRerankRankedIndices;
 /*! A feature embedding vector (NSArray<NSNumber *> of floats), for a model that encodes an image or
     text into a shared representation. An encoder that L2-normalizes returns a unit vector, so a
     consumer compares two embeddings by dot product. */

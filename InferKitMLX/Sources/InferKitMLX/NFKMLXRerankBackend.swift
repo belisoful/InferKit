@@ -19,11 +19,13 @@ import InferKit
 @objc(NFKMLXRerankKey)
 public final class NFKMLXRerankKey: NSObject {
     /// The `NFKOutputStructured` field holding one relevance score per document, in the documents' order
-    /// (`NSArray<NSNumber *>`). A higher score is more relevant. Introduced in InferKit 0.4.0.
-    @objc public static let scores = "scores"
+    /// (`NSArray<NSNumber *>`), the core's `NFKRerankScores`. A higher score is more relevant. Introduced in
+    /// InferKit 0.4.0.
+    @objc public static let scores = NFKRerankScores
     /// The `NFKOutputStructured` field holding the documents' indices from most relevant to least
-    /// (`NSArray<NSNumber *>`); equal scores keep the documents' order. Introduced in InferKit 0.4.0.
-    @objc public static let rankedIndices = "rankedIndices"
+    /// (`NSArray<NSNumber *>`), the core's `NFKRerankRankedIndices`; equal scores keep the documents' order.
+    /// Introduced in InferKit 0.4.0.
+    @objc public static let rankedIndices = NFKRerankRankedIndices
     /// The request parameter naming the task relevance is judged for (`NSString`), for a reranker that
     /// reads one. Introduced in InferKit 0.4.0.
     @objc public static let instruction = "NFKMLXParameterRerankInstruction"

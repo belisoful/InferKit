@@ -142,6 +142,8 @@ static const void *const NFKPluginPublicInterface[] = {
 	(const void *)&NFKOutputMask,
 	(const void *)&NFKOutputText,
 	(const void *)&NFKOutputStructured,
+	(const void *)&NFKRerankScores,
+	(const void *)&NFKRerankRankedIndices,
 	(const void *)&NFKOutputEmbedding,
 	(const void *)&NFKOutputToolCalls,
 	(const void *)&NFKOutputAssistantMessage,

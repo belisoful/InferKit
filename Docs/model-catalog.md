@@ -137,7 +137,8 @@ The derived option is in `loadOptions` and `optionWithKey:` and is not written t
 descriptor that declares an option under `variant` keeps its own.
 
 `+[NFKModelDescriptor descriptorWithIdentifier:derivedFromBackend:]` builds a model from a backend's
-`supportedInputKeys`, `supportedParameterKeys`, and `supportedOutputKeys`, typed from the core table.
+`supportedInputKeys`, `supportedParameterKeys`, and `supportedOutputKeys`, typed from the core table. Its tasks
+are the backend's `supportedTasks`.
 Its engine is `"plugin"`, and its family is the backend's `NFKModelInfoArchitecture`, else its
 `backendIdentifier`.
 

@@ -151,7 +151,9 @@ static NSArray<NSString *> *NFKBlackForestLabsModelNames(void)
 {
 	NSHTTPURLResponse *response = nil;
 	NSError *error = nil;
-	[self sendRequest:[self requestForPageAfter:nil] response:&response error:&error];
+	NSMutableURLRequest *request = [[self requestForPageAfter:nil] mutableCopy];
+	request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+	[self sendRequest:request response:&response error:&error];
 	if (response != nil) {
 		return YES;
 	}

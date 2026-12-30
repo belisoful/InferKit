@@ -702,8 +702,8 @@ found 35 gaps; all 35 are closed. A model object wraps itself through `-inferenc
 
 New request and result keys from the closure:
 
-- `NFKMLXRerankKey`: results under `NFKOutputStructured` (`scores`, `rankedIndices`) and the reranker
-  `instruction` parameter.
+- `NFKMLXRerankKey`: results under `NFKOutputStructured` (`scores`, `rankedIndices`, which are the core's
+  `NFKRerankScores` and `NFKRerankRankedIndices`) and the reranker `instruction` parameter.
 - `NFKMLXForecastKey`: the input `series` (`NSArray<NSNumber>`), the `horizon` parameter, and the forecast fields
   (`median`, `mean`, `quantiles`, `quantileLevels`). `NFKMLXTimesFMParameterKey` carries TimesFM's options.
 - `NFKMLXControlNetParameterKey` (`conditioningScale`, `controlMode`), `NFKMLXSAM3ParameterKey`,

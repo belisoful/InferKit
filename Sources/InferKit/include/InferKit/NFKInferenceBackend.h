@@ -109,6 +109,16 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, copy) NSSet<NSString *> *supportedOutputKeys;
 
 /*!
+	@property   supportedTasks
+	@abstract   The NFKModelTask* values the backend's model performs, the main one first.
+	@discussion A backend declares them where its keys alone do not say what it does: a reranker answers under
+				NFKOutputStructured, as other engines do.
+				+[NFKModelDescriptor descriptorWithIdentifier:derivedFromBackend:] reads it for a
+				descriptor's tasks. Introduced in InferKit 0.4.0.
+*/
+@property (nonatomic, readonly, copy) NSArray<NSString *> *supportedTasks;
+
+/*!
 	@property   modelInfo
 	@abstract   What the backend knows about its loaded model, keyed by NFKModelInfo*.
 	@discussion The values are strings and numbers: parameter count, weight and storage bytes,

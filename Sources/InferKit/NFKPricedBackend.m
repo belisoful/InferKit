@@ -371,6 +371,11 @@ static NSSet<NSString *> *NFKPricedHarmlessFields(void)
 	return [keys setByAddingObject:NFKOutputCost];
 }
 
+- (NSArray<NSString *> *)supportedTasks
+{
+	return [self.backend respondsToSelector:@selector(supportedTasks)] ? self.backend.supportedTasks : @[];
+}
+
 - (NSDictionary<NSString *, id> *)modelInfo
 {
 	return [self.backend respondsToSelector:@selector(modelInfo)] ? self.backend.modelInfo : @{};

@@ -68,7 +68,8 @@ Pure Apple frameworks, always available:
   beside the state.
 - ``NFKGeminiDecisionsBackend`` — Gemini's Decisions API: the same questions and answers, with images,
   audio, video, and PDFs beside the state.
-- ``NFKRemoteReranker`` — query-and-documents relevance scores, the shape of the on-device reranker.
+- ``NFKRemoteReranker`` — a query and documents in, their relevance scores and ranking out, the shape of the
+  on-device rerankers.
 - ``NFKRemoteResponsesBackend`` — the Responses API: service-run tools, reasoning summaries, background
   jobs, and continuation by response id.
 - ``NFKGeminiGenerateContentBackend`` — Gemini's generateContent API, the native chat surface Google

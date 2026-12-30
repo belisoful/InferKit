@@ -5551,6 +5551,10 @@ NSDecimalNumber *total = [spend valueForKeyPath:@"@sum.amount"];   // dollars
 NFKRemoteReranker *ranker = [NFKRemoteReranker rerankerForProvider:NFKRemoteProvider.together
                                                             apiKey:key modelName:@"Salesforce/Llama-Rank-V1"];
 NSArray<NSNumber *> *order = [ranker rankedIndicesForQuery:query documents:shortlist error:&error];
+// The same reranker as a backend, which also states the usage and, on OpenRouter, the cost:
+NFKInferenceResult *ranking = [ranker runInferenceForRequest:
+    [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: query, NFKInputDocuments: shortlist }] error:&error];
+NSArray<NSNumber *> *sameOrder = ranking.structured[NFKRerankRankedIndices];
 
 // Moderation (OpenAI and Mistral): per-category scores, most confident first, and the verdict.
 NFKRemoteModerationBackend *gate = [NFKRemoteModerationBackend backendForProvider:NFKRemoteProvider.openAI

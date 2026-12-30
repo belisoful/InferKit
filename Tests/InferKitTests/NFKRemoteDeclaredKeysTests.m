@@ -302,6 +302,16 @@
 		 [self caseNamed:identifier backend:[NFKRemoteClassifierBackend backendForProvider:[self provider:identifier] apiKey:@"k" modelName:@"m"]
 				  inputs:prompt inputKeys:@[ NFKInputPrompt, NFKInputMessages ] parameterKeys:@[] contexts:messagesAlone]];
 	}
+	NSDictionary *values = self.values;
+	NSMutableDictionary *texts = [values mutableCopy];
+	texts[NFKInputDocuments] = @[ @"One", @"Two" ];
+	self.values = texts;
+	[self assertDeclaredKeysAreTheKeysReadInCase:
+	 [self caseNamed:@"rerank" backend:[NFKRemoteReranker backendForProvider:[self provider:@"together"] apiKey:@"k" modelName:@"m"]
+			  inputs:@{ NFKInputPrompt: @"Hello", NFKInputDocuments: texts[NFKInputDocuments] }
+		   inputKeys:@[ NFKInputPrompt, NFKInputDocuments, NFKInputMessages, NFKInputImage ] parameterKeys:@[]
+			contexts:@{ NFKInputPrompt: @{ NFKInputPrompt: NSNull.null }, NFKInputDocuments: @{ NFKInputDocuments: NSNull.null } }]];
+	self.values = values;
 	for (NSString *identifier in @[ @"openai", @"mistral", @"llamacpp" ]) {
 		[self assertDeclaredKeysAreTheKeysReadInCase:
 		 [self caseNamed:identifier backend:[NFKRemoteCompletionBackend backendForProvider:[self provider:identifier] apiKey:@"k" modelName:@"m"]
@@ -375,7 +385,8 @@
 	NSArray<Class> *classes = self.providerBackendClasses;
 	for (Class known in @[ NFKRemoteSpeechBackend.class, NFKRemoteTranscriptionBackend.class, NFKRemoteImageBackend.class,
 						   NFKRemoteVideoBackend.class, NFKRemoteOCRBackend.class, NFKRemoteEmbeddingBackend.class,
-						   NFKRemoteModerationBackend.class, NFKRemoteClassifierBackend.class, NFKRemoteCompletionBackend.class ]) {
+						   NFKRemoteModerationBackend.class, NFKRemoteClassifierBackend.class, NFKRemoteCompletionBackend.class,
+						   NFKRemoteReranker.class ]) {
 		XCTAssertTrue([classes containsObject:known], @"%@", known);
 	}
 	for (Class candidate in classes) {

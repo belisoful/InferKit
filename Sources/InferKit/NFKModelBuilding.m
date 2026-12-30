@@ -127,7 +127,7 @@ static NSSet<NSString *> *NFKDefaultedForwardedSelectors(void)
 	dispatch_once(&once, ^{
 		selectors = [NSSet setWithArray:@[
 			@"prepareWithError:", @"submitInferenceJobForRequest:", @"supportedParameterKeys", @"supportedInputKeys",
-			@"supportedOutputKeys", @"modelInfo", @"backendStatus", @"tokenCountForRequest:error:",
+			@"supportedOutputKeys", @"supportedTasks", @"modelInfo", @"backendStatus", @"tokenCountForRequest:error:",
 			@"maximumOutputTokenCountForRequest:", @"unload",
 			@"isLoaded", @"residentByteCount", @"peakByteCount", @"openLiveStreamWithParameters:error:",
 		]];
@@ -226,6 +226,11 @@ static NSSet<NSString *> *NFKDefaultedForwardedSelectors(void)
 - (NSSet<NSString *> *)supportedOutputKeys
 {
 	return [self.backend respondsToSelector:@selector(supportedOutputKeys)] ? self.backend.supportedOutputKeys : [NSSet set];
+}
+
+- (NSArray<NSString *> *)supportedTasks
+{
+	return [self.backend respondsToSelector:@selector(supportedTasks)] ? self.backend.supportedTasks : @[];
 }
 
 - (NSDictionary<NSString *, id> *)modelInfo

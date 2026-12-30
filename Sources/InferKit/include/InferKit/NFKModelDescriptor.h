@@ -896,7 +896,7 @@ NS_ASSUME_NONNULL_BEGIN
 	@abstract   A descriptor read from what a backend declares, for a backend an app or a plugin builds.
 	@discussion The inputs come from supportedInputKeys, the options from supportedParameterKeys,
 				and the outputs from supportedOutputKeys, each sorted by key and typed from the core
-				table. A backend that does not declare a set contributes no entries for it. No port is
+				table. The tasks are its supportedTasks. A backend that does not declare a set contributes no entries for it. No port is
 				required. The family is the NFKModelInfoArchitecture the backend's modelInfo reports,
 				else its backendIdentifier. The engine is NFKModelEnginePlugin.
 */
