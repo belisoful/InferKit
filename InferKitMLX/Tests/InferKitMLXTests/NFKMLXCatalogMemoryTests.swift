@@ -207,7 +207,8 @@ final class NFKMLXCatalogMemoryTests: XCTestCase {
     }
 
     // SPAR3D's one checkpoint is counted in a directory per stage, and its grid at its stored bytes beside the
-    // reconstruction network, so the figures are measured at float32 and the least memory holds one stage.
+    // reconstruction network, so the figures are measured at float32. The resident figure is the estimate at the
+    // automatic residency, which stages, so it holds the largest stage.
     func testSPAR3DStagesItsOneFileAndCountsItsWeightsAtFloat32() throws {
         let variant = try XCTUnwrap(try descriptor(NFKMLXSPAR3D.modelName).variant(withIdentifier: "default"))
         let facts = try XCTUnwrap(variant.memoryFacts)
@@ -216,7 +217,7 @@ final class NFKMLXCatalogMemoryTests: XCTestCase {
         XCTAssertNil(variant.extensions["residentEstimate"])
         let float32 = facts.stages.map { $0.byteCountByPrecision[NFKModelPrecisionFloat32]?.int64Value ?? 0 }
         XCTAssertEqual(float32, [2_767_022_104, 3_545_108_008 + 15_408_790, 1_298_659_504])
-        XCTAssertEqual(variant.residentByteCount?.int64Value, float32.reduce(0, +))
+        XCTAssertEqual(variant.residentByteCount?.int64Value, float32.max())
     }
 
     func testFactsCarryOnlyWhatTheLoaderActsOn() throws {
