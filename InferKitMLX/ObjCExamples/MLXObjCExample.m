@@ -2379,7 +2379,7 @@
 	XCTAssertEqual(options.maximumTokens, 8192);
 	options.trainable = NFKMLXModernBERTTrainableHead;
 	NFKTrainingRecipe *recipe = [NFKMLXTrainingEngine.sharedEngine recipeWithIdentifier:@"gte-reranker-modernbert-base/full"];
-	XCTAssertEqualObjects([recipe settingWithKey:NFKMLXTrainingSettingKey.maximumTokens].defaultValue, @8192);
+	XCTAssertEqualObjects([recipe settingWithKey:NFKMLXTrainingSettingKey.maximumTokens].defaultValue, @512);
 	XCTAssertTrue([NFKMLXModernBERTReranker instancesRespondToSelector:
 	               @selector(fineTuneWithQueries:documents:labels:options:error:)]);
 	XCTAssertTrue([NFKMLXModernBERTReranker instancesRespondToSelector:
