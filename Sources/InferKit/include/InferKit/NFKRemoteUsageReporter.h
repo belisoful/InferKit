@@ -69,7 +69,7 @@ NS_ASSUME_NONNULL_BEGIN
 	@constant   NFKRemoteUsageAPIStyleXAI xAI's management billing API.
 	@constant   NFKRemoteUsageAPIStyleOpenRouter OpenRouter's credits, key, and activity.
 	@constant   NFKRemoteUsageAPIStyleDeepSeek DeepSeek's user balance.
-	@constant   NFKRemoteUsageAPIStyleMistral Mistral's admin usage.
+	@constant   NFKRemoteUsageAPIStyleMistral Mistral's admin usage query and monthly report.
 	@constant   NFKRemoteUsageAPIStyleBlackForestLabs Black Forest Labs' credits.
 	Introduced in InferKit 0.4.0.
 */
@@ -129,18 +129,23 @@ typedef NS_ENUM(NSInteger, NFKRemoteUsageAPIStyle) {
 	@abstract   Usage over a span, bucketed.
 	@param      startDate The span's start.
 	@param      endDate The span's end, or nil to leave the span open at the service's default.
-	@param      bucketWidth 1d, 1h, or 1m where the service takes a width (Anthropic, OpenAI), or nil
-				for its default.
+	@param      bucketWidth 1d, 1h, or 1m where the service takes a width (Anthropic, OpenAI, Mistral), or
+				nil for its default.
 	@param      groupBy The dimensions to group by, in the service's spelling (model, api_key_id,
 				workspace_id, project_id, description).
 	@param      report Which report: Anthropic messages (default) or claude_code; OpenAI completions
 				(default), embeddings, images, audio_speeches, audio_transcriptions, moderations,
-				vector_stores, code_interpreter_sessions, web_search_calls, file_search_calls. Ignored
-				elsewhere.
+				vector_stores, code_interpreter_sessions, web_search_calls, file_search_calls; Mistral
+				monthly. Ignored elsewhere.
 	@param      outError On failure, the reason.
 	@discussion xAI reports usage in dollars per day; OpenRouter its last 30 days of activity, one
-				bucket per day; Mistral one month, the month of startDate. DeepSeek and Black
-				Forest Labs report no usage.
+				bucket per day. DeepSeek and Black Forest Labs report no usage.
+
+				Mistral reports quantities and no money. Each row holds the count under value and names
+				what it counts in usage_type, billing_metric, billing_display_name, and billing_group. Its
+				monthly report is one bucket for the calendar month of startDate, holding the whole reply
+				with the currency and the price list. Mistral gives an admin key to Enterprise plans
+				alone.
 */
 - (nullable NSArray<NFKUsageBucket *> *)usageFromDate:(NSDate *)startDate
 											   toDate:(nullable NSDate *)endDate

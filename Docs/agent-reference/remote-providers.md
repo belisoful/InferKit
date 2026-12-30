@@ -1466,8 +1466,15 @@ that returns nil for a preset without the API.
   - OpenRouter: `credits` (`total_credits − total_usage`, management key), `activity` (last 30
     completed days, `usage` in dollars), filtered to the asked span and bucketed by day.
   - DeepSeek: `user/balance` → one balance per `balance_infos[]` currency. No usage or cost API.
-  - Mistral: `v1/admin/usage?month=&year=` with the admin key as `x-api-key`; the reply shape is
-    undocumented, so it returns whole as one bucket.
+  - Mistral (its OpenAPI file, read 2026-12-29; not confirmed against a live call), the admin key as `x-api-key`,
+    given to Enterprise plans alone:
+    - `POST v1/admin/usage/query` is the default report: RFC 3339 `start` and exclusive `end`, both required;
+      `time_bucket` (`1min`, `hour`, `day`, …), `group_by`, and paging by `limit` (at most 50,000) and `offset` (at
+      most 100,000). Each of `groups[]` holds `time_bucket`, `value`, and the dimensions it was grouped by;
+      `metadata.has_more` names a further page. It states quantities and no money.
+    - `GET v1/admin/usage?month=&year=` is the `monthly` report, with `currency` and `prices[]`. The specification
+      leaves the usage rows under `models` open, and no unit is stated for a price, so the reply returns whole and
+      no cost is worked out from it.
   - No reporting API: Groq, Together, Gemini.
 
 **What a run cost (`NFKOutputCost`, `NFKRunCost.m`; provider docs read 2026-12-28).**

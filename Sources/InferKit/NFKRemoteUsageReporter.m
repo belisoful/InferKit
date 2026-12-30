@@ -198,15 +198,11 @@ static NSArray *NFKUsageArray(id value)
 			NSArray<NSDictionary *> *rows = [self openRouterActivityFrom:startDate to:endDate error:outError];
 			return rows != nil ? [self dailyBucketsOfRows:rows dateKey:@"date"] : nil;
 		}
-		case NFKRemoteUsageAPIStyleMistral: {
-			NSDateComponents *month = [[NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian]
-									   componentsInTimeZone:[NSTimeZone timeZoneForSecondsFromGMT:0] fromDate:startDate];
-			NSDictionary *reply = [self JSONAt:@"usage" query:@[ [NSURLQueryItem queryItemWithName:@"month" value:@(month.month).stringValue],
-																  [NSURLQueryItem queryItemWithName:@"year" value:@(month.year).stringValue] ]
-										method:@"GET" body:nil error:outError];
-			return reply != nil ? @[ [[NFKUsageBucket alloc] initWithStartDate:NFKUsageDate(reply[@"start_date"]) ?: startDate
-																	  endDate:NFKUsageDate(reply[@"end_date"]) results:@[ reply ]] ] : nil;
-		}
+		case NFKRemoteUsageAPIStyleMistral:
+			if ([report isEqualToString:@"monthly"]) {
+				return [self mistralMonthOf:startDate error:outError];
+			}
+			return [self mistralBucketsFrom:startDate to:endDate width:bucketWidth groupBy:groupBy error:outError];
 		case NFKRemoteUsageAPIStyleDeepSeek:
 			return [self fail:outError code:kNFKError_InferenceUnsupported reason:@"DeepSeek reports a balance but no usage"];
 		case NFKRemoteUsageAPIStyleBlackForestLabs:
@@ -421,21 +417,82 @@ static NSArray *NFKUsageArray(id value)
 	return rows;
 }
 
+// Mistral's monthly report with its price catalogue. Its specification leaves the usage rows open, so the reply
+// returns whole.
+- (nullable NSArray<NFKUsageBucket *> *)mistralMonthOf:(NSDate *)day error:(NSError * _Nullable *)outError
+{
+	NSDateComponents *month = [[NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian]
+							   componentsInTimeZone:[NSTimeZone timeZoneForSecondsFromGMT:0] fromDate:day];
+	NSDictionary *reply = [self JSONAt:@"usage" query:@[ [NSURLQueryItem queryItemWithName:@"month" value:@(month.month).stringValue],
+														  [NSURLQueryItem queryItemWithName:@"year" value:@(month.year).stringValue] ]
+								method:@"GET" body:nil error:outError];
+	return reply != nil ? @[ [[NFKUsageBucket alloc] initWithStartDate:NFKUsageDate(reply[@"start_date"]) ?: day
+															  endDate:NFKUsageDate(reply[@"end_date"]) results:@[ reply ]] ] : nil;
+}
+
+// Mistral's usage query pages by row offset, and the service takes none past 100,000.
+- (nullable NSArray<NFKUsageBucket *> *)mistralBucketsFrom:(NSDate *)start to:(nullable NSDate *)end width:(nullable NSString *)width
+												   groupBy:(nullable NSArray<NSString *> *)groupBy error:(NSError * _Nullable *)outError
+{
+	NSDictionary<NSString *, NSArray *> *widths = @{ @"1d": @[ @"day", @86400 ], @"1h": @[ @"hour", @3600 ], @"1m": @[ @"1min", @60 ] };
+	NSArray *bucket = widths[width ?: @"1d"];
+	if (bucket == nil) {
+		return [self fail:outError code:kNFKError_InferenceUnsupported reason:@"Mistral's usage takes a bucket width of 1d, 1h, or 1m"];
+	}
+	NSMutableDictionary *body = [@{
+		@"start": [NFKUsageTimestampFormatter() stringFromDate:start],
+		@"end": [NFKUsageTimestampFormatter() stringFromDate:end ?: [NSDate date]],
+		@"time_bucket": bucket[0],
+		@"group_by": groupBy ?: @[ @"usage_type", @"billing_metric", @"billing_display_name", @"billing_group" ],
+		@"limit": @10000 } mutableCopy];
+	NSMutableArray<NSDictionary *> *rows = [NSMutableArray array];
+	NSUInteger offset = 0;
+	while (YES) {
+		body[@"offset"] = @(offset);
+		NSDictionary *reply = [self JSONAt:@"usage/query" query:nil method:@"POST" body:body error:outError];
+		if (reply == nil) {
+			return nil;
+		}
+		if (![reply[@"groups"] isKindOfClass:NSArray.class]) {
+			return [self fail:outError code:kNFKError_InferenceBackendFailure reason:@"the reply carries no usage rows"];
+		}
+		NSArray *page = reply[@"groups"];
+		for (id row in page) {
+			if ([row isKindOfClass:NSDictionary.class]) {
+				[rows addObject:row];
+			}
+		}
+		if (page.count == 0 || !NFKRemoteBool(NFKUsageDictionary(reply[@"metadata"])[@"has_more"])) {
+			return [self bucketsOfRows:rows dateKey:@"time_bucket" duration:[bucket[1] doubleValue]];
+		}
+		offset += page.count;
+		if (offset > 100000) {
+			return [self fail:outError code:kNFKError_InferenceUnsupported
+					   reason:@"the span holds more rows than Mistral's usage query pages through: ask for a shorter one"];
+		}
+	}
+}
+
 - (NSArray<NFKUsageBucket *> *)dailyBucketsOfRows:(NSArray<NSDictionary *> *)rows dateKey:(NSString *)dateKey
 {
-	NSMutableDictionary<NSDate *, NSMutableArray *> *byDay = [NSMutableDictionary dictionary];
+	return [self bucketsOfRows:rows dateKey:dateKey duration:86400];
+}
+
+- (NSArray<NFKUsageBucket *> *)bucketsOfRows:(NSArray<NSDictionary *> *)rows dateKey:(NSString *)dateKey duration:(NSTimeInterval)duration
+{
+	NSMutableDictionary<NSDate *, NSMutableArray *> *byStart = [NSMutableDictionary dictionary];
 	for (NSDictionary *row in rows) {
-		NSDate *day = NFKUsageDate(row[dateKey]);
-		if (day == nil) {
+		NSDate *start = NFKUsageDate(row[dateKey]);
+		if (start == nil) {
 			continue;
 		}
-		NSMutableArray *list = byDay[day] ?: [NSMutableArray array];
+		NSMutableArray *list = byStart[start] ?: [NSMutableArray array];
 		[list addObject:row];
-		byDay[day] = list;
+		byStart[start] = list;
 	}
 	NSMutableArray<NFKUsageBucket *> *buckets = [NSMutableArray array];
-	for (NSDate *day in [byDay.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
-		[buckets addObject:[[NFKUsageBucket alloc] initWithStartDate:day endDate:[day dateByAddingTimeInterval:86400] results:byDay[day]]];
+	for (NSDate *start in [byStart.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+		[buckets addObject:[[NFKUsageBucket alloc] initWithStartDate:start endDate:[start dateByAddingTimeInterval:duration] results:byStart[start]]];
 	}
 	return buckets;
 }

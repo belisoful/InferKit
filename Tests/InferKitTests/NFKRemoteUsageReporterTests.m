@@ -204,13 +204,88 @@
 	XCTAssertEqualObjects(reporter.requests[0].URL.path, @"/api/v1/activity");
 }
 
-- (void)testMistralSendsTheAdminKeyAndMonth
+- (NSDictionary *)bodyOf:(NSURLRequest *)request
+{
+	return [NSJSONSerialization JSONObjectWithData:request.HTTPBody options:0 error:NULL];
+}
+
+- (void)testMistralUsageReadsEveryPageIntoDays
+{
+	NFKScriptedUsageReporter *reporter = [self reporterFor:NFKRemoteProvider.mistral];
+	[reporter.replies addObjectsFromArray:@[
+		(@"{\"groups\":[{\"time_bucket\":\"2026-09-02T00:00:00Z\",\"billing_display_name\":\"mistral-large-latest\",\"billing_group\":\"input\",\"value\":1500},"
+		 "{\"time_bucket\":\"2026-09-01T00:00:00Z\",\"billing_group\":\"input\",\"value\":7}],\"metadata\":{\"query_params\":{},\"has_more\":true}}"),
+		@"{\"groups\":[{\"time_bucket\":\"2026-09-02T00:00:00+00:00\",\"billing_group\":\"output\",\"value\":20}],\"metadata\":{\"query_params\":{},\"has_more\":false}}" ]];
+	NSDate *start = [NSDate dateWithTimeIntervalSince1970:1788220800];
+	NSError *error = nil;
+	NSArray<NFKUsageBucket *> *buckets = [reporter usageFromDate:start toDate:[start dateByAddingTimeInterval:172800]
+													 bucketWidth:nil groupBy:nil report:nil error:&error];
+	XCTAssertEqual(buckets.count, 2u, @"%@", error);
+	XCTAssertEqualObjects(buckets[0].startDate, start);
+	XCTAssertEqualObjects(buckets[0].endDate, [start dateByAddingTimeInterval:86400]);
+	NSArray *values = @[ @1500, @20 ];
+	XCTAssertEqualObjects([buckets[1].results valueForKey:@"value"], values);
+
+	XCTAssertEqual(reporter.requests.count, 2u);
+	XCTAssertEqualObjects(reporter.requests[0].HTTPMethod, @"POST");
+	XCTAssertEqualObjects(reporter.requests[0].URL.path, @"/v1/admin/usage/query");
+	XCTAssertEqualObjects([reporter.requests[0] valueForHTTPHeaderField:@"x-api-key"], @"admin");
+	NSDictionary *first = [self bodyOf:reporter.requests[0]];
+	NSArray *groups = @[ @"usage_type", @"billing_metric", @"billing_display_name", @"billing_group" ];
+	XCTAssertEqualObjects(first[@"start"], @"2026-09-01T00:00:00Z");
+	XCTAssertEqualObjects(first[@"end"], @"2026-09-03T00:00:00Z");
+	XCTAssertEqualObjects(first[@"time_bucket"], @"day");
+	XCTAssertEqualObjects(first[@"group_by"], groups);
+	XCTAssertEqualObjects(first[@"offset"], @0);
+	XCTAssertEqualObjects([self bodyOf:reporter.requests[1]][@"offset"], @2);
+}
+
+- (void)testMistralUsageTakesTheSharedWidthsAndGroups
+{
+	NSDate *start = [NSDate dateWithTimeIntervalSince1970:1788220800];
+	NSError *error = nil;
+	NFKScriptedUsageReporter *hourly = [self reporterFor:NFKRemoteProvider.mistral];
+	[hourly.replies addObject:@"{\"groups\":[{\"time_bucket\":\"2026-09-01T05:00:00Z\",\"value\":1}],\"metadata\":{\"has_more\":false}}"];
+	NSArray<NFKUsageBucket *> *buckets = [hourly usageFromDate:start toDate:nil bucketWidth:@"1h" groupBy:@[ @"api_key_id" ] report:nil error:&error];
+	XCTAssertEqualObjects(buckets.firstObject.endDate, [start dateByAddingTimeInterval:6 * 3600], @"%@", error);
+	NSArray *groups = @[ @"api_key_id" ];
+	XCTAssertEqualObjects([self bodyOf:hourly.requests[0]][@"time_bucket"], @"hour");
+	XCTAssertEqualObjects([self bodyOf:hourly.requests[0]][@"group_by"], groups);
+
+	NFKScriptedUsageReporter *odd = [self reporterFor:NFKRemoteProvider.mistral];
+	XCTAssertNil([odd usageFromDate:start toDate:nil bucketWidth:@"7m" groupBy:nil report:nil error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceUnsupported);
+	XCTAssertEqual(odd.requests.count, 0u);
+
+	NFKScriptedUsageReporter *unreadable = [self reporterFor:NFKRemoteProvider.mistral];
+	XCTAssertNil([unreadable usageFromDate:start toDate:nil bucketWidth:nil groupBy:nil report:nil error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceBackendFailure);
+}
+
+- (void)testMistralUsagePastTheLastPageIsRefusedAndNotCutShort
+{
+	NFKScriptedUsageReporter *reporter = [self reporterFor:NFKRemoteProvider.mistral];
+	NSMutableArray *rows = [NSMutableArray array];
+	for (NSUInteger index = 0; index < 50001; index++) {
+		[rows addObject:@{ @"value": @1 }];
+	}
+	NSData *data = [NSJSONSerialization dataWithJSONObject:@{ @"groups": rows, @"metadata": @{ @"has_more": @YES } } options:0 error:NULL];
+	NSString *page = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+	[reporter.replies addObjectsFromArray:@[ page, page, page ]];
+	NSError *error = nil;
+	XCTAssertNil([reporter usageFromDate:[NSDate dateWithTimeIntervalSince1970:1788220800] toDate:nil
+							 bucketWidth:nil groupBy:nil report:nil error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceUnsupported);
+	XCTAssertEqual(reporter.requests.count, 2u);
+}
+
+- (void)testMistralsMonthlyReportSendsTheAdminKeyAndMonth
 {
 	NFKScriptedUsageReporter *reporter = [self reporterFor:NFKRemoteProvider.mistral];
 	[reporter.replies addObject:@"{\"total\":1}"];
 	NSError *error = nil;
 	NSArray<NFKUsageBucket *> *buckets = [reporter usageFromDate:[NSDate dateWithTimeIntervalSince1970:1788220800] toDate:nil
-													 bucketWidth:nil groupBy:nil report:nil error:&error];
+													 bucketWidth:nil groupBy:nil report:@"monthly" error:&error];
 	XCTAssertEqual(buckets.count, 1u, @"%@", error);
 	XCTAssertEqualObjects(buckets[0].results[0][@"total"], @1);
 	XCTAssertEqualObjects([reporter.requests[0] valueForHTTPHeaderField:@"x-api-key"], @"admin");
