@@ -14,6 +14,7 @@
 #import <InferKit/NFKToolMessages.h>
 #import <InferKit/NFKImageCoding.h>
 #import <InferKit/NFKErrors.h>
+#import <CommonCrypto/CommonDigest.h>
 
 static NSString *NFKServedResponsesIdentifier(NSString *prefix)
 {
@@ -76,6 +77,12 @@ static NSDictionary<NSString *, NSString *> *NFKServedResponsesFields(void)
 			  @"parallel_tool_calls": @"boolean", @"max_tool_calls": @"integer", @"top_logprobs": @"integer" };
 }
 
+static NSError * _Nullable NFKServedResponsesToolTypeError(id tool, NSString *path)
+{
+	return NFKServedFieldTypeError(tool, @{ @"type": @"string", @"name": @"string", @"description": @"string",
+											@"parameters": @"object", @"tools": @"array" }, path);
+}
+
 /*! The refusal of a Responses body's nested fields of the wrong type, or nil. */
 static NSError * _Nullable NFKServedResponsesNestedTypeError(NSDictionary *body)
 {
@@ -86,9 +93,12 @@ static NSError * _Nullable NFKServedResponsesNestedTypeError(NSDictionary *body)
 											 @"prompt_cache_options");
 	NSArray *tools = [body[@"tools"] isKindOfClass:NSArray.class] ? body[@"tools"] : @[];
 	for (NSUInteger index = 0; error == nil && index < tools.count; index++) {
-		error = NFKServedFieldTypeError(tools[index], @{ @"type": @"string", @"name": @"string", @"description": @"string",
-														 @"parameters": @"object" },
-										[NSString stringWithFormat:@"tools[%lu]", (unsigned long)index]);
+		NSString *path = [NSString stringWithFormat:@"tools[%lu]", (unsigned long)index];
+		error = NFKServedResponsesToolTypeError(tools[index], path);
+		NSArray *grouped = error == nil && [tools[index][@"tools"] isKindOfClass:NSArray.class] ? tools[index][@"tools"] : @[];
+		for (NSUInteger inner = 0; error == nil && inner < grouped.count; inner++) {
+			error = NFKServedResponsesToolTypeError(grouped[inner], [NSString stringWithFormat:@"%@.tools[%lu]", path, (unsigned long)inner]);
+		}
 	}
 	return error;
 }
@@ -102,7 +112,7 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 		return error;
 	}
 	error = NFKServedFieldTypeError(item, @{ @"role": @"string", @"content": @"string|array",
-											 @"call_id": @"string", @"id": @"string", @"name": @"string",
+											 @"call_id": @"string", @"id": @"string", @"name": @"string", @"namespace": @"string",
 													  @"arguments": @"string", @"input": @"string", @"output": @"string|array" }, path);
 	NSMutableArray *parts = [NSMutableArray array];
 	for (NSString *field in @[ @"content", @"output" ]) {
@@ -122,6 +132,135 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	return error;
 }
 
+#pragma mark - Tools
+
+/*! The longest function name OpenAI and the services that follow its API take. */
+static const NSUInteger NFKServedToolNameLimit = 64;
+
+@interface NFKServedResponsesTools ()
+@property (nonatomic, readwrite, copy) NSArray<NSDictionary *> *contracts;
+/*! The wire name, and namespace, by offered name. */
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *callFields;
+@property (nonatomic, strong) NSMutableSet<NSString *> *customNames;
+@end
+
+@implementation NFKServedResponsesTools
+
+- (instancetype)initWithWireTools:(nullable NSArray *)wireTools
+{
+	self = [super init];
+	if (self != nil) {
+		_callFields = [NSMutableDictionary dictionary];
+		_customNames = [NSMutableSet set];
+		_contracts = @[];
+		NSArray *tools = [wireTools isKindOfClass:NSArray.class] ? wireTools : @[];
+		// The names a caller chose come first, so a group's tool gives way to one of them.
+		for (NSDictionary *tool in tools) {
+			if ([self isOfferable:tool]) {
+				_callFields[tool[@"name"]] = @{ @"name": tool[@"name"] };
+			}
+		}
+		NSMutableArray<NSDictionary *> *contracts = [NSMutableArray array];
+		for (NSDictionary *tool in tools) {
+			if ([self isOfferable:tool]) {
+				[contracts addObject:[self contractForTool:tool offeredName:tool[@"name"]]];
+			} else if ([NFKServedResponsesValue(tool, @"type", NSString.class) isEqualToString:@"namespace"]) {
+				[self addToolsOfGroup:tool to:contracts];
+			}
+		}
+		_contracts = [contracts copy];
+	}
+	return self;
+}
+
+// A built-in tool (web search, file search, a local shell, image generation, MCP) runs at OpenAI;
+// this server runs none, so only function and custom tools are offered.
+- (BOOL)isOfferable:(NSDictionary *)tool
+{
+	NSString *type = NFKServedResponsesValue(tool, @"type", NSString.class);
+	return NFKServedResponsesValue(tool, @"name", NSString.class) != nil
+		&& ([type isEqualToString:@"function"] || [type isEqualToString:@"custom"]);
+}
+
+- (void)addToolsOfGroup:(NSDictionary *)group to:(NSMutableArray<NSDictionary *> *)contracts
+{
+	NSString *namespaceName = NFKServedResponsesValue(group, @"name", NSString.class);
+	for (NSDictionary *tool in NFKServedResponsesValue(group, @"tools", NSArray.class)) {
+		if (![self isOfferable:tool]) {
+			continue;
+		}
+		NSString *offeredName = [self offeredNameForName:tool[@"name"] namespaceName:namespaceName];
+		if (self.callFields[offeredName] != nil) {
+			continue;
+		}
+		self.callFields[offeredName] = [self callFieldsForName:tool[@"name"] namespaceName:namespaceName];
+		[contracts addObject:[self contractForTool:tool offeredName:offeredName]];
+	}
+}
+
+- (NSDictionary *)contractForTool:(NSDictionary *)tool offeredName:(NSString *)offeredName
+{
+	NSMutableDictionary *contract = [NSMutableDictionary dictionaryWithObject:offeredName forKey:@"name"];
+	contract[@"description"] = NFKServedResponsesValue(tool, @"description", NSString.class);
+	if ([tool[@"type"] isEqualToString:@"custom"]) {
+		contract[@"parameters"] = NFKServedCustomToolParameters();
+		[self.customNames addObject:offeredName];
+	} else {
+		contract[@"parameters"] = NFKServedResponsesValue(tool, @"parameters", NSDictionary.class) ?: @{ @"type": @"object", @"properties": @{} };
+	}
+	return contract;
+}
+
+- (NSDictionary<NSString *, NSString *> *)callFieldsForName:(NSString *)name namespaceName:(nullable NSString *)namespaceName
+{
+	return namespaceName.length > 0 ? @{ @"name": name, @"namespace": namespaceName } : @{ @"name": name };
+}
+
+- (NSString *)offeredNameForName:(NSString *)name namespaceName:(nullable NSString *)namespaceName
+{
+	if (namespaceName.length == 0) {
+		return name;
+	}
+	NSString *joined = [self wireSafeName:[NSString stringWithFormat:@"%@__%@", namespaceName, name]];
+	NSDictionary *holder = self.callFields[joined];
+	BOOL isFree = holder == nil || [holder isEqualToDictionary:[self callFieldsForName:name namespaceName:namespaceName]];
+	if (isFree && joined.length <= NFKServedToolNameLimit) {
+		return joined;
+	}
+	NSString *digits = [self digitsOfName:name namespaceName:namespaceName];
+	NSUInteger kept = MIN(joined.length, NFKServedToolNameLimit - digits.length - 1);
+	return [NSString stringWithFormat:@"%@_%@", [joined substringToIndex:kept], digits];
+}
+
+- (NSString *)wireSafeName:(NSString *)name
+{
+	NSCharacterSet *refused = [NSCharacterSet characterSetWithCharactersInString:
+							   @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"].invertedSet;
+	return [[name componentsSeparatedByCharactersInSet:refused] componentsJoinedByString:@"_"];
+}
+
+- (NSString *)digitsOfName:(NSString *)name namespaceName:(NSString *)namespaceName
+{
+	NSData *named = [[NSString stringWithFormat:@"%@\n%@", namespaceName, name] dataUsingEncoding:NSUTF8StringEncoding];
+	unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+	CC_SHA256(named.bytes, (CC_LONG)named.length, digest);
+	return [NSString stringWithFormat:@"%02x%02x%02x%02x", digest[0], digest[1], digest[2], digest[3]];
+}
+
+- (NSDictionary<NSString *, NSString *> *)callFieldsForOfferedName:(NSString *)offeredName
+{
+	return self.callFields[offeredName] ?: @{ @"name": offeredName };
+}
+
+- (BOOL)isCustomToolNamed:(NSString *)offeredName
+{
+	return [self.customNames containsObject:offeredName];
+}
+
+@end
+
+#pragma mark - Responses
+
 @implementation NFKServedResponses
 
 #pragma mark Routes
@@ -133,11 +272,10 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 		return;
 	}
 	NSError *error = NFKServedResponsesNestedTypeError(body);
-	NSSet<NSString *> *customToolNames = nil;
 	NFKServedTarget *target = error == nil ? [server modelNamed:body[@"model"] error:&error] : nil;
 	NSMutableArray<NSURL *> *files = [NSMutableArray array];
-	NFKInferenceRequest *inference = target != nil
-		? [self requestFromBody:body customToolNames:&customToolNames temporaryFiles:files error:&error] : nil;
+	NFKServedResponsesTools *tools = [[NFKServedResponsesTools alloc] initWithWireTools:body[@"tools"]];
+	NFKInferenceRequest *inference = target != nil ? [self requestFromBody:body tools:tools temporaryFiles:files error:&error] : nil;
 	if (inference == nil) {
 		[self removeFiles:files];
 		[server sendError:error response:response wire:NFKServedWireOpenAI];
@@ -146,7 +284,6 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	NSString *identifier = [self newResponseIdentifier];
 	NSInteger created = (NSInteger)NSDate.date.timeIntervalSince1970;
 	NSString *modelName = target.name;
-	NSSet<NSString *> *customNames = customToolNames ?: [NSSet set];
 	NFKServedRun *run = [[NFKServedRun alloc] init];
 	run.request = inference;
 	run.temporaryFiles = files;
@@ -157,13 +294,13 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 				return;
 			}
 			[response sendStatus:200 JSONObject:[self responseForResult:result body:body identifier:identifier createdAt:created
-																  model:modelName customToolNames:customNames] headers:nil];
+																  model:modelName tools:tools] headers:nil];
 		};
 		[server enqueue:run on:target request:request response:response];
 		return;
 	}
 	NFKServedResponsesStream *stream = [[NFKServedResponsesStream alloc] initWithBody:body identifier:identifier createdAt:created model:modelName
-																	  customToolNames:customNames eventHandler:NFKServedEventWriter(response)];
+																				tools:tools eventHandler:NFKServedEventWriter(response)];
 	NSObject *lock = [[NSObject alloc] init];
 	run.partialHandler = ^(NFKInferenceResult *partial, double progress) {
 		@synchronized (lock) {
@@ -199,7 +336,8 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	NSError *error = NFKServedResponsesNestedTypeError(body);
 	NFKServedTarget *target = error == nil ? [server modelNamed:body[@"model"] error:&error] : nil;
 	NSMutableArray<NSURL *> *files = [NSMutableArray array];
-	NFKInferenceRequest *inference = target != nil ? [self requestFromBody:body customToolNames:NULL temporaryFiles:files error:&error] : nil;
+	NFKServedResponsesTools *tools = [[NFKServedResponsesTools alloc] initWithWireTools:body[@"tools"]];
+	NFKInferenceRequest *inference = target != nil ? [self requestFromBody:body tools:tools temporaryFiles:files error:&error] : nil;
 	if (inference == nil) {
 		[self removeFiles:files];
 		[server sendError:error response:response wire:NFKServedWireOpenAI];
@@ -229,7 +367,7 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 #pragma mark Request
 
 + (nullable NFKInferenceRequest *)requestFromBody:(NSDictionary *)body
-								  customToolNames:(NSSet<NSString *> * _Nullable * _Nullable)outCustomToolNames
+											tools:(NFKServedResponsesTools *)tools
 								   temporaryFiles:(NSMutableArray<NSURL *> *)temporaryFiles
 											error:(NSError * _Nullable *)outError
 {
@@ -250,7 +388,7 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	if ([input isKindOfClass:NSString.class] && [input length] > 0) {
 		[messages addObject:@{ @"role": @"user", @"content": input }];
 	} else if ([input isKindOfClass:NSArray.class]
-			   && ![self readItems:input into:messages images:images documents:documents audios:audios temporaryFiles:temporaryFiles error:outError]) {
+			   && ![self readItems:input tools:tools into:messages images:images documents:documents audios:audios temporaryFiles:temporaryFiles error:outError]) {
 		return nil;
 	}
 	if ([[messages valueForKey:@"role"] indexOfObjectPassingTest:^BOOL(id role, NSUInteger index, BOOL *stop) {
@@ -261,11 +399,7 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	}
 	NSArray<NSDictionary *> *conversation = [self conversationWithLeadingSystemTurnsJoined:messages];
 
-	NSMutableSet<NSString *> *customNames = [NSMutableSet set];
-	NSDictionary *parameters = [self parametersFromBody:body customToolNames:customNames];
-	if (outCustomToolNames != NULL) {
-		*outCustomToolNames = customNames;
-	}
+	NSDictionary *parameters = [self parametersFromBody:body tools:tools];
 	NSMutableDictionary<NSString *, id> *inputs = [NSMutableDictionary dictionaryWithObject:conversation forKey:NFKInputMessages];
 	NSDictionary *only = conversation.count == 1 ? conversation.firstObject : nil;
 	if ([only[@"role"] isEqual:@"user"] && [only[@"content"] isKindOfClass:NSString.class]) {
@@ -296,6 +430,7 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 }
 
 + (BOOL)readItems:(NSArray *)items
+			tools:(NFKServedResponsesTools *)tools
 			 into:(NSMutableArray<NSDictionary *> *)messages
 		   images:(NSMutableArray *)images
 		documents:(NSMutableArray *)documents
@@ -322,7 +457,7 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 			continue;
 		}
 		if ([type isEqualToString:@"function_call"] || [type isEqualToString:@"custom_tool_call"]) {
-			NSDictionary *call = [self callForItem:item custom:[type isEqualToString:@"custom_tool_call"]];
+			NSDictionary *call = [self callForItem:item custom:[type isEqualToString:@"custom_tool_call"] tools:tools];
 			toolNames[call[@"id"]] = call[@"name"];
 			turn = turn ?: [[NFKServedResponsesAssistantTurn alloc] init];
 			[turn.calls addObject:call];
@@ -371,12 +506,13 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	[messages addObject:[NFKToolMessages assistantMessageWithText:turn.text toolCalls:turn.calls record:nil format:nil source:nil]];
 }
 
-/*! A call item in the NFKOutputToolCalls shape. A custom tool's free-form input becomes the input
+/*! A call item in the NFKOutputToolCalls shape, under the name its tool is offered as. A custom tool's free-form input becomes the input
 	argument. */
-+ (NSDictionary *)callForItem:(NSDictionary *)item custom:(BOOL)custom
++ (NSDictionary *)callForItem:(NSDictionary *)item custom:(BOOL)custom tools:(NFKServedResponsesTools *)tools
 {
 	NSString *identifier = NFKServedResponsesValue(item, @"call_id", NSString.class) ?: NFKServedResponsesValue(item, @"id", NSString.class) ?: @"";
-	NSString *name = NFKServedResponsesValue(item, @"name", NSString.class) ?: @"";
+	NSString *name = [tools offeredNameForName:NFKServedResponsesValue(item, @"name", NSString.class) ?: @""
+								 namespaceName:NFKServedResponsesValue(item, @"namespace", NSString.class)];
 	NSDictionary *arguments = nil;
 	NSString *argumentsJSON = nil;
 	if (custom) {
@@ -504,7 +640,7 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 
 #pragma mark Parameters
 
-+ (NSDictionary<NSString *, id> *)parametersFromBody:(NSDictionary *)body customToolNames:(NSMutableSet<NSString *> *)customToolNames
++ (NSDictionary<NSString *, id> *)parametersFromBody:(NSDictionary *)body tools:(NFKServedResponsesTools *)tools
 {
 	NSMutableDictionary<NSString *, id> *parameters = [NSMutableDictionary dictionary];
 	NSSet<NSString *> *consumed = [NSSet setWithArray:@[ @"model", @"input", @"instructions", @"stream", @"stream_options", @"tools",
@@ -539,42 +675,18 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	} else if ([format[@"type"] isEqual:@"json_object"]) {
 		parameters[@"response_format"] = @{ @"type": @"json_object" };
 	}
-	NSArray *tools = [self contractToolsOf:body[@"tools"] customToolNames:customToolNames];
-	if (tools.count > 0) {
-		parameters[NFKParameterTools] = tools;
+	if (tools.contracts.count > 0) {
+		parameters[NFKParameterTools] = tools.contracts;
 	}
 	id choice = body[@"tool_choice"];
 	NSString *named = NFKServedResponsesValue(choice, @"name", NSString.class);
 	if ([choice isKindOfClass:NSString.class]) {
 		parameters[@"tool_choice"] = choice;
 	} else if (named != nil) {
-		parameters[@"tool_choice"] = @{ @"type": @"function", @"function": @{ @"name": named } };
+		NSString *offered = [tools offeredNameForName:named namespaceName:NFKServedResponsesValue(choice, @"namespace", NSString.class)];
+		parameters[@"tool_choice"] = @{ @"type": @"function", @"function": @{ @"name": offered } };
 	}
 	return parameters;
-}
-
-// A built-in tool (web search, file search, a local shell, image generation, MCP) runs at OpenAI;
-// this server runs none, so only function and custom tools are offered.
-+ (NSArray<NSDictionary *> *)contractToolsOf:(id)wireTools customToolNames:(NSMutableSet<NSString *> *)customToolNames
-{
-	NSMutableArray<NSDictionary *> *tools = [NSMutableArray array];
-	for (NSDictionary *tool in [wireTools isKindOfClass:NSArray.class] ? wireTools : @[]) {
-		NSString *name = NFKServedResponsesValue(tool, @"name", NSString.class);
-		NSString *type = NFKServedResponsesValue(tool, @"type", NSString.class);
-		if (name == nil || !([type isEqualToString:@"function"] || [type isEqualToString:@"custom"])) {
-			continue;
-		}
-		NSMutableDictionary *contract = [NSMutableDictionary dictionaryWithObject:name forKey:@"name"];
-		contract[@"description"] = NFKServedResponsesValue(tool, @"description", NSString.class);
-		if ([type isEqualToString:@"custom"]) {
-			contract[@"parameters"] = NFKServedCustomToolParameters();
-			[customToolNames addObject:name];
-		} else {
-			contract[@"parameters"] = NFKServedResponsesValue(tool, @"parameters", NSDictionary.class) ?: @{ @"type": @"object", @"properties": @{} };
-		}
-		[tools addObject:contract];
-	}
-	return tools;
 }
 
 #pragma mark Reply
@@ -627,7 +739,7 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 
 /*! The call items a result's NFKOutputToolCalls become, completed; a call to a custom tool is a
 	custom_tool_call whose input is its input argument. */
-+ (NSArray<NSDictionary *> *)callItemsForResult:(NFKInferenceResult *)result customToolNames:(NSSet<NSString *> *)customToolNames
++ (NSArray<NSDictionary *> *)callItemsForResult:(NFKInferenceResult *)result tools:(NFKServedResponsesTools *)tools
 {
 	NSMutableArray<NSDictionary *> *items = [NSMutableArray array];
 	for (NSDictionary *call in result.toolCalls ?: @[]) {
@@ -638,14 +750,19 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 		NSString *identifier = [NFKServedResponsesValue(call, @"id", NSString.class) length] > 0 ? call[@"id"] : NFKServedResponsesIdentifier(@"call_");
 		NSDictionary *arguments = NFKServedResponsesValue(call, @"arguments", NSDictionary.class);
 		NSString *argumentsJSON = NFKServedResponsesValue(call, @"argumentsJSON", NSString.class) ?: NFKServedResponsesJSONText(arguments ?: @{});
-		if ([customToolNames containsObject:name]) {
-			NSString *input = NFKServedResponsesValue(arguments, @"input", NSString.class) ?: argumentsJSON;
-			[items addObject:@{ @"type": @"custom_tool_call", @"id": NFKServedResponsesIdentifier(@"ctc_"), @"call_id": identifier,
-								@"name": name, @"input": input, @"status": @"completed" }];
+		NSMutableDictionary *item = [NSMutableDictionary dictionaryWithDictionary:[tools callFieldsForOfferedName:name]];
+		item[@"call_id"] = identifier;
+		item[@"status"] = @"completed";
+		if ([tools isCustomToolNamed:name]) {
+			item[@"type"] = @"custom_tool_call";
+			item[@"id"] = NFKServedResponsesIdentifier(@"ctc_");
+			item[@"input"] = NFKServedResponsesValue(arguments, @"input", NSString.class) ?: argumentsJSON;
 		} else {
-			[items addObject:@{ @"type": @"function_call", @"id": NFKServedResponsesIdentifier(@"fc_"), @"call_id": identifier,
-								@"name": name, @"arguments": argumentsJSON, @"status": @"completed" }];
+			item[@"type"] = @"function_call";
+			item[@"id"] = NFKServedResponsesIdentifier(@"fc_");
+			item[@"arguments"] = argumentsJSON;
 		}
+		[items addObject:item];
 	}
 	return items;
 }
@@ -713,14 +830,14 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 										 identifier:(NSString *)identifier
 										  createdAt:(NSInteger)createdAt
 											  model:(NSString *)model
-									customToolNames:(NSSet<NSString *> *)customToolNames
+											  tools:(NFKServedResponsesTools *)tools
 {
 	NSMutableArray<NSDictionary *> *output = [NSMutableArray array];
 	NSString *reasoning = [self reasoningForResult:result];
 	if (reasoning.length > 0) {
 		[output addObject:[self reasoningItemWithIdentifier:NFKServedResponsesIdentifier(@"rs_") text:reasoning]];
 	}
-	NSArray<NSDictionary *> *calls = [self callItemsForResult:result customToolNames:customToolNames];
+	NSArray<NSDictionary *> *calls = [self callItemsForResult:result tools:tools];
 	NSString *text = [NFKServedOpenAI textForResult:result];
 	if (text.length > 0 || (output.count == 0 && calls.count == 0)) {
 		NSDictionary *part = [self textPartWithText:text ?: @"" annotations:[self annotationsForResult:result]];
@@ -766,7 +883,7 @@ typedef NS_ENUM(NSInteger, NFKServedResponsesItem) {
 @property (nonatomic, copy) NSString *identifier;
 @property (nonatomic, assign) NSInteger createdAt;
 @property (nonatomic, copy) NSString *model;
-@property (nonatomic, copy) NSSet<NSString *> *customToolNames;
+@property (nonatomic, strong) NFKServedResponsesTools *tools;
 @property (nonatomic, copy) void (^eventHandler)(NSString *name, NSDictionary<NSString *, id> *data);
 @property (nonatomic, readwrite) BOOL started;
 @property (nonatomic, assign) NSInteger sequenceNumber;
@@ -786,7 +903,7 @@ typedef NS_ENUM(NSInteger, NFKServedResponsesItem) {
 				  identifier:(NSString *)identifier
 				   createdAt:(NSInteger)createdAt
 					   model:(NSString *)model
-			 customToolNames:(NSSet<NSString *> *)customToolNames
+					   tools:(NFKServedResponsesTools *)tools
 				eventHandler:(void (^)(NSString *name, NSDictionary<NSString *, id> *data))eventHandler
 {
 	self = [super init];
@@ -795,7 +912,7 @@ typedef NS_ENUM(NSInteger, NFKServedResponsesItem) {
 		_identifier = [identifier copy];
 		_createdAt = createdAt;
 		_model = [model copy];
-		_customToolNames = [customToolNames copy];
+		_tools = tools;
 		_eventHandler = [eventHandler copy];
 		_items = [NSMutableArray array];
 		_openIdentifier = @"";
@@ -938,7 +1055,7 @@ typedef NS_ENUM(NSInteger, NFKServedResponsesItem) {
 	self.finalResult = result;
 	[self start];
 	[self advanceTo:result];
-	NSArray<NSDictionary *> *calls = [NFKServedResponses callItemsForResult:result customToolNames:self.customToolNames];
+	NSArray<NSDictionary *> *calls = [NFKServedResponses callItemsForResult:result tools:self.tools];
 	NSString *text = [NFKServedOpenAI textForResult:result];
 	if (self.sentText.length == 0 && (text.length > 0 || (self.items.count == 0 && self.openItem == NFKServedResponsesItemNone && calls.count == 0))) {
 		[self.sentText appendString:text ?: @""];

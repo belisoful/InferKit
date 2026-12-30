@@ -71,6 +71,11 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - Documents with equal scores keep their order in a hosted ranking.
 - A backend can name its model's tasks (`supportedTasks`), and a descriptor derived from it carries them.
 
+#### A hosted model sees Codex's MCP tools
+
+- The served Responses route offers the tools Codex sends in named groups, which it had dropped. A call to one
+  returns with its own name and its group's.
+
 #### A server check reads no cache
 
 - Checking whether a server answers no longer reads a stored reply, which could report a stopped server as running.

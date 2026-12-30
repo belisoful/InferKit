@@ -2976,6 +2976,12 @@ code is in its own file and reaches the server through `NFKInferenceServerPrivat
   (`web_search`, `local_shell`, `file_search`, `image_generation`, `mcp`) are not offered. Keys the core
   client sends under their own contract names (`stopSequences`, `topK`, `seed`) pass through, as on the
   chat route.
+- Responses `namespace` tools (2026-12-29; Codex 0.180.0 sends every MCP server's tools this way):
+  `NFKServedResponsesTools` offers each grouped tool as `<namespace>__<name>`, characters outside
+  `[A-Za-z0-9_-]` as `_`, at most 64 characters. A longer name, or one already taken, is cut and ends in `_`
+  and eight digits of the SHA-256 of both names. A tool outside a group always keeps its name. A call returns
+  `name` and `namespace` apart, whole and streamed, and a past call or `tool_choice` with a `namespace` maps to
+  the offered name. The group's own description does not reach the backend.
 - Responses audio (2026-12-22): an `input_audio` part with a data URL reaches the hosted backend as an
   `NFKAudioAsset` on a temporary file, the first clip under `NFKInputAudio` and the rest under
   `NFKInputAudios`, with each message's count under `NFKMessageMetadataKey`, as on the chat route.

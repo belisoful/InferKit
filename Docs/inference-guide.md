@@ -1065,6 +1065,8 @@ requests:
 - Codex's custom tools, such as `apply_patch`, reach the backend as functions that take one string
   argument, `input`, and the backend's call returns to Codex as a custom tool call. Built-in tools such
   as web search are not offered, since the server runs none.
+- The tools of Codex's MCP servers arrive in named groups. Each reaches the backend under one name, the
+  group's and its own joined by two underscores, and a call to it returns to Codex with both names.
 - The server stores no responses. Codex sends each turn's whole conversation, which is what the server
   needs; `previous_response_id` is refused.
 - A backend that implements `tokenCountForRequest:error:` answers `POST /v1/messages/count_tokens` and

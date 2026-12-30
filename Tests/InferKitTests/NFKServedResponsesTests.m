@@ -374,6 +374,122 @@
 	XCTAssertEqualObjects(reply[@"incomplete_details"], (@{ @"reason": @"max_output_tokens" }));
 }
 
+#pragma mark Grouped tools
+
+- (NSDictionary *)groupNamed:(NSString *)name tools:(NSArray<NSString *> *)tools
+{
+	NSMutableArray *functions = [NSMutableArray array];
+	for (NSString *tool in tools) {
+		[functions addObject:@{ @"type": @"function", @"name": tool, @"description": [tool stringByAppendingString:@"."], @"strict": @NO,
+								@"parameters": @{ @"type": @"object", @"properties": @{} } }];
+	}
+	return @{ @"type": @"namespace", @"name": name, @"description": @"A group.", @"tools": functions };
+}
+
+- (NSArray<NSString *> *)offeredNamesForTools:(NSArray *)tools
+{
+	NFKResponsesRouteBackend *backend = [[NFKResponsesRouteBackend alloc] init];
+	NFKInferenceServer *server = [self startedServerHosting:@{ @"served": backend }];
+	NSInteger status = 0;
+	NSDictionary *reply = [self postResponses:@{ @"model": @"served", @"input": @"Go.", @"tools": tools } server:server status:&status];
+	XCTAssertEqual(status, 200, @"%@", reply);
+	return [[backend.lastRequest parameterForKey:NFKParameterTools] valueForKey:@"name"];
+}
+
+- (void)testAGroupedToolIsOfferedAndItsPastCallsReadUnderOneName
+{
+	NFKResponsesRouteBackend *backend = [[NFKResponsesRouteBackend alloc] init];
+	NFKInferenceServer *server = [self startedServerHosting:@{ @"served": backend }];
+	NSDictionary *output = @{ @"type": @"function_call_output", @"call_id": @"call_1",
+							  @"output": @[ @{ @"type": @"input_text", @"text": @"Output:" }, @{ @"type": @"input_text", @"text": @"did look" } ] };
+	NSDictionary *body = @{ @"model": @"served",
+							@"tools": @[ @{ @"type": @"function", @"name": @"look" }, [self groupNamed:@"mcp__stub" tools:@[ @"change", @"look" ]],
+										 [self groupNamed:@"mcp__other" tools:@[ @"look" ]] ],
+							@"tool_choice": @{ @"type": @"function", @"name": @"look", @"namespace": @"mcp__other" },
+							@"input": @[ @{ @"role": @"user", @"content": @"Look." },
+										 @{ @"type": @"function_call", @"id": @"fc_1", @"call_id": @"call_1", @"name": @"look", @"namespace": @"mcp__stub",
+											@"arguments": @"{}", @"status": @"completed" },
+										 output ] };
+	NSInteger status = 0;
+	NSDictionary *reply = [self postResponses:body server:server status:&status];
+	XCTAssertEqual(status, 200, @"%@", reply);
+	NFKInferenceRequest *received = backend.lastRequest;
+	NSArray<NSDictionary *> *tools = [received parameterForKey:NFKParameterTools];
+	XCTAssertEqualObjects([tools valueForKey:@"name"], (@[ @"look", @"mcp__stub__change", @"mcp__stub__look", @"mcp__other__look" ]));
+	XCTAssertEqualObjects(tools[1][@"description"], @"change.");
+	XCTAssertEqualObjects(tools[1][@"parameters"][@"type"], @"object");
+	XCTAssertEqualObjects([received parameterForKey:@"tool_choice"][@"function"][@"name"], @"mcp__other__look");
+	NSArray<NSDictionary *> *messages = received.messages;
+	XCTAssertEqualObjects([[NFKToolMessages toolCallsOfAssistantMessage:messages[1]] valueForKey:@"name"], @[ @"mcp__stub__look" ]);
+	XCTAssertEqualObjects([NFKToolMessages toolNameOfMessage:messages[2] inConversation:messages], @"mcp__stub__look");
+	XCTAssertEqualObjects([NFKToolMessages textOfToolMessage:messages[2]], @"Output:\ndid look");
+}
+
+- (void)testACallToAGroupedToolReturnsItsNameAndNamespaceWholeAndStreamed
+{
+	NFKInferenceResult *calls = [NFKInferenceResult resultWithOutputs:@{ NFKOutputToolCalls:
+		@[ @{ @"id": @"call_1", @"name": @"mcp__stub__look", @"arguments": @{} },
+		   @{ @"id": @"call_2", @"name": @"look", @"arguments": @{} },
+		   @{ @"id": @"call_3", @"name": @"edits__patch", @"arguments": @{ @"input": @"text" } } ] }];
+	NFKResponsesRouteStreamingBackend *backend = [[NFKResponsesRouteStreamingBackend alloc] init];
+	backend.partials = @[];
+	backend.finalResult = calls;
+	backend.reply = ^NFKInferenceResult *(NFKInferenceRequest *request, NSError **error) {
+		return calls;
+	};
+	NFKInferenceServer *server = [self startedServerHosting:@{ @"served": backend }];
+	NSDictionary *edits = @{ @"type": @"namespace", @"name": @"edits", @"tools": @[ @{ @"type": @"custom", @"name": @"patch" } ] };
+	NSMutableDictionary *body = [@{ @"model": @"served", @"input": @"Look.",
+									@"tools": @[ @{ @"type": @"function", @"name": @"look" }, [self groupNamed:@"mcp__stub" tools:@[ @"look" ]], edits ] } mutableCopy];
+	NSInteger status = 0;
+	NSDictionary *reply = [self postResponses:body server:server status:&status];
+	body[@"stream"] = @YES;
+	NSString *stream = [self send:@"POST" path:@"/v1/responses" body:body headers:nil server:server status:&status];
+	NSArray<NSDictionary *> *events = [self eventsIn:stream];
+	NSArray *streamed = events.lastObject[@"response"][@"output"];
+	NSArray *whole = reply[@"output"];
+	for (NSArray<NSDictionary *> *output in @[ whole ?: @[], streamed ?: @[] ]) {
+		XCTAssertEqualObjects([output valueForKey:@"type"], (@[ @"function_call", @"function_call", @"custom_tool_call" ]));
+		XCTAssertEqualObjects([output valueForKey:@"name"], (@[ @"look", @"look", @"patch" ]));
+		XCTAssertEqualObjects([output valueForKey:@"namespace"], (@[ @"mcp__stub", NSNull.null, @"edits" ]));
+		XCTAssertEqualObjects(output.firstObject[@"call_id"], @"call_1");
+		XCTAssertEqualObjects(output.lastObject[@"input"], @"text");
+	}
+	NSUInteger announced = [events indexOfObjectPassingTest:^BOOL(NSDictionary *event, NSUInteger index, BOOL *stop) {
+		return [event[@"type"] isEqual:@"response.output_item.added"];
+	}];
+	XCTAssertNotEqual(announced, (NSUInteger)NSNotFound);
+	if (announced != NSNotFound) {
+		XCTAssertEqualObjects(events[announced][@"item"][@"namespace"], @"mcp__stub", @"the announced item names its group too");
+	}
+}
+
+- (void)testOfferedNamesStayUniqueShortAndWithinTheAllowedCharacters
+{
+	NSString *longName = [@"" stringByPaddingToLength:70 withString:@"long" startingAtIndex:0];
+	NSArray *tools = @[ [self groupNamed:@"a" tools:@[ @"b__c", @"b.c", @"b_c", longName, [longName stringByAppendingString:@"2"] ]],
+						[self groupNamed:@"a__b" tools:@[ @"c" ]], [self groupNamed:@"x" tools:@[ @"y", @"y" ]],
+						@{ @"type": @"function", @"name": @"x__y" } ];
+	NSArray<NSString *> *names = [self offeredNamesForTools:tools];
+	XCTAssertEqual(names.count, 8u, @"a tool a group lists twice is offered once: %@", names);
+	XCTAssertEqual([NSSet setWithArray:names].count, names.count, @"%@", names);
+	XCTAssertEqualObjects(names.firstObject, @"a__b__c");
+	XCTAssertEqualObjects(names.lastObject, @"x__y", @"a tool outside a group keeps its name");
+	NSPredicate *allowed = [NSPredicate predicateWithFormat:@"SELF MATCHES %@", @"[A-Za-z0-9_-]{1,64}"];
+	XCTAssertEqualObjects([names filteredArrayUsingPredicate:allowed], names);
+	XCTAssertEqualObjects([self offeredNamesForTools:tools], names, @"the next turn offers the same names");
+}
+
+- (void)testAGroupedToolOfTheWrongTypeIsRefusedByItsPath
+{
+	NFKInferenceServer *server = [self startedServerHosting:@{ @"served": [[NFKResponsesRouteBackend alloc] init] }];
+	NSDictionary *group = @{ @"type": @"namespace", @"name": @"g", @"tools": @[ @{ @"type": @"function", @"name": @7 } ] };
+	NSInteger status = 0;
+	NSDictionary *reply = [self postResponses:@{ @"model": @"served", @"input": @"Go.", @"tools": @[ group ] } server:server status:&status];
+	XCTAssertEqual(status, 400);
+	XCTAssertTrue([reply[@"error"][@"message"] containsString:@"tools[0].tools[0]"], @"%@", reply);
+}
+
 #pragma mark Streaming
 
 - (void)testAStreamSendsTheResponsesEventsInOrder

@@ -13,6 +13,36 @@ NS_ASSUME_NONNULL_BEGIN
 @class NFKInferenceServer;
 
 /*!
+	@class      NFKServedResponsesTools
+	@abstract   The function and custom tools a Responses body offers, each under one name the hosted
+				backend sees.
+	@discussion A tool outside a group keeps its name. A tool in a namespace group is offered as the group's
+				name, two underscores, and its own name, with characters outside A-Z, a-z, 0-9, _ and -
+				replaced by _. A name longer than 64 characters, or one another tool already has, is cut
+				and ends in eight hexadecimal digits of the SHA-256 of the group's and the tool's names.
+				The names depend only on the tools the body lists, so a conversation that lists the same
+				tools reads the same names on every turn.
+*/
+@interface NFKServedResponsesTools : NSObject
+
+- (instancetype)init NS_UNAVAILABLE;
+- (instancetype)initWithWireTools:(nullable NSArray *)wireTools NS_DESIGNATED_INITIALIZER;
+
+/*! The tools in the NFKParameterTools shape, in the body's order. */
+@property (nonatomic, readonly, copy) NSArray<NSDictionary *> *contracts;
+
+/*! The name the backend sees for a tool, also for one the body no longer lists. */
+- (NSString *)offeredNameForName:(NSString *)name namespaceName:(nullable NSString *)namespaceName;
+
+/*! The name, and the namespace of a grouped tool, a call item carries for a call to offeredName. */
+- (NSDictionary<NSString *, NSString *> *)callFieldsForOfferedName:(NSString *)offeredName;
+
+/*! Whether offeredName is a custom tool, whose call is a custom_tool_call. */
+- (BOOL)isCustomToolNamed:(NSString *)offeredName;
+
+@end
+
+/*!
 	@class      NFKServedResponses
 	@abstract   OpenAI's Responses API, read and written from the server's side.
 	@discussion The request method inverts what NFKRemoteResponsesBackend sends, so a conversation that
@@ -21,7 +51,9 @@ NS_ASSUME_NONNULL_BEGIN
 				before the first other turn become one system turn, function_call items an assistant
 				turn's tool_calls, and function_call_output items tool turns. A custom tool (free-form
 				input) reaches the backend as a function taking one string argument, input, and its
-				call comes back as a custom_tool_call. Built-in tools (web search, file search, a
+				call comes back as a custom_tool_call. A namespace group's tools, which is how Codex sends
+				MCP tools, are offered as NFKServedResponsesTools names them, and a call to one comes back
+				with its own name and its namespace. Built-in tools (web search, file search, a
 				local shell) are not offered, since the server runs none. Reasoning items are not
 				replayed. Images arrive as pixel buffers, files as their bytes, and input_audio clips as
 				NFKAudioAsset files the server removes after the run, the first under NFKInputAudio and
@@ -50,10 +82,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 #pragma mark Wire
 
-/*! The request a Responses body asks for, and the names of its custom tools. A file written for a clip
+/*! The request a Responses body asks for. tools are the body's own. A file written for a clip
 	is appended to temporaryFiles, which the caller removes after the run and on a refusal. */
 + (nullable NFKInferenceRequest *)requestFromBody:(NSDictionary *)body
-								  customToolNames:(NSSet<NSString *> * _Nullable * _Nullable)outCustomToolNames
+											tools:(NFKServedResponsesTools *)tools
 								   temporaryFiles:(NSMutableArray<NSURL *> *)temporaryFiles
 											error:(NSError * _Nullable *)outError;
 
@@ -63,7 +95,7 @@ NS_ASSUME_NONNULL_BEGIN
 										 identifier:(NSString *)identifier
 										  createdAt:(NSInteger)createdAt
 											  model:(NSString *)model
-									customToolNames:(NSSet<NSString *> *)customToolNames;
+											  tools:(NFKServedResponsesTools *)tools;
 
 /*! A new response identifier, resp_ and 32 hexadecimal digits. */
 + (NSString *)newResponseIdentifier;
@@ -90,7 +122,7 @@ NS_ASSUME_NONNULL_BEGIN
 				  identifier:(NSString *)identifier
 				   createdAt:(NSInteger)createdAt
 					   model:(NSString *)model
-			 customToolNames:(NSSet<NSString *> *)customToolNames
+					   tools:(NFKServedResponsesTools *)tools
 				eventHandler:(void (^)(NSString *name, NSDictionary<NSString *, id> *data))eventHandler NS_DESIGNATED_INITIALIZER;
 
 /*! Whether response.created has gone out, after which a failure is a response.failed event. */
