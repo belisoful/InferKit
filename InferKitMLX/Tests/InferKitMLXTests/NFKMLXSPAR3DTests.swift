@@ -441,7 +441,10 @@ final class NFKMLXSPAR3DTests: XCTestCase {
         let framed = NFKMLXStableFast3D.cropped(rgba: rgba, width: side, height: side) { $0 * 1.3 }
         let framedReference = floats(try release.array("framed"))
         XCTAssertEqual(framed.pixels.count, framedReference.count)
-        let mismatched = zip(framed.pixels, framedReference).filter { Float($0.0) != ($0.1 * 255).rounded() }.count
+        let mismatched = zip(framed.pixels, framedReference).filter { (pair: (UInt8, Float)) -> Bool in
+            let expected: Float = (pair.1 * 255).rounded()
+            return Float(pair.0) != expected
+        }.count
         XCTAssertEqual(mismatched, 0, "the crop is the reference's, byte for byte")
         let (color, mask) = NFKMLXSPAR3D.conditioning(rgba: rgba, width: side, height: side, side: 512, foregroundRatio: 1.3, background: 0.5)
         let colorGap = zip(floats(color), floats(try release.array("conditioning"))).map { abs($0 - $1) }.max() ?? .infinity

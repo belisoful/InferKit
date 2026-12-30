@@ -88,7 +88,12 @@ extension NFKMLXSPAR3D {
         let bound = Float(Double(scales[0]) * 0.67)
         let colorBound = Float(Double(scales[3]) * 0.5)
         func unscaled(_ values: [Float]) -> [Float] {
-            values.indices.map { (values[$0] - biases[$0 % channels]) / scales[$0 % channels] }
+            var out = [Float](repeating: 0, count: values.count)
+            for index in values.indices {
+                let channel: Int = index % channels
+                out[index] = (values[index] - biases[channel]) / scales[channel]
+            }
+            return out
         }
         var start = [Float]()
         let total = schedule.timesteps.count
@@ -140,8 +145,12 @@ extension NFKMLXSPAR3D {
                     high[axis] = max(high[axis], value)
                 }
             }
-            let center = (0 ..< 3).map { (high[$0] + low[$0]) / 2 }
-            let scale = (0 ..< 3).map { high[$0] - low[$0] }.max()!
+            var center = low, extents = low
+            for axis in 0 ..< 3 {
+                center[axis] = (high[axis] + low[axis]) / 2
+                extents[axis] = high[axis] - low[axis]
+            }
+            let scale = extents.max()!
             for point in 0 ..< count {
                 for axis in 0 ..< 3 {
                     let at = base + point * channels + axis
@@ -157,7 +166,10 @@ extension NFKMLXSPAR3D {
     static func timestepEmbedding(_ timesteps: [Float], width: Int) -> MLXArray {
         let half = width / 2
         let rate = Float(-Foundation.log(10000.0))
-        let frequencies = (0 ..< half).map { Float(Foundation.exp(Double(rate * Float($0) / Float(half)))) }
+        let frequencies: [Float] = (0 ..< half).map { (index: Int) -> Float in
+            let exponent: Float = rate * Float(index) / Float(half)
+            return Float(Foundation.exp(Double(exponent)))
+        }
         var values = [Float]()
         values.reserveCapacity(timesteps.count * width)
         for time in timesteps {
@@ -248,15 +260,27 @@ extension NFKMLXSPAR3D {
         var matrix = [Double](repeating: 0, count: 9)
         for row in 0 ..< 3 {
             for column in 0 ..< 3 {
-                matrix[row * 3 + column] = (row == column ? c : 0) + direction[row] * direction[column] * (1 - c)
+                let diagonal: Double = row == column ? c : 0
+                let outer: Double = direction[row] * direction[column] * (1 - c)
+                matrix[row * 3 + column] = diagonal + outer
             }
         }
         let (x, y, z) = (direction[0] * s, direction[1] * s, direction[2] * s)
-        let cross = [0, -z, y, z, 0, -x, -y, x, 0]
-        return zip(matrix, cross).map { $0 + $1 }
+        let cross: [Double] = [0, -z, y, z, 0, -x, -y, x, 0]
+        return zip(matrix, cross).map { (pair: (Double, Double)) -> Double in pair.0 + pair.1 }
     }
 
     private static func matrixProduct(_ a: [Double], _ b: [Double]) -> [Double] {
-        (0 ..< 9).map { at in (0 ..< 3).reduce(0.0) { $0 + a[(at / 3) * 3 + $1] * b[$1 * 3 + at % 3] } }
+        var product = [Double](repeating: 0, count: 9)
+        for row in 0 ..< 3 {
+            for column in 0 ..< 3 {
+                var sum = 0.0
+                for inner in 0 ..< 3 {
+                    sum += a[row * 3 + inner] * b[inner * 3 + column]
+                }
+                product[row * 3 + column] = sum
+            }
+        }
+        return product
     }
 }

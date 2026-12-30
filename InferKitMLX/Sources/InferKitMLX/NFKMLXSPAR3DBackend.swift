@@ -419,7 +419,9 @@ public final class NFKMLXSPAR3D: NSObject {
         return [pointDiffusionPrefixes, reconstructionPrefixes, estimatorPrefixes].map { prefixes in
             let bytes = entries.reduce(0) { total, item in
                 guard prefixes.contains(where: item.key.hasPrefix), !droppedKey(item.key) else { return total }
-                return total + (widths[item.value.dtype].map { item.value.byteCount / $0 * dtype.size } ?? item.value.byteCount)
+                let stored = item.value.byteCount
+                guard let width = widths[item.value.dtype] else { return total + stored }
+                return total + stored / width * dtype.size
             }
             return NFKMLXStageFootprint(bytes: bytes)
         }
