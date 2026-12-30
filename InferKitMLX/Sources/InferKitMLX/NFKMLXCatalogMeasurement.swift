@@ -314,8 +314,9 @@ extension NFKMLXLoadPlan {
         "smolvlm": .float32, "trocr": .float32, "trellis": .float32, "hi3dgen": .float32, "stablenormal": .float32,
         "deepseek-v4": .bfloat16, "madlad": .bfloat16, "sa2va": .bfloat16,
         // The release's float16 Alpha-CLIP widens to float32 with the rest. Its three stages share one file, which
-        // the plan cannot split by directory, so the figure holds them together.
-        "spar3d": .float32,
+        // `measure.py` splits by tensor name into a directory per stage; the tetrahedral grid holds as stored.
+        "spar3d": NFKMLXLoadPlan(precision: .float32, directories: [NFKMLXSPAR3D.gridFileName: .stored],
+                                 stages: [["point_diffusion"], ["reconstruction", NFKMLXSPAR3D.gridFileName], ["estimators"]]),
         // Every stage loads at float32, scribble's float16 release widened, one stage at a time in the order
         // the pipeline runs them: BiRefNet's file at the root, DINOv2, CLIP's text tower, the transformer, and
         // the autoencoder.

@@ -206,6 +206,19 @@ final class NFKMLXCatalogMemoryTests: XCTestCase {
         XCTAssertEqual(facts.facts.stages[0].byteCountByPrecision[NFKModelPrecisionFloat32]?.intValue, 2000)
     }
 
+    // SPAR3D's one checkpoint is counted in a directory per stage, and its grid at its stored bytes beside the
+    // reconstruction network, so the figures are measured at float32 and the least memory holds one stage.
+    func testSPAR3DStagesItsOneFileAndCountsItsWeightsAtFloat32() throws {
+        let variant = try XCTUnwrap(try descriptor(NFKMLXSPAR3D.modelName).variant(withIdentifier: "default"))
+        let facts = try XCTUnwrap(variant.memoryFacts)
+        XCTAssertEqual(facts.stages.map(\.identifier), ["point_diffusion", "reconstruction", "estimators"])
+        XCTAssertEqual(facts.basis, NFKModelMemoryBasisMeasured)
+        XCTAssertNil(variant.extensions["residentEstimate"])
+        let float32 = facts.stages.map { $0.byteCountByPrecision[NFKModelPrecisionFloat32]?.int64Value ?? 0 }
+        XCTAssertEqual(float32, [2_767_022_104, 3_545_108_008 + 15_408_790, 1_298_659_504])
+        XCTAssertEqual(variant.residentByteCount?.int64Value, float32.reduce(0, +))
+    }
+
     func testFactsCarryOnlyWhatTheLoaderActsOn() throws {
         let geometry = NFKMLXMeasuredGeometry(layerCount: 2, attentionHeads: 4, keyValueHeads: 2, headDimension: 8,
                                               maximumPositions: 1024, vocabularySize: 50)

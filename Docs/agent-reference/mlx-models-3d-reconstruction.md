@@ -378,12 +378,14 @@ vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimat
     `NFKModelLoadOptionResidency` holds together or stages one at a time. A resident release loads all three
     when the backend is built, so a misfit surfaces there and the first run pays no load. The precision ladder (float32 as
     published, bfloat16) and runtime weight quantization at 2 to 8 bits. Each stage holds a few gigabytes
-    at float32, so streaming applies to none of them. The catalog's memory figure holds the three together,
-    because they share one file, and counts the file at its stored types. The loader holds 7,610,358,832 bytes
-    after a resident load (measured 2026-12-29): Alpha-CLIP's float16 visual tower widens to float32 (+608 MB)
-    and its text tower and five unread tensors drop (−323 MB), 0.27 GB above the catalog's 7.34 GB. The
-    catalog therefore states a staged figure equal to the resident one and refuses the 24 GB Mac, where the
-    backend's own plan reads each stage's bytes from the header and can hold one stage at a time.
+    at float32, so streaming applies to none of them. The three stages share one file, which `measure.py`
+    splits by tensor name (`TENSOR_DIRECTORIES`) into a directory per stage, the prefix lists the loader reads;
+    Alpha-CLIP's text tower and the five tensors `droppedKey` names count in none. The grid is a directory of its
+    own (`FILE_DIRECTORIES`), held with the reconstruction stage at its stored bytes. At float32 the point
+    diffusion model holds 2,767,022,104 bytes, the reconstruction network 3,545,108,008 and the grid 15,408,790,
+    and the estimators 1,298,659,504, 7,610,789,616 in all. The loader holds 7,610,358,832 bytes after a
+    resident load (measured 2026-12-29); the 0.4 MB between them is the two DINOv2 position embeddings resized
+    to the conditioning grid.
 - `NFKMLXTrellisFactory` (`@objc`) — TRELLIS (Microsoft, MIT), a generator of a 3D object in two rectified-flow
   stages, returned as a vertex-colored mesh and as 3D Gaussians. Four releases: `microsoft/TRELLIS-image-large` at
   `25e0d31f` (image in, conditioned on DINOv2 ViT-L/14 with four registers, `dinov2_vitl14_reg4_pretrain.pth`

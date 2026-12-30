@@ -15,7 +15,8 @@ records, and, through `/api/models/{repo}/revision/{revision}`, the commit the r
 It reads each safetensors file's header by two HTTP range requests (`shapes.header`) to sum the
 tensor bytes by dtype and count the elements, and from the tensor names and shapes it takes, per
 top-level directory, the repeated layers with the largest of them and their total, the output
-projection's bytes (`lm_head`), the routed-expert bytes, and the elements a runtime weight quantization packs. It reads the repository's `config.json` for the
+projection's bytes (`lm_head`), the routed-expert bytes, and the elements a runtime weight quantization packs. A model
+that loads one file in stages has that file's tensors counted in a directory per stage (`TENSOR_DIRECTORIES`). It reads the repository's `config.json` for the
 geometry the key-value cache follows. A URL source gets a HEAD request for its Content-Length. A Google Drive page serves no size and is recorded as
 unmeasurable; a page source, whose files are downloaded by hand, is not measured. `HF_TOKEN` is sent when set; a repository that refuses the listing without it is
 recorded as gated. A gated repository's safetensors headers are read from the ungated mirror
@@ -34,6 +35,7 @@ catalog builder reads. A summary goes to standard error.
 import argparse
 import concurrent.futures
 import json
+import math
 import os
 import pathlib
 import re
@@ -411,7 +413,42 @@ READ_TENSORS = {
 }
 
 
-def directory_of(path):
+
+
+def spar3d_stage(name):
+    """The stage of SPAR3D's single checkpoint that loads a tensor (`NFKMLXSPAR3D`'s three prefix lists), or None
+    for a tensor no stage reads: Alpha-CLIP's text tower and the five tensors `droppedKey` names."""
+    if name in {"bbox", "renderer.bbox", "background.env_color", "image_tokenizer.model.embeddings.mask_token",
+                "pdiff_image_tokenizer.model.embeddings.mask_token"}:
+        return None
+    if name.startswith("pdiff_"):
+        return "point_diffusion"
+    if name.startswith("image_estimator.model."):
+        return "estimators" if name.startswith("image_estimator.model.visual.") else None
+    if name.startswith(("image_estimator.", "global_estimator.")):
+        return "estimators"
+    if name.startswith(("camera_embedder.", "image_tokenizer.", "point_embedder.", "tokenizer.", "backbone.",
+                        "post_processor.", "decoder.")):
+        return "reconstruction"
+    return None
+
+
+# The stage each tensor of a single file loads in, for a model that stages one file, by (model, path). A stage
+# becomes a directory of its own to the measurement, and a tensor whose stage is None is not counted.
+TENSOR_DIRECTORIES = {
+    ("spar3d", "model.safetensors"): spar3d_stage,
+}
+
+# A root file that is a directory of its own for one model alone, by (model, path). SPAR3D's tetrahedral grid
+# holds no tensor header, so the root directory it sits in would count at its stored type.
+FILE_DIRECTORIES = {
+    ("spar3d", "160_tets.npz"): "160_tets.npz",
+}
+
+
+def directory_of(path, model=None):
+    if (model, path) in FILE_DIRECTORIES:
+        return FILE_DIRECTORIES[(model, path)]
     if path in ROOT_FILE_DIRECTORIES:
         return path
     return path.split("/", 1)[0] if "/" in path else ""
@@ -551,7 +588,7 @@ def measure_hub_variant(source, rows):
     structures = {}
     for repo, revision, path, role, size in sized:
         total += size
-        directory = directory_of(path)
+        directory = directory_of(path, source["model"])
         if path.endswith(".safetensors") and not repo.startswith("http"):
             try:
                 try:
@@ -564,13 +601,24 @@ def measure_hub_variant(source, rows):
                 unreadable.append(f"{path} ({reason})")
                 measurement.opaque_bytes[directory] = measurement.opaque_bytes.get(directory, 0) + size
                 continue
-            bucket = measurement.tensor_bytes.setdefault(directory, {})
-            for dtype, nbytes in by_dtype.items():
+            split = TENSOR_DIRECTORIES.get((source["model"], path))
+            if split is None:
+                bucket = measurement.tensor_bytes.setdefault(directory, {})
+                for dtype, nbytes in by_dtype.items():
+                    bucket[dtype] = bucket.get(dtype, 0) + nbytes
+                elements += count
+                structure = structures.setdefault(directory, Structure())
+                for tensor in tensors:
+                    structure.add(*tensor)
+                continue
+            for name, dtype, shape, nbytes in tensors:
+                stage = split(name)
+                if stage is None:
+                    continue
+                bucket = measurement.tensor_bytes.setdefault(stage, {})
                 bucket[dtype] = bucket.get(dtype, 0) + nbytes
-            elements += count
-            structure = structures.setdefault(directory, Structure())
-            for tensor in tensors:
-                structure.add(*tensor)
+                elements += math.prod(shape)
+                structures.setdefault(stage, Structure()).add(name, dtype, shape, nbytes)
         elif role == "weights" and not path.endswith(INDEX_SUFFIX):
             measurement.opaque_bytes[directory] = measurement.opaque_bytes.get(directory, 0) + size
     for directory, structure in structures.items():
