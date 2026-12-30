@@ -376,7 +376,9 @@ public final class NFKMLXSPAR3D: NSObject {
     static func backend(weightsURL: URL?, grid: NFKMLXTetrahedralGrid, options: NFKMLXLoadOptions,
                         budget: Int = NFKMLXResidencyBudget.current()) throws -> NFKMLXSPAR3DBackend {
         let configuration = NFKMLXSPAR3DConfiguration.released
-        let dtype = try options.bfloat16Cast(of: modelName)
+        // float32 is the load without a cast: the float32 release with Alpha-CLIP's float16 tower widened.
+        let dtype = try options.cast(of: modelName, offering: [NFKModelPrecisionBFloat16: .bfloat16],
+                                     reading: [NFKModelPrecisionFloat32])
         let bits = options.quantizationBits, groupSize = options.quantizationGroupSize
         if bits != nil && options.residency == .streamed {
             throw NFKMLXError.unsupportedConfiguration("a packed SPAR3D holds every block; load it resident, staged, or automatic")

@@ -413,8 +413,6 @@ READ_TENSORS = {
 }
 
 
-
-
 def spar3d_stage(name):
     """The stage of SPAR3D's single checkpoint that loads a tensor (`NFKMLXSPAR3D`'s three prefix lists), or None
     for a tensor no stage reads: Alpha-CLIP's text tower and the five tensors `droppedKey` names."""

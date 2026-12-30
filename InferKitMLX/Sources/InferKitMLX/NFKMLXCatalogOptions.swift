@@ -307,10 +307,11 @@ struct NFKMLXLoadProfile {
         "stable-fast-3d": [NFKMLXLoadProfile(tasks: [NFKModelTaskImageTo3D],
                                              precisions: [NFKModelPrecisionCheckpoint, NFKModelPrecisionBFloat16],
                                              defaultPrecision: NFKModelPrecisionCheckpoint, quantizes: true)],
-        // The float32 release converts to bfloat16 where asked, and its linear layers pack to 2 to 8 bits.
+        // The release loads at float32, Alpha-CLIP's float16 tower widened, and converts to bfloat16 where asked;
+        // its linear layers pack to 2 to 8 bits.
         "spar3d": [NFKMLXLoadProfile(tasks: [NFKModelTaskImageTo3D],
-                                     precisions: [NFKModelPrecisionCheckpoint, NFKModelPrecisionBFloat16],
-                                     defaultPrecision: NFKModelPrecisionCheckpoint, quantizes: true)],
+                                     precisions: [NFKModelPrecisionFloat32, NFKModelPrecisionBFloat16],
+                                     defaultPrecision: NFKModelPrecisionFloat32, quantizes: true)],
         // The two flows' linear layers pack to 2 to 8 bits; the published float16 is not offered unmeasured.
         "trellis": [NFKMLXLoadProfile(tasks: [NFKModelTaskImageTo3D, NFKModelTaskTextTo3D], precisions: [NFKModelPrecisionFloat32],
                                       defaultPrecision: NFKModelPrecisionFloat32, quantizes: true)],

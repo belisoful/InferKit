@@ -90413,16 +90413,16 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10670172590,
-                "residentBytes" : 7341992366
+                "peakBytes" : 10954378630,
+                "residentBytes" : 7626198406
               },
               "title" : "Resident",
               "value" : "resident"
             },
             {
               "memory" : {
-                "peakBytes" : 10670172590,
-                "residentBytes" : 7341992366
+                "peakBytes" : 6888697022,
+                "residentBytes" : 3560516798
               },
               "title" : "Staged",
               "value" : "staged"
@@ -90440,22 +90440,22 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 10670172590,
-                "residentBytes" : 7341992366
+                "peakBytes" : 6888697022,
+                "residentBytes" : 3560516798
               },
-              "title" : "As published",
-              "value" : "checkpoint"
+              "title" : "Float32",
+              "value" : "float32"
             },
             {
               "memory" : {
-                "peakBytes" : 7396288546,
-                "residentBytes" : 4068108322
+                "peakBytes" : 5116143018,
+                "residentBytes" : 1787962794
               },
               "title" : "BFloat16",
               "value" : "bfloat16"
             }
           ],
-          "default" : "checkpoint",
+          "default" : "float32",
           "group" : "Loading",
           "help" : "The precision the weights load at. As published keeps the release's own weights; another choice converts them as they load.",
           "key" : "precision",
@@ -90467,56 +90467,56 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 10670172590,
-                "residentBytes" : 7341992366
+                "peakBytes" : 6888697022,
+                "residentBytes" : 3560516798
               },
               "title" : "None",
               "value" : 0
             },
             {
               "memory" : {
-                "peakBytes" : 5778906466,
-                "residentBytes" : 2450726242
+                "peakBytes" : 4855720858,
+                "residentBytes" : 1527540634
               },
               "title" : "8-bit",
               "value" : 8
             },
             {
               "memory" : {
-                "peakBytes" : 5362628498,
-                "residentBytes" : 2034448274
+                "peakBytes" : 4682701610,
+                "residentBytes" : 1354521386
               },
               "title" : "6-bit",
               "value" : 6
             },
             {
               "memory" : {
-                "peakBytes" : 5154489514,
-                "residentBytes" : 1826309290
+                "peakBytes" : 4596191986,
+                "residentBytes" : 1268011762
               },
               "title" : "5-bit",
               "value" : 5
             },
             {
               "memory" : {
-                "peakBytes" : 4946350530,
-                "residentBytes" : 1618170306
+                "peakBytes" : 4509682362,
+                "residentBytes" : 1181502138
               },
               "title" : "4-bit",
               "value" : 4
             },
             {
               "memory" : {
-                "peakBytes" : 4738211546,
-                "residentBytes" : 1410031322
+                "peakBytes" : 4423172738,
+                "residentBytes" : 1094992514
               },
               "title" : "3-bit",
               "value" : 3
             },
             {
               "memory" : {
-                "peakBytes" : 4530072562,
-                "residentBytes" : 1201892338
+                "peakBytes" : 4336663114,
+                "residentBytes" : 1008482890
               },
               "title" : "2-bit",
               "value" : 2
@@ -90561,7 +90561,7 @@
       ],
       "registryName" : "spar3d",
       "requirements" : {
-        "minimumMemoryBytes" : 17606046925,
+        "minimumMemoryBytes" : 13157252139,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -90584,27 +90584,46 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 3328180224,
             "stages" : [
               {
                 "bytesByPrecision" : {
-                  "bfloat16" : 4068108322,
-                  "checkpoint" : 7341992366,
-                  "float32" : 8120807854
+                  "bfloat16" : 1383511052,
+                  "checkpoint" : 2767022104,
+                  "float32" : 2767022104
                 },
-                "id" : "model",
-                "quantizableElements" : 1665111872,
-                "title" : "model"
+                "id" : "point_diffusion",
+                "quantizableElements" : 603985920,
+                "title" : "point_diffusion"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 1787962794,
+                  "checkpoint" : 3560516798,
+                  "float32" : 3560516798
+                },
+                "id" : "reconstruction",
+                "quantizableElements" : 692076992,
+                "title" : "reconstruction, 160_tets.npz"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 649329752,
+                  "checkpoint" : 691058864,
+                  "float32" : 1298659504
+                },
+                "id" : "estimators",
+                "quantizableElements" : 305347968,
+                "title" : "estimators"
               }
             ]
           },
-          "minimumMemoryBytes" : 17606046925,
-          "peakBytes" : 10670172590,
+          "minimumMemoryBytes" : 13157252139,
+          "peakBytes" : 6888697022,
           "precision" : "float32",
           "registryName" : "spar3d",
-          "residentBytes" : 7341992366,
-          "residentEstimate" : "stored-dtype",
+          "residentBytes" : 3560516798,
           "source" : {
             "files" : [
               {

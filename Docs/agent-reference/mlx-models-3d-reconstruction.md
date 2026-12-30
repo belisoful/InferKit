@@ -376,8 +376,9 @@ vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimat
     builders stay public.
   - Runtime: three stages (the point diffusion model, the reconstruction network, the estimators) that
     `NFKModelLoadOptionResidency` holds together or stages one at a time. A resident release loads all three
-    when the backend is built, so a misfit surfaces there and the first run pays no load. The precision ladder (float32 as
-    published, bfloat16) and runtime weight quantization at 2 to 8 bits. Each stage holds a few gigabytes
+    when the backend is built, so a misfit surfaces there and the first run pays no load. The precision ladder (float32,
+    the default, with Alpha-CLIP's float16 tower widened; bfloat16; `checkpoint` loads as float32 does) and runtime
+    weight quantization at 2 to 8 bits. Each stage holds a few gigabytes
     at float32, so streaming applies to none of them. The three stages share one file, which `measure.py`
     splits by tensor name (`TENSOR_DIRECTORIES`) into a directory per stage, the prefix lists the loader reads;
     Alpha-CLIP's text tower and the five tensors `droppedKey` names count in none. The grid is a directory of its

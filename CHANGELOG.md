@@ -701,8 +701,11 @@ Runtime:
   sampled one, so an edit to the points reshapes the object. `NFKMLXSPAR3DOutputKey.environmentMap`
   holds the lighting as a 128 × 64 float image where `estimateIllumination` asks for it.
 - The release's `model.safetensors` loads directly beside the tetrahedral grid; the three networks load
-  together or one at a time (`NFKModelLoadOptionResidency`), as published or at bfloat16, and their
-  linear layers pack to 2 to 8 bits. `NFKParameterGuidanceScale` and `NFKParameterSeed` set the sampler
+  together or one at a time (`NFKModelLoadOptionResidency`), at float32 (Alpha-CLIP's float16 tower
+  widened) or at bfloat16, and their linear layers pack to 2 to 8 bits. The catalog's precision option
+  offers `float32`, the default, and `bfloat16`, and refuses `checkpoint`; the backend's own load options
+  read `checkpoint` as float32. The catalog counts each network's bytes on its own, so a staged load needs
+  the largest of them. `NFKParameterGuidanceScale` and `NFKParameterSeed` set the sampler
   beside Stable Fast 3D's keys.
 
 #### A half-precision fine-tune starts in less memory
