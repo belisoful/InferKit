@@ -471,7 +471,7 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
     matches torch's `log1p` below 10³⁸. The kernel matches torch over every float16 and bfloat16 input whose
     result is a normal float32 value and runs in 1.4 ms against 2.9 ms for
     MLX's float32 `softplus` over 2 × 4,096 × 5,120 bfloat16 values. A float32 softplus through
-    `NFKReferenceRounding.softplus` takes it in `.reference` and MLX's `softplus` in `.fast`: a Mamba-2 step,
+    `NFKReferenceRounding.softplus` takes it in either mode too: a Mamba-2 step,
     the gated-delta decay of Qwen3.5 and Qwen4-Exp, DeepSeek V4's router, TimesFM's query scale, and Gemma 3n's
     and Gemma 4's audio query scales. In float32 the kernel runs at the memory floor: ten batched calls over
     2 × 4,096 × 5,120 values take 0.96 ms each on an M1 Max, as MLX's `softplus` and a copy kernel do. A single call in a debug build costs 15 to 45 µs more than
@@ -479,11 +479,44 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
     its custom gradient, and a copy kernel launched the same way pays it too, so the timing test's float32 row
     reads 1.03x to 1.06x. The `log1pf` port leaves out Sleef's cases that `exp(x) ≥ 0` cannot reach, which
     takes about 7% off a bfloat16 call and leaves every result unchanged over all 2³² float32 inputs.
+    In a release build a one-token call over 32 values costs about 4 µs more than MLX's `softplus` (22 to 23 µs
+    against 26 to 28 µs with the matrix product before it), 0.1 ms a token over 24 layers.
   - MLX's own float32 `softplus` (`logAddExp(x, 0)`) is inexact on the GPU where `exp(x)` is small. Its
     Goldberg `log1p` divides `metal::log(1 + e)` by `(1 + e) − 1`, and Metal's precise `log` holds only an
     absolute error of 2⁻²¹ on [0.5, 2], so the relative error grows as `e` shrinks: up to 0.386 over TRELLIS's
     Gaussian scales (softplus of about −5.5), where the CPU stream matches torch. TRELLIS's scales take
     `torchSoftplus` in either arithmetic. MLX's `log1p` on the GPU carries the same error.
+  - The error by argument, over 4,096 values an octave against float64: the absolute error of MLX's `log1p(e)`
+    stays under 1.9e-7 near 1 and under 9e-8 below 2⁻⁷. The relative error is 2e-5 at 2⁻⁸, 0.4% at 2⁻¹⁶, 3.9%
+    at 2⁻²⁰, and 38.6% at 2⁻²³ and 2⁻²⁴; from 2⁻²⁵ down `1 + e` is 1 and the result is exact. The kernels
+    (`torchSoftplus`, and `torchLog1p` for an argument from 0) stay within 1.2e-7. MLX's gradients of both
+    operations do not read the logarithm, so they carry no such error.
+  - The float32 sites, audited 2026-12-31. Each port is compared with torch's CPU float32, whose `softplus` and
+    `log1p` are Sleef's and accurate at small arguments. The loss records draw their logits from a unit normal,
+    so no parity record reaches the small arguments.
+    - The step and decay rates (Mamba-2, Qwen3.5, Qwen4-Exp) → `torchSoftplus`. A released `dt_bias` alone puts
+      the softplus at 3.1e-5 (Codestral) and 1.1e-5 (Qwen4-Exp) at its smallest, and a rate's relative error
+      is the relative error of the memory it sets. Nemotron-H clamps its step at `time_step_min`, 0.001.
+    - DeepSeek's router → `torchSoftplus`. The square root magnifies an absolute error near zero: with synthetic
+      scores around −10 and −12, MLX's `softplus` changes the top 6 of 256 experts in 3 of 2,048 rows and the
+      kernel in none; from −8 up neither changes a row.
+    - TimesFM's and Gemma 3n's query scales → `torchSoftplus` through the same function, with no effect to
+      expect. TimesFM's smallest is 0.43. Gemma 3n's reach 4.6e-10, where the dimension contributes nothing to a
+      score.
+    - Stable Fast 3D's and SPAR3D's concentrations and light amplitudes, and Stable Audio's posterior deviation →
+      `torchSoftplus`. The recorded values sit where the error is at most 2e-5 (amplitudes from 6.1e-3,
+      deviations from 4.4e-3); the kernel equals torch's operation at the same cost.
+    - MetricGAN+'s features and Resemble Enhance's log-mel → `torchLog1p`. The masked features return to a
+      magnitude through `expm1` and the clip is normalized to its peak, so a quiet clip's relative error
+      reaches the output. The recorded clip's features start at 3.0e-4, an error near 2e-4.
+    - YOLO's class loss → `torchSoftplus(−|x|)`. It sums 8,400 × 80 confident negatives: MLX's `log1p` reads the
+      sum 0.16% high around the initial prior, 0.11% at −13 ± 2, and 0.59% with every logit at the prior, the
+      kernel within 4e-8. torch's own `binary_cross_entropy_with_logits` cancels `x` against `log σ(x)` and reads single
+      elements up to 100% apart and a sum at −13 ± 2 0.14% low, so a record at such logits is held to float64.
+    - The other binary cross-entropies (RT-DETR, SAM 2, SAM 3, Sa2VA, All-in-One, the Qwen3-VL and ModernBERT
+      rerankers) keep MLX's `log1p`. Over synthetic logits their values move by at most 4e-6 of the loss, and by
+      9e-5 for 32 pairs already at a loss of 1e-4. The gradients are unaffected.
+    - Wan Dancer's tempo score and DeepFilterNet's band step call the C library's `log1p` on the CPU.
     Over bfloat16 MLX's `softplus` already rounds every normal result as torch does; over float16 it rounds
     471 of 63,488 inputs apart.
   - torch softmaxes half-precision scores without widening them at Whisper's and Voxtral's attention, the

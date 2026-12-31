@@ -100,7 +100,7 @@ enum NFKMLXResembleChunks {
         let stft = NFKMLXComplexSTFT(nFFT: size, hop: hop, winLength: window)
         let magnitude = stft.transform(clips).magnitude                    // [clips, bins, frames]
         let filters = htkFilters(bins: size / 2 + 1, bands: 80, maximum: Double(sampleRate / 2))
-        return log1p(matmul(filters, magnitude.square()))
+        return NFKReferenceRounding.torchLog1p(matmul(filters, magnitude.square()))
     }
 
     /// torchaudio's `melscale_fbanks` on the HTK scale with no normalization, `[bands, bins]`.

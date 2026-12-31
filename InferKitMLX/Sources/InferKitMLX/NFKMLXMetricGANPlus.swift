@@ -149,7 +149,7 @@ public final class NFKMLXMetricGANPlusBackend: NSObject, NFKInferenceBackend {
     static func features(_ samples: [Float], configuration: NFKMLXMetricGANPlusConfiguration) -> (MLXArray, phase: MLXArray) {
         let signal = samples.withUnsafeBufferPointer { MLXArray($0, [1, samples.count]) }
         let (magnitude, phase) = stft(configuration).transform(signal)
-        return (log1p(magnitude).transposed(0, 2, 1), phase)
+        return (NFKReferenceRounding.torchLog1p(magnitude).transposed(0, 2, 1), phase)
     }
 
     /// The reference `enhance_batch`: the mask times the features, `expm1` back to a magnitude, the

@@ -239,7 +239,7 @@ public final class NFKMLXOobleckAutoencoderNet: Module {
         let width = configuration.latentChannels
         let mean = moments[.ellipsis, 0 ..< width]
         let scale = moments[.ellipsis, width...]
-        return (mean, softplus(scale) + 1e-4)
+        return (mean, NFKReferenceRounding.torchSoftplus(scale) + 1e-4)
     }
 
     /// A latent drawn from the posterior of `waveform` with `noise`, a standard normal of the latent's shape:

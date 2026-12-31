@@ -109,7 +109,10 @@ public struct NFKMLXYOLOObjective: Sendable {
 
         let targetScores = MLXArray(assignment.scores).reshaped([batch, anchorCount, classes])
         let scoreSum = max(assignment.scores.reduce(0, +), 1)
-        let bce = maximum(classLogits, 0) - classLogits * targetScores + log1p(exp(-abs(classLogits)))
+        // The sum runs over hundreds of thousands of confident negatives, each a small `log1p(exp(−|x|))`. MLX's
+        // GPU `log1p` errs the same way on most of them, which moves the sum by up to 0.6%.
+        let bce = maximum(classLogits, 0) - classLogits * targetScores
+            + NFKReferenceRounding.torchSoftplus(-abs(classLogits))
         let classification = bce.sum() / scoreSum
 
         guard !assignment.foreground.isEmpty else {

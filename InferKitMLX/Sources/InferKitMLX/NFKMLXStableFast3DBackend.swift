@@ -566,7 +566,7 @@ public final class NFKMLXStableFast3D: NSObject {
 
     /// `F.softplus` at its defaults: `log(1 + eˣ)`, and `x` itself above 20.
     static func softplus(_ x: MLXArray) -> MLXArray {
-        which(x .> Float(20), x, log1p(exp(x)))
+        NFKReferenceRounding.torchSoftplus(x)
     }
 
     /// torch's `Beta.mode`, read from its Dirichlet: `(α − 1)⁺ / ((α − 1)⁺ + (β − 1)⁺)`, and 1 where both

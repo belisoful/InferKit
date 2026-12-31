@@ -171,12 +171,10 @@ enum NFKReferenceRounding {
         return x * sigmoid(x)
     }
 
-    /// torch's `softplus`. A half-precision input takes ``torchSoftplus(_:)`` in either arithmetic, which runs
-    /// faster than MLX's `softplus` in float32. A float32 input takes it in ``NFKMLXArithmetic/reference`` and
-    /// MLX's `softplus` otherwise.
+    /// torch's `softplus`, in either arithmetic. MLX's own float32 `softplus` loses the leading digits of a small
+    /// result on the GPU, which a decay rate, a step size, or a square root reads relatively.
     static func softplus(_ x: MLXArray) -> MLXArray {
-        guard isReduced(x) || NFKMLXHalfPrecision.arithmetic == .reference else { return MLXNN.softplus(x) }
-        return torchSoftplus(x)
+        torchSoftplus(x)
     }
 
     /// torch's MATH `scaled_dot_product_attention` on half-precision operands: widened to float32, the

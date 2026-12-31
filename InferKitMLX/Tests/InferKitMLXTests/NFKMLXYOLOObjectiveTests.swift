@@ -86,6 +86,17 @@ final class NFKMLXYOLOObjectiveTests: XCTestCase {
         XCTAssertEqual(terms.classification.item(Float.self), expected, accuracy: expected * 1e-5)
     }
 
+    func testConfidentNegativesSumToTheirExactLoss() throws {
+        try requireMLXRuntime()
+        let logits = (0 ..< 252).map { (index: Int) -> Float in -8 - Float(index) / 36 }
+        let terms = NFKMLXYOLOObjective().components(boxDistribution: outputs().distribution,
+                                                     classLogits: MLXArray(logits, [1, 84, 3]),
+                                                     featureSizes: sizes, strides: strides, targets: [[]])
+        let losses = logits.map { (x: Float) -> Double in Foundation.log1p(Foundation.exp(Double(x))) }
+        let exact: Double = 0.5 * losses.reduce(0, +)
+        XCTAssertEqual(Double(terms.classification.item(Float.self)), exact, accuracy: exact * 1e-6)
+    }
+
     func testTheGradientReachesTheBoxesAndTheClasses() throws {
         try requireMLXRuntime()
         let (distribution, logits) = outputs(batch: 2)

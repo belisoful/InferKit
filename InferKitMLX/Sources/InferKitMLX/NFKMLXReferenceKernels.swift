@@ -282,6 +282,14 @@ extension NFKReferenceRounding {
         return torchSoftplusFunction([x])[0]
     }
 
+    /// torch's `log1p` of `x` from 0 to 10³⁸, in `x`'s type: Sleef's `log1pf`, formed in float32 and rounded once.
+    /// MLX's GPU `log1p` bounds only its absolute error, so it reads a small `x` up to 39% apart. On the CPU stream
+    /// it takes MLX's `log1p`.
+    static func torchLog1p(_ x: MLXArray) -> MLXArray {
+        guard NFKMLXDevice.currentType == .gpu, x.size > 0 else { return log1p(x) }
+        return torchLog1pFunction([x])[0]
+    }
+
     /// `(values · softmax(scores)).sum()` over the second-to-last axis of float32 `values` and `scores`, as torch
     /// computes it along a non-trailing axis: per column of the trailing axis, the maximum, Sleef's `expf` of each
     /// `score − maximum`, their sum in order, each exponential divided by the sum, each product with its value,
@@ -559,6 +567,14 @@ extension NFKReferenceRounding {
         VJP { primals, cotangents in vjp(softplusOperations, primals: primals, cotangents: cotangents).1 }
     }
 
+    private static let torchLog1pFunction = NFKMLXCustomFunction.make {
+        Forward { inputs in
+            torchLog1pKernel([inputs[0]], template: [("T", inputs[0].dtype)], grid: (inputs[0].size, 1, 1),
+                             threadGroup: (256, 1, 1), outputShapes: [inputs[0].shape], outputDTypes: [inputs[0].dtype])
+        }
+        VJP { primals, cotangents in [cotangents[0] / (1 + primals[0])] }
+    }
+
     private static let torchWindowPoolFunction = NFKMLXCustomFunction.make {
         Forward { inputs in
             let shape = inputs[0].shape
@@ -694,7 +710,7 @@ extension NFKReferenceRounding {
         }
         """
 
-    /// Sleef's `log1pf` in Metal over softplus's argument `d = exp(x) ≥ 0`: `1 + d` scaled by a power of two `2ᵉ`
+    /// Sleef's `log1pf` in Metal over `d ≥ 0`, softplus's `exp(x)` among them: `1 + d` scaled by a power of two `2ᵉ`
     /// into [0.75, 1.5), the logarithm of the scaled value formed from `m / (2 + m)` in double-float arithmetic with
     /// a short odd polynomial, and `e · ln 2` added in two parts. It matches torch's `log1p` from 0 to 10³⁸; softplus
     /// reads it up to `exp(20)`. Sleef's cases for `1 + d` below the least normal value, for `d ≤ −1`, and for −0 are
@@ -1055,6 +1071,16 @@ extension NFKReferenceRounding {
             y[index] = T(value > 20.0f ? value : nfk_torch_log1pf(nfk_torch_expf(value)));
         """,
         header: torchExpHeader + torchLog1pHeader)
+
+    private static let torchLog1pKernel = MLXFast.metalKernel(
+        name: "nfk_torch_log1p",
+        inputNames: ["x"],
+        outputNames: ["y"],
+        source: """
+            uint index = thread_position_in_grid.x;
+            y[index] = T(nfk_torch_log1pf(float(x[index])));
+        """,
+        header: torchLog1pHeader)
 
     // Lanes 0 to 3 sum the exponentials of whole 4-value vectors, and the first thread adds the rest in order.
     private static let torchHalfSoftmaxKernel = MLXFast.metalKernel(

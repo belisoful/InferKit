@@ -430,6 +430,8 @@ final class NFKMLXStableFast3DTests: XCTestCase {
         XCTAssertEqual(soft[0], log1p(exp(-3)), accuracy: 1e-6)
         XCTAssertEqual(soft[1], log(2), accuracy: 1e-6)
         XCTAssertEqual(soft[2], 25, "above the threshold the input passes")
+        let faint = NFKMLXStableFast3D.softplus(MLXArray([Float(-12)])).item(Float.self)
+        XCTAssertEqual(faint, log1p(exp(-12)), accuracy: log1p(exp(-12)) * 1e-6, "a faint amplitude keeps its digits")
     }
 
     func testThePositionEmbeddingsResizeByTheScaleFactor() {

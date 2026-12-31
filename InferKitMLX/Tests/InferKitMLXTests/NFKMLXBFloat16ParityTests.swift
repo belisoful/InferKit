@@ -3540,7 +3540,28 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
         }
         let expected = "9e7fcb0a2a12fbb0dad86c02d9ae9fbc42a11cd31eb062def53737d3dbfcb0f9"
         XCTAssertEqual(digest(NFKReferenceRounding.softplus(grid)), expected, "float32")
+        NFKMLXHalfPrecision.arithmetic = .fast
+        XCTAssertEqual(digest(NFKReferenceRounding.softplus(grid)), expected, "float32, fast arithmetic")
+        NFKMLXHalfPrecision.arithmetic = .reference
         XCTAssertNotEqual(digest(MLXNN.softplus(grid)), expected, "float32: the grid tells MLX's softplus from torch's")
+    }
+
+    // Sleef's `log1pf` holds one unit in the last place, 2⁻²³ of the value at most. MLX's `log1p` holds only an
+    // absolute error, which the small arguments of the grid tell apart.
+    func testLog1pKeepsItsRelativePrecisionAtSmallArguments() throws {
+        try requireMLXRuntime()
+        let arguments = (0 ..< 8192).map { (index: Int) -> Float in Float(pow(2.0, -40 + 60 * Double(index) / 8192)) }
+        func largestError(_ y: MLXArray) -> Double {
+            zip(arguments, y.asArray(Float.self)).map { x, value in
+                let exact = Foundation.log1p(Double(x))
+                return abs(Double(value) - exact) / exact
+            }.max() ?? .infinity
+        }
+        XCTAssertLessThan(largestError(NFKReferenceRounding.torchLog1p(MLXArray(arguments))), 1.2e-7)
+        XCTAssertGreaterThan(largestError(log1p(MLXArray(arguments))), 1e-3, "the grid tells MLX's log1p apart")
+        XCTAssertEqual(NFKReferenceRounding.torchLog1p(MLXArray([Float(0)])).item(Float.self), 0)
+        let x = MLXArray([Float(0), 1e-6, 0.5, 30])
+        XCTAssertTrue(allClose(grad({ NFKReferenceRounding.torchLog1p($0).sum() })(x), 1 / (1 + x)).item(Bool.self))
     }
 
     // torch's `softmax` over float16 and bf16 rows of 1, 3, 5, 77, and 1,025 values, each an exact formula, against
