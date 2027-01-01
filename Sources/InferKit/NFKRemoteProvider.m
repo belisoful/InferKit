@@ -51,6 +51,7 @@ static NSDictionary<NSString *, NSNumber *> *NFKModelAPIStyles(NSDictionary<NSNu
 @end
 
 static NFKPinnedServers *NFKRemoteDiscoveryPinnedServers = nil;
+static NSURLSession *NFKRemoteReachabilitySession = nil;
 
 @implementation NFKRemoteProvider
 
@@ -444,6 +445,20 @@ static NSString * const NFKOpenCodeSessionHeader = @"x-opencode-session";
 	return @[ self.ollama, self.lmStudio, self.llamaCpp, self.vLLM, self.inferKit ];
 }
 
++ (NSURLSession *)reachabilitySession
+{
+	@synchronized (NFKRemoteProvider.class) {
+		return NFKRemoteReachabilitySession ?: NFKRemoteProbeSession();
+	}
+}
+
++ (void)setReachabilitySession:(nullable NSURLSession *)reachabilitySession
+{
+	@synchronized (NFKRemoteProvider.class) {
+		NFKRemoteReachabilitySession = reachabilitySession;
+	}
+}
+
 + (nullable NFKPinnedServers *)discoveryPinnedServers
 {
 	@synchronized (NFKRemoteProvider.class) {
@@ -530,7 +545,7 @@ static NSString * const NFKOpenCodeSessionHeader = @"x-opencode-session";
 	NFKRemoteModelCatalog *catalog = [NFKRemoteModelCatalog catalogForProvider:self apiKey:apiKey];
 	catalog.timeout = timeout;
 	if (NFKRemotePinnedSessionForProvider(self) == nil) {
-		catalog.session = NFKRemoteProbeSession();
+		catalog.session = NFKRemoteProvider.reachabilitySession;
 	}
 	return catalog;
 }

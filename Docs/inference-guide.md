@@ -791,7 +791,8 @@ naming one.
 `availableProvidersAmong:timeout:` takes a list of the caller's own, for another port or another
 machine, and probes it concurrently; `firstAvailableProviderAmong:timeout:` probes in order and stops
 at the first reply. `isReachableWithAPIKey:timeout:error:` is the single-address form and the seam the
-rest go through. Every one of them blocks, so the two local calls have completion-handler forms, and a
+rest go through. They send through `reachabilitySession`, an ephemeral session an app replaces with its own for a
+proxy or a URL protocol class. Every one of them blocks, so the two local calls have completion-handler forms, and a
 provider compares by value, which is how a discovered one is recognized as the preset it came from.
 
 **Local runners have a second surface.** The OpenAI-compatible endpoints say nothing about what is

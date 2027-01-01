@@ -131,6 +131,7 @@ static NSUInteger NFKResolverToyAskCount;
 - (void)tearDown
 {
 	[NSURLProtocol unregisterClass:NFKStubHubProtocol.class];
+	NFKRemoteProvider.reachabilitySession = nil;
 	[NSFileManager.defaultManager removeItemAtURL:self.cacheDir error:NULL];
 	[NFKStubHubProtocol reset];
 	NFKResolverToyRefusal = nil;
@@ -661,7 +662,30 @@ static NSUInteger NFKResolverToyAskCount;
 - (NFKRemoteProvider *)serverOfPreset:(NFKRemoteProvider *)preset
 {
 	[NSURLProtocol registerClass:NFKStubHubProtocol.class];
+	// The shared session is the one a registered class serves.
+	NFKRemoteProvider.reachabilitySession = NSURLSession.sharedSession;
 	return [preset providerWithBaseURL:[NSURL URLWithString:@"http://hub.test/v1"]];
+}
+
+- (void)testAServerCheckReachesAClassRegisteredAfterTheFirstCheckThroughAPassedSession
+{
+	NFKRemoteProvider *stub = [NFKRemoteProvider.ollama providerWithBaseURL:[NSURL URLWithString:@"http://hub.test/v1"]];
+	NSURLSession *standard = NFKRemoteProvider.reachabilitySession;
+	XCTAssertNotEqual(standard, NSURLSession.sharedSession);
+	[NSURLProtocol registerClass:NFKStubHubProtocol.class];
+
+	NFKRemoteProvider.reachabilitySession = NSURLSession.sharedSession;
+	XCTAssertTrue([stub isReachableWithAPIKey:nil timeout:2.0 error:NULL]);
+
+	NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+	configuration.protocolClasses = @[ NFKStubHubProtocol.class ];
+	NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration];
+	NFKRemoteProvider.reachabilitySession = session;
+	XCTAssertTrue([stub isReachableWithAPIKey:nil timeout:2.0 error:NULL]);
+
+	NFKRemoteProvider.reachabilitySession = nil;
+	XCTAssertEqual(NFKRemoteProvider.reachabilitySession, standard);
+	[session invalidateAndCancel];
 }
 
 /*! A GGUF repository of two quantizations and a split file. */

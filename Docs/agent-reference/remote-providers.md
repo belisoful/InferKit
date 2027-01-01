@@ -171,7 +171,10 @@ reply, which is one probe when the first address is up; `availableLocalProviders
 the instance seam `isReachableWithAPIKey:timeout:error:`, which is `NFKRemoteModelCatalog`'s
 `isReachableWithError:` with the timeout set, so any HTTP reply counts and a subclass decides what
 available means. The probe sends through `NFKRemoteProbeSession()`, an ephemeral session without a URL cache,
-unless the provider pins a certificate: in a process that replaced itself with `execv`, opening the shared
+unless the provider pins a certificate or an app sets `reachabilitySession`. A class registered with
+`+[NSURLProtocol registerClass:]` serves the shared session alone: measured, an ephemeral session does not reach it
+even when made after the registration, and does with the class in its configuration. The separate session has a
+reason: in a process that replaced itself with `execv`, opening the shared
 session's stores on disk was observed to hold the first requests for about a second. `isReachableWithError:`
 ignores the local cache on any session, so a stored model list never stands in for a stopped server. No key is sent, so a hosted preset answers 401 and reads as reachable; the call is
 aimed at the local ports, where nothing listening is the answer that matters.

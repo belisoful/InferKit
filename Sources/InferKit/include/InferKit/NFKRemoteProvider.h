@@ -416,6 +416,18 @@ typedef NS_ENUM(NSInteger, NFKRemoteAPIStyle) {
 @property (class, nonatomic, readonly) NFKRemoteProvider *inferKit;
 
 /*!
+	@property   reachabilitySession
+	@abstract   The session isReachableWithAPIKey:timeout:error: and the discovery calls send through.
+	@discussion The default is one ephemeral session without a URL cache, so a check opens no cache or
+				cookie file. A session reads its configuration once, when it is made: a proxy or an
+				NSURLProtocol class reaches these checks through a session configured with it, or
+				through NSURLSession's sharedSession for a class registered with registerClass:. Nil
+				restores the default. A provider with a pinned certificate checks through its pinned
+				session whatever is set here. Introduced in InferKit 0.4.0.
+*/
+@property (class, atomic, strong, null_resettable) NSURLSession *reachabilitySession;
+
+/*!
 	@property   discoveryPinnedServers
 	@abstract   The fingerprints automatic pinning remembers, or nil to leave discovered servers
 				unpinned. Defaults to nil.

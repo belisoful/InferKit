@@ -80,6 +80,8 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 - Checking whether a server answers no longer reads a stored reply, which could report a stopped server as running.
   A provider's check also opens no cache or cookie store on disk, which could use up its two seconds.
+- `NFKRemoteProvider.reachabilitySession` sends these checks through an app's own session, for a proxy or a URL protocol
+  class. A class registered with `registerClass:` no longer sees a check unless the app sets the shared session there.
 
 #### The core compiles for the Simulator
 

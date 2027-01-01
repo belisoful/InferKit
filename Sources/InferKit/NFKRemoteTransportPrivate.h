@@ -23,7 +23,7 @@ NSError * _Nullable NFKRemotePinPreflightError(NSURLSession *session, NSURL * _N
 	this session when it is non-nil. */
 NSURLSession * _Nullable NFKRemotePinnedSessionForProvider(NFKRemoteProvider *provider);
 
-/*! The session a reachability probe sends through. It keeps no cache, cookies, or credentials on disk, so opening
+/*! The session a reachability probe sends through by default. It keeps no cache, cookies, or credentials on disk, so opening
 	those stores cannot use up a probe's short timeout. */
 NSURLSession *NFKRemoteProbeSession(void);
 
