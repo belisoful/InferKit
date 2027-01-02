@@ -149,11 +149,21 @@ enum NFKTensorPicture {
     static func blurred(_ x: MLXArray, size: Int, deviation: Double) -> MLXArray {
         guard size > 1 else { return x }
         let reach = size / 2
-        let bell = (-reach ... reach).map { Foundation.exp(-0.5 * Foundation.pow(Double($0) / deviation, 2)) }
-        let total = bell.reduce(0, +), taps = bell.map { Float($0 / total) }
+        var bell: [Double] = []
+        for offset in -reach ... reach {
+            let distance: Double = Double(offset) / deviation
+            bell.append(Foundation.exp(-0.5 * Foundation.pow(distance, 2)))
+        }
+        let total: Double = bell.reduce(0, +)
+        let taps: [Float] = bell.map { Float($0 / total) }
         func padded(_ x: MLXArray, axis: Int) -> MLXArray {
             let last = x.dim(axis) - 1
-            return x.take(MLXArray((-reach ... last + reach).map { Int32($0 < 0 ? -$0 : $0 > last ? 2 * last - $0 : $0) }), axis: axis)
+            var places: [Int32] = []
+            for place in -reach ... last + reach {
+                let mirrored: Int = place > last ? 2 * last - place : abs(place)
+                places.append(Int32(mirrored))
+            }
+            return x.take(MLXArray(places), axis: axis)
         }
         return filtered(padded(filtered(padded(x, axis: 1), taps, axis: 1), axis: 2), taps, axis: 2)
     }
