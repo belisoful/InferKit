@@ -417,6 +417,7 @@ transfer, AdaIN) lists nothing for it.
 | hFT-Transformer | sony/hFT-Transformer 226992b `training/m_training.py`: Adam 1e-4, no decay, dropout 0.1; the trainer parses `-clip` and never applies it | the plateau schedule, which needs a validation set; the batch of 8, where the recipe steps on the batch `examples` returns |
 | MarbleNet VAD | the release's `model_config.yaml` under NeMo 3.0: SGD 0.01, momentum 0.9, decay 0.001 added to the gradient, no clip; `PolynomialHoldDecayAnnealing` (5% warm-up, 15% hold, power 2) | — |
 | FastSpeech2 | espnet/espnet f47519e `egs2/jvs/tts1/conf/tuning/finetune_fastspeech2.yaml`: Adam at 0.1 under Noam's schedule for a width of 384 and a warm-up of 4,000 updates, 8 batches an update, clip 1 | the forced aligner and WORLD's pitch tracker, whose output the caller brings; the release's dropout, off until `net.dropout` is set |
+| Granite Speech | ibm-granite/granite-speech-models 19d8590 `notebooks/fine_tuning_granite_speech.ipynb`: AdamW 3e-5, no decay, clip 1, a warm-up over a fifth of the run and a linear fall to zero | the 32 examples an update averages, which `accumulationSteps` sets; the notebook's own instruction, where an example takes the prompt the backend writes |
 | GTCRN | none published; a bias-corrected Adam at 1e-3, no clip, a constant rate, each this package's choice | — |
 | NU-Wave 2 | `hparameter.yaml`: Adam 2e-4, betas 0.9 / 0.99, epsilon 1e-9, no clip, a constant rate | the random Chebyshev type I pre-filter on the narrow-band copy; `trainingPair` band-limits with the package's windowed-sinc resampler |
 | Conv-TasNet | asteroid's Libri2Mix recipe: Adam 1e-3, clip 5 | the halve-on-plateau schedule and early stopping, which need a validation set; the recipe holds the rate |
@@ -450,8 +451,8 @@ counts below are the ledger's, over its 191 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 115 |
-| `trainable`, no recipe yet | 11 |
+| `ships` | 116 |
+| `trainable`, no recipe yet | 10 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 22 |

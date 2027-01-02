@@ -905,6 +905,11 @@ The figures have three limits:
 - ``NFKMLXSAM3Trainable``
 - ``NFKMLXCosmosTokenizerObjective``
 - ``NFKMLXCosmosTokenizerTrainable``
+- ``NFKMLXGraniteSpeechExampleReader``
+- ``NFKMLXGraniteSpeechTrainingExample``
+- ``NFKMLXGraniteSpeechTrainable``
+- ``NFKMLXGraniteSpeechFineTuning``
+- ``NFKMLXGraniteSpeechFineTuneOptions``
 - ``NFKMLXQwen3VLNet``
 - ``NFKMLXQwen3VLTrainingExample``
 - ``NFKMLXQwen3VLTrainable``

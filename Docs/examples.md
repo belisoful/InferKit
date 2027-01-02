@@ -6553,6 +6553,47 @@ try NFKMLXWeights.save(net, to: tuned)
 `spectrogram` pads or trims to the 30-second window Whisper is trained on. That is not a detail: it was
 the single biggest accuracy factor when this model was brought to reference parity.
 
+### Teaching Granite Speech your own recordings
+
+Granite Speech fine-tunes by the notebook its authors publish: the projector between the encoder and the
+decoder trains, and so does the audio adapter the release ships on the decoder. The reader turns a clip and
+its transcript into an example under the prompt the backend asks with.
+
+```swift
+let net = try NFKMLXGraniteSpeech.network(directoryURL: graniteRelease, precision: .checkpoint)
+let reader = try NFKMLXGraniteSpeechExampleReader(net: net, directoryURL: graniteRelease)
+let examples = try mySet.map { try reader.example(samples: $0.samples, sampleRate: 16_000, transcript: $0.text) }
+
+try NFKMLXGraniteSpeech.fineTune(net, examples: { examples[$0 % examples.count] }, steps: 500,
+                                 accumulationSteps: NFKMLXGraniteSpeech.referenceAccumulationSteps, precision: .bfloat16)
+try NFKMLXGraniteSpeech.save(net, toDirectoryURL: tuned, release: graniteRelease)
+let transcriber = try NFKMLXGraniteSpeech.backend(directoryURL: tuned)
+```
+
+From Objective-C, one call loads the release, trains, and writes the directory. A clip is an `NFKAudioAsset`
+or WAV data:
+
+<!-- objc-check: given NSArray *clips; NSArray<NSString *> *transcripts; NSURL *tunedDirectory; -->
+```objc
+NFKMLXGraniteSpeechFineTuneOptions *options = [[NFKMLXGraniteSpeechFineTuneOptions alloc] init];
+options.steps = 500;
+options.accumulationSteps = NFKMLXGraniteSpeech.referenceAccumulationSteps;
+options.trainsInHalfPrecision = YES;
+NSArray<NSNumber *> *losses = [NFKMLXGraniteSpeechFineTuning fineTuneWithDirectoryURL:releaseDirectory
+                                                                               audio:clips
+                                                                         transcripts:transcripts
+                                                                             options:options
+                                                                  outputDirectoryURL:tunedDirectory
+                                                                               error:&error];
+id<NFKInferenceBackend> tuned = [NFKMLXGraniteSpeech graniteSpeechBackendWithDirectoryURL:tunedDirectory error:&error];
+```
+
+- The transcript is scored through its end; the prompt and the clip are not.
+- Write transcripts the way the model is to write them. The authors' notebook lowercases its set's.
+- An `instruction` other than the backend's default has to be asked again at inference, under `NFKInputPrompt`.
+- `trainable: .projector` (`trainsProjectorAlone` in Objective-C) leaves the audio adapter as released.
+- The result is a whole release directory, the size of the original.
+
 ### Fine-tuning a speech denoiser on your own recordings
 
 GTCRN is 48.2K parameters, so every weight trains on a device. Pair each noisy recording with the same

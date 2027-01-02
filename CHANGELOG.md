@@ -690,6 +690,22 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Granite Speech fine-tunes on your own recordings
+
+- `NFKMLXGraniteSpeech.fineTune` trains the 3.3-2b by the notebook its authors publish: the projector and the
+  release's own audio adapter, AdamW at 3e-5, a warm-up over a fifth of the updates, and a linear fall to zero.
+  `NFKMLXGraniteSpeechTrainable.projector` trains the projector alone.
+- `network(directoryURL:precision:)` loads a release with its audio adapter held beside the decoder's weights,
+  where a run trains it. `backend(directoryURL:precision:)` folds it in, as before.
+- `NFKMLXGraniteSpeechExampleReader` builds an example from a clip and its transcript, with the release's
+  tokenizer and the prompt the backend writes.
+- `save(_:toDirectoryURL:release:)` writes a release directory with the adapter in its own files, which
+  `backend(directoryURL:precision:)` loads.
+- A network loaded at `.checkpoint` trains over the release's bfloat16 weights and keeps what trains in float32.
+- Objective-C runs the whole sequence through `NFKMLXGraniteSpeechFineTuning` and
+  `NFKMLXGraniteSpeechFineTuneOptions`.
+- The encoder and projector configurations hold the release's dropout rates, which act in training alone.
+
 #### Qwen3-VL fine-tunes on your own images and conversations
 
 - `NFKMLXQwen3VL.fineTune` trains the 2B and the 4B by their authors' training code: LoRA at rank 8 and alpha

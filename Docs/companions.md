@@ -1261,7 +1261,8 @@ models.
   (`graniteSpeechBackendWithDirectoryURL:error:`) reads `NFKInputAudio` and an instruction under
   `NFKInputPrompt`. At reference parity against transformers' `GraniteSpeechForConditionalGeneration`:
   the released 2b matches by shape across all 937 base tensors and reproduces the float32 logits and
-  greedy continuation, and the backend transcribes the validation clip.
+  greedy continuation, and the backend transcribes the validation clip. `fineTune` trains the projector
+  and the audio adapter on your own recordings by the authors' notebook.
 - **`NFKMLXVoxtral`** — Voxtral-Mini 3B (Mistral, Apache-2.0), a second speech language model: the
   Whisper large-v3 encoder (reused), a two-linear projector, and a Llama decoder (reused).
   `NFKMLXVoxtral.backend(directoryURL:)` (`voxtralBackendWithDirectoryURL:error:`) reads `NFKInputAudio`
@@ -1303,7 +1304,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred fifteen models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred sixteen models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

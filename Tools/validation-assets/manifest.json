@@ -7226,6 +7226,7 @@
         "granite_hybrid_real",
         "granite_speech",
         "granite_speech_real",
+        "granite_speech_loss",
         "voxtral",
         "voxtral_real",
         "nuwave2_loss",
@@ -9121,6 +9122,12 @@
       "record": "reference/qwen3vl-loss.safetensors",
       "environment": "llm",
       "command": "qwen3vl_loss --checkpoint $IK_VAL_QWEN3_VL"
+    },
+    {
+      "key": "IK_PARITY_GRANITE_SPEECH_LOSS",
+      "record": "reference/granite-speech-loss.safetensors",
+      "environment": "llm",
+      "command": "granite_speech_loss --checkpoint $IK_VAL_GRANITE_SPEECH"
     },
     {
       "key": "IK_PARITY_SD_LORA_LOSS",

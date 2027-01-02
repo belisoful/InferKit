@@ -14,15 +14,15 @@ import MLX
 enum NFKMLXReleaseCopy {
 
     /// Copies every file of `release` that is not weights (its configuration, tokenizer, template, and
-    /// processor settings) into `directory`, replacing a file already there.
-    static func describe(_ directory: URL, as release: URL) throws {
+    /// processor settings) into `directory`, replacing a file already there. `omitted` names files to leave out.
+    static func describe(_ directory: URL, as release: URL, omitting omitted: Set<String> = []) throws {
         let manager = FileManager.default
         let weights: Set<String> = ["safetensors", "bin", "pth", "pt"]
         for name in try manager.contentsOfDirectory(atPath: release.path) {
             let source = release.appendingPathComponent(name)
             var isDirectory: ObjCBool = false
             guard manager.fileExists(atPath: source.path, isDirectory: &isDirectory), !isDirectory.boolValue,
-                  !weights.contains(source.pathExtension), name != "model.safetensors.index.json" else { continue }
+                  !weights.contains(source.pathExtension), name != "model.safetensors.index.json", !omitted.contains(name) else { continue }
             try NFKMLXSaveDirectory.copyFile(at: source, to: directory.appendingPathComponent(name))
         }
     }

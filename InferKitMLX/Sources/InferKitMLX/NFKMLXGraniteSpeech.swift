@@ -40,11 +40,15 @@ public struct NFKMLXGraniteSpeechEncoderConfiguration: Sendable {
     public var convolutionKernel: Int
     public var contextSize: Int
     public var maxPositionEmbeddings: Int
+    /// The dropout after each feed-forward, attention, and convolution while the encoder trains, which a
+    /// release's `config.json` states (0.1 for Granite Speech 3.3). Introduced in InferKit 0.4.0.
+    public var dropout: Float
 
     public init(inputDim: Int = 160, hiddenDim: Int = 1024, outputDim: Int = 256,
                 layerCount: Int = 16, headCount: Int = 8, headDimensions: Int = 128,
                 feedForwardMultiplier: Int = 4, convolutionExpansionFactor: Int = 2,
-                convolutionKernel: Int = 15, contextSize: Int = 200, maxPositionEmbeddings: Int = 512) {
+                convolutionKernel: Int = 15, contextSize: Int = 200, maxPositionEmbeddings: Int = 512,
+                dropout: Float = 0) {
         self.inputDim = inputDim
         self.hiddenDim = hiddenDim
         self.outputDim = outputDim
@@ -56,6 +60,7 @@ public struct NFKMLXGraniteSpeechEncoderConfiguration: Sendable {
         self.convolutionKernel = convolutionKernel
         self.contextSize = contextSize
         self.maxPositionEmbeddings = maxPositionEmbeddings
+        self.dropout = dropout
     }
 }
 
@@ -72,6 +77,11 @@ public struct NFKMLXGraniteSpeechProjectorConfiguration: Sendable {
     public var crossAttentionFrequency: Int
     public var windowSize: Int
     public var downsampleRate: Int
+    /// The dropout on the queries and after each dense output, and on the attention probabilities, while the
+    /// projector trains. A release's `config.json` states both (0.1 for Granite Speech 3.3). Introduced in
+    /// InferKit 0.4.0.
+    public var hiddenDropout: Float
+    public var attentionDropout: Float
 
     /// One query per `downsampleRate` frames of a window.
     public var queryCount: Int { windowSize / downsampleRate }
@@ -79,7 +89,7 @@ public struct NFKMLXGraniteSpeechProjectorConfiguration: Sendable {
     public init(hiddenSize: Int = 1024, layerCount: Int = 2, headCount: Int = 16,
                 intermediateSize: Int = 4096, encoderHiddenSize: Int = 1024,
                 layerNormEpsilon: Float = 1e-12, crossAttentionFrequency: Int = 2,
-                windowSize: Int = 15, downsampleRate: Int = 5) {
+                windowSize: Int = 15, downsampleRate: Int = 5, hiddenDropout: Float = 0, attentionDropout: Float = 0) {
         self.hiddenSize = hiddenSize
         self.layerCount = layerCount
         self.headCount = headCount
@@ -89,6 +99,8 @@ public struct NFKMLXGraniteSpeechProjectorConfiguration: Sendable {
         self.crossAttentionFrequency = crossAttentionFrequency
         self.windowSize = windowSize
         self.downsampleRate = downsampleRate
+        self.hiddenDropout = hiddenDropout
+        self.attentionDropout = attentionDropout
     }
 }
 
@@ -99,8 +111,10 @@ final class NFKGraniteSpeechConformerFeedForward: Module, UnaryLayer {
     @ModuleInfo(key: "pre_norm") var preNorm: LayerNorm
     @ModuleInfo(key: "up_proj") var upProjection: Linear
     @ModuleInfo(key: "down_proj") var downProjection: Linear
+    let dropout: Float
 
     init(_ config: NFKMLXGraniteSpeechEncoderConfiguration) {
+        dropout = config.dropout
         _preNorm.wrappedValue = NFKLayerNorm(dimensions: config.hiddenDim)
         _upProjection.wrappedValue = NFKTrainingLinear(config.hiddenDim, config.hiddenDim * config.feedForwardMultiplier)
         _downProjection.wrappedValue = NFKTrainingLinear(config.hiddenDim * config.feedForwardMultiplier, config.hiddenDim)
@@ -108,7 +122,8 @@ final class NFKGraniteSpeechConformerFeedForward: Module, UnaryLayer {
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        downProjection(NFKReferenceRounding.silu(upProjection(preNorm(x))))
+        let h = NFKDropout.apply(NFKReferenceRounding.silu(upProjection(preNorm(x))), rate: dropout, active: training)
+        return NFKDropout.apply(downProjection(h), rate: dropout, active: training)
     }
 }
 
@@ -127,8 +142,10 @@ final class NFKGraniteSpeechConformerAttention: Module {
     let contextSize: Int
     let maxPositionEmbeddings: Int
     let scale: Float
+    let dropout: Float
 
     init(_ config: NFKMLXGraniteSpeechEncoderConfiguration) {
+        dropout = config.dropout
         headCount = config.headCount
         headDimensions = config.headDimensions
         contextSize = config.contextSize
@@ -217,7 +234,7 @@ final class NFKGraniteSpeechConformerAttention: Module {
             out = matmul(softmax(bias, axis: -1, precise: true), v)
         }
         out = out.transposed(0, 1, 3, 2, 4).reshaped([batch, padded, headCount * headDimensions])
-        return toOut(out[0..., 0 ..< numFeatures, 0...])
+        return NFKDropout.apply(toOut(out[0..., 0 ..< numFeatures, 0...]), rate: dropout, active: training)
     }
 }
 
@@ -245,8 +262,10 @@ final class NFKGraniteSpeechConformerConvolution: Module, UnaryLayer {
     @ModuleInfo(key: "down_conv") var downConvolution: Conv1d
     let leftPad: Int
     let rightPad: Int
+    let dropout: Float
 
     init(_ config: NFKMLXGraniteSpeechEncoderConfiguration) {
+        dropout = config.dropout
         let inner = config.hiddenDim * config.convolutionExpansionFactor
         let kernel = config.convolutionKernel
         leftPad = kernel / 2
@@ -269,7 +288,7 @@ final class NFKGraniteSpeechConformerConvolution: Module, UnaryLayer {
         h = padded(h, widths: [.init((0, 0)), .init((leftPad, rightPad)), .init((0, 0))])
         h = depthConvolution(h)                                              // [B, L, inner]
         h = NFKReferenceRounding.silu(batchNorm(h))
-        return downConvolution(h)                                            // [B, L, hidden]
+        return NFKDropout.apply(downConvolution(h), rate: dropout, active: training)   // [B, L, hidden]
     }
 }
 
@@ -343,8 +362,10 @@ final class NFKGraniteSpeechQFormerMHA: Module {
     let headCount: Int
     let headDimensions: Int
     let scale: Float
+    let dropout: Float
 
     init(_ config: NFKMLXGraniteSpeechProjectorConfiguration, isCrossAttention: Bool) {
+        dropout = config.attentionDropout
         headCount = config.headCount
         headDimensions = config.hiddenSize / config.headCount
         scale = 1.0 / Float(headDimensions).squareRoot()
@@ -368,7 +389,8 @@ final class NFKGraniteSpeechQFormerMHA: Module {
             ? NFKReferenceRounding.divided(matmul(q, k.swappedAxes(-1, -2)), by: Float(headDimensions).squareRoot())
             : matmul(q, k.swappedAxes(-1, -2)) * scale
         let weights = NFKReferenceRounding.halfSoftmax(scores, fast: softmax(scores, axis: -1, precise: true))
-        return matmul(weights, v).transposed(0, 2, 1, 3).reshaped([batch, queryLength, headCount * headDimensions])
+        return matmul(NFKDropout.apply(weights, rate: dropout, active: training), v)
+            .transposed(0, 2, 1, 3).reshaped([batch, queryLength, headCount * headDimensions])
     }
 }
 
@@ -376,15 +398,17 @@ final class NFKGraniteSpeechQFormerMHA: Module {
 final class NFKGraniteSpeechQFormerSelfOutput: Module {
     @ModuleInfo(key: "dense") var dense: Linear
     @ModuleInfo(key: "LayerNorm") var norm: LayerNorm
+    let dropout: Float
 
     init(_ config: NFKMLXGraniteSpeechProjectorConfiguration) {
+        dropout = config.hiddenDropout
         _dense.wrappedValue = NFKTrainingLinear(config.hiddenSize, config.hiddenSize)
         _norm.wrappedValue = NFKLayerNorm(dimensions: config.hiddenSize, eps: config.layerNormEpsilon)
         super.init()
     }
 
     func callAsFunction(_ hidden: MLXArray, residual: MLXArray) -> MLXArray {
-        norm(dense(hidden) + residual)
+        norm(NFKDropout.apply(dense(hidden), rate: dropout, active: training) + residual)
     }
 }
 
@@ -420,15 +444,17 @@ final class NFKGraniteSpeechQFormerIntermediate: Module {
 final class NFKGraniteSpeechQFormerOutput: Module {
     @ModuleInfo(key: "dense") var dense: Linear
     @ModuleInfo(key: "LayerNorm") var norm: LayerNorm
+    let dropout: Float
 
     init(_ config: NFKMLXGraniteSpeechProjectorConfiguration) {
+        dropout = config.hiddenDropout
         _dense.wrappedValue = NFKTrainingLinear(config.intermediateSize, config.hiddenSize)
         _norm.wrappedValue = NFKLayerNorm(dimensions: config.hiddenSize, eps: config.layerNormEpsilon)
         super.init()
     }
 
     func callAsFunction(_ hidden: MLXArray, residual: MLXArray) -> MLXArray {
-        norm(dense(hidden) + residual)
+        norm(NFKDropout.apply(dense(hidden), rate: dropout, active: training) + residual)
     }
 }
 
@@ -474,15 +500,17 @@ final class NFKGraniteSpeechQFormerEncoder: Module {
 final class NFKGraniteSpeechQFormer: Module {
     @ModuleInfo(key: "layernorm") var layerNorm: LayerNorm
     @ModuleInfo(key: "encoder") var encoder: NFKGraniteSpeechQFormerEncoder
+    let dropout: Float
 
     init(_ config: NFKMLXGraniteSpeechProjectorConfiguration) {
+        dropout = config.hiddenDropout
         _layerNorm.wrappedValue = NFKLayerNorm(dimensions: config.hiddenSize, eps: config.layerNormEpsilon)
         _encoder.wrappedValue = NFKGraniteSpeechQFormerEncoder(config)
         super.init()
     }
 
     func callAsFunction(_ queries: MLXArray, context: MLXArray) -> MLXArray {
-        var h = layerNorm(queries)
+        var h = NFKDropout.apply(layerNorm(queries), rate: dropout, active: training)
         for layer in encoder.layer { h = layer(h, context: context) }
         return h
     }
@@ -849,14 +877,16 @@ public final class NFKMLXGraniteSpeech: NSObject {
             feedForwardMultiplier: intIn(ec, "feedforward_mult", 4),
             convolutionExpansionFactor: intIn(ec, "conv_expansion_factor", 2),
             convolutionKernel: intIn(ec, "conv_kernel_size", 15), contextSize: intIn(ec, "context_size", 200),
-            maxPositionEmbeddings: intIn(ec, "max_pos_emb", 512))
+            maxPositionEmbeddings: intIn(ec, "max_pos_emb", 512), dropout: floatIn(ec, "dropout", 0.1))
         let projector = NFKMLXGraniteSpeechProjectorConfiguration(
             hiddenSize: intIn(pc, "hidden_size", 1024), layerCount: intIn(pc, "num_hidden_layers", 2),
             headCount: intIn(pc, "num_attention_heads", 16), intermediateSize: intIn(pc, "intermediate_size", 4096),
             encoderHiddenSize: intIn(pc, "encoder_hidden_size", 1024),
             layerNormEpsilon: floatIn(pc, "layer_norm_eps", 1e-12),
             crossAttentionFrequency: intIn(pc, "cross_attention_frequency", 2),
-            windowSize: intIn(json, "window_size", 15), downsampleRate: intIn(json, "downsample_rate", 5))
+            windowSize: intIn(json, "window_size", 15), downsampleRate: intIn(json, "downsample_rate", 5),
+            hiddenDropout: floatIn(pc, "hidden_dropout_prob", 0.1),
+            attentionDropout: floatIn(pc, "attention_probs_dropout_prob", 0.1))
         let heads = intIn(tc, "num_attention_heads", 32)
         let text = NFKMLXGraniteTextConfiguration(
             hiddenSize: intIn(tc, "hidden_size", 2048), layerCount: intIn(tc, "num_hidden_layers", 40),

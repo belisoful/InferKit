@@ -377,6 +377,13 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   difference in the Conformer's pointwise up-convolution spreads across its frame through the
   pointwise down-convolution, and the decoder amplifies about tenfold per layer from layer 1, so
   the isolated check runs on sub-pieces (`IK_PROBE_ENCODER=1`, `IK_PROBE_LAYERS`).
+  Customization: `NFKMLXGraniteSpeech.fineTune` (`NFKMLXGraniteSpeechTraining.swift`), the step of
+  ibm-granite/granite-speech-models' `notebooks/fine_tuning_granite_speech.ipynb` at 19d8590: the projector and the release's own
+  audio adapter, scored on the transcript with the prompt masked.
+  - `run_reference.py granite_speech_loss` (`IK_PARITY_GRANITE_SPEECH_LOSS`, `llm` env) reads the release directory for its
+    processor. The release has no `processor_config.json`, and a saved error page under that name stops transformers.
+  - The released 3.3-2b, its weights in bfloat16, takes 0.95 s a step on an M1 Max over 114 tokens and peaks at 7.2 GB. Twenty
+    steps at 3e-4 teach it a transcript of its own, and the saved directory's backend gives it.
 - `NFKMLXVoxtral` / `NFKMLXVoxtralNet` / `NFKMLXVoxtralBackend` (`@objc`) — **Voxtral-Mini 3B**
   (`VoxtralForConditionalGeneration`, Mistral, Apache-2.0), a second speech language model, built almost
   entirely from parts already at parity. Its audio encoder is the **Whisper large-v3 encoder reused

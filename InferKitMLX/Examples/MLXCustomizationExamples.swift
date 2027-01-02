@@ -270,6 +270,31 @@ final class MLXCustomizationExamples: XCTestCase {
         }
     }
 
+    // Docs/examples.md: Teaching Granite Speech your own recordings
+    func testExampleTeachingGraniteSpeechOwnRecordings() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A tiny network stands in for a release; an example is the clip's features, the ids with one audio
+        // token for each position the clip fills, and the ids to score.
+        let encoder = NFKMLXGraniteSpeechEncoderConfiguration(
+            inputDim: 160, hiddenDim: 32, outputDim: 24, layerCount: 2, headCount: 2, headDimensions: 16,
+            contextSize: 8, maxPositionEmbeddings: 16, dropout: 0.1)
+        let projector = NFKMLXGraniteSpeechProjectorConfiguration(
+            hiddenSize: 32, layerCount: 1, headCount: 2, intermediateSize: 64, encoderHiddenSize: 32,
+            windowSize: 4, downsampleRate: 2, hiddenDropout: 0.1, attentionDropout: 0.1)
+        let text = NFKMLXGraniteTextConfiguration(
+            hiddenSize: 32, layerCount: 2, headCount: 4, keyValueHeadCount: 2, headDimensions: 8, intermediateSize: 48,
+            vocabularySize: 40)
+        let tiny = NFKMLXGraniteSpeechNet(encoder: encoder, projector: projector, text: text, audioTokenId: 39)
+        let transcript = [21, 8, 30, 0]
+        let example = NFKMLXGraniteSpeechTrainingExample(
+            features: MLXRandom.normal([8, 160]), inputIds: [Int](repeating: 39, count: 4) + transcript,
+            labels: [Int32](repeating: NFKMLXCausalLanguageObjective.ignoredLabel, count: 4) + transcript.map(Int32.init))
+        let history = try NFKMLXGraniteSpeech.fineTune(tiny, examples: { _ in example }, trainable: .projector, steps: 2)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertTrue(history.allSatisfy(\.isFinite))
+    }
+
     // Docs/examples.md: Teaching Qwen3-VL your own images and conversations
     func testExampleTeachingQwen3VLOwnConversations() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

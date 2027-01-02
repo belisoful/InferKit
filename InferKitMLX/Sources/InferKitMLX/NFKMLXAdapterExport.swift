@@ -22,12 +22,14 @@ enum NFKMLXAdapterExport {
     ///
     /// - Parameters:
     ///   - baseModel: the repository PEFT reads the base model from, or nil to leave the caller to name it.
+    ///   - prefix: what a stored name starts with. PEFT's own save writes `base_model.model.`; a release whose
+    ///     transformers model loads its adapter itself stores the bare path.
     ///   - storedName: a layer's path in `model` as the published implementation's module path.
     ///
     /// - Throws: `NFKMLXError.checkpointNotWritable` when the model holds no adapter, or holds adapters of
     ///   different ranks or scales, which one `r` and `lora_alpha` do not state.
     static func write(adaptersOf model: Module, to directory: URL, baseModel: String?,
-                      storedName: (String) -> String) throws {
+                      prefix: String = "base_model.model.", storedName: (String) -> String) throws {
         var arrays = [String: MLXArray]()
         var targets = Set<String>()
         var settings: (rank: Int, scale: Float, dropout: Float)?
@@ -41,8 +43,8 @@ enum NFKMLXAdapterExport {
             settings = (rank, adapter.scale, dropout ?? 0)
             let stored = storedName(path)
             targets.insert(String(stored.split(separator: ".").last ?? ""))
-            arrays["base_model.model.\(stored).lora_A.weight"] = adapter.loraA.transposed().asType(.float32)
-            arrays["base_model.model.\(stored).lora_B.weight"] = adapter.loraB.transposed().asType(.float32)
+            arrays["\(prefix)\(stored).lora_A.weight"] = adapter.loraA.transposed().asType(.float32)
+            arrays["\(prefix)\(stored).lora_B.weight"] = adapter.loraB.transposed().asType(.float32)
         }
         guard let settings else {
             throw NFKMLXError.checkpointNotWritable("the network holds no LoRA adapter to write")

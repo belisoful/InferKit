@@ -2683,6 +2683,22 @@
 	XCTAssertTrue([NFKMLXModelRegistry respondsToSelector:@selector(backendNamed:weightsURL:options:error:)]);
 }
 
+// Docs/examples.md: Teaching Granite Speech your own recordings. The fine-tune's settings, its entry, and the
+// factory that loads the release it writes; a run reads a release, which the Swift tests cover.
+- (void)testGraniteSpeechFineTuneReachesObjectiveC
+{
+	NFKMLXGraniteSpeechFineTuneOptions *options = [[NFKMLXGraniteSpeechFineTuneOptions alloc] init];
+	XCTAssertEqualWithAccuracy(options.learningRate, NFKMLXGraniteSpeech.referenceLearningRate, 1e-12);
+	XCTAssertEqualWithAccuracy(options.warmupRatio, 0.2, 1e-12);
+	XCTAssertFalse(options.trainsProjectorAlone);
+	XCTAssertNil(options.instruction);
+	options.accumulationSteps = NFKMLXGraniteSpeech.referenceAccumulationSteps;
+	XCTAssertEqual(options.accumulationSteps, 32);
+	XCTAssertTrue([NFKMLXGraniteSpeechFineTuning respondsToSelector:
+	               @selector(fineTuneWithDirectoryURL:audio:transcripts:options:outputDirectoryURL:error:)]);
+	XCTAssertTrue([NFKMLXGraniteSpeech respondsToSelector:@selector(graniteSpeechBackendWithDirectoryURL:error:)]);
+}
+
 // Docs/examples.md: Teaching Marigold your own depth, and Teaching the ×4 upscaler your own pictures. The settings and the
 // entries; a run reads a release, which the Swift tests cover.
 - (void)testLatentDiffusionFineTunesReachObjectiveC
