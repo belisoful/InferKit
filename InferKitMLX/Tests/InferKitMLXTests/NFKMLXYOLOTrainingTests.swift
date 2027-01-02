@@ -198,21 +198,27 @@ final class NFKMLXYOLOTrainingTests: XCTestCase {
         XCTAssertEqual(abs(weight(1) - (frozenStart + 5)).max().item(Float.self), 0, "a frozen weight is not averaged")
     }
 
-    /// On the CPU, whose steps repeat exactly. The second run groups its batches as ultralytics does, which takes the
-    /// trainer's other loop.
+    /// On the CPU, whose steps repeat exactly. The second run adds up two batches an update, as ultralytics groups them,
+    /// which takes the trainer's other loop. It stops after its first update and resumes into a whole group.
     func testAResumedRunContinuesItsAverage() throws {
         try requireMLXRuntime()
         let item = batch()
         eval(item.images)
+        var wholeRuns = [[Float]]()
         try Device.withDefaultDevice(.cpu) {
-            for nominal in [nil, 2] {
+            for nominal in [nil, 4] {
+                var histories = [[Float]]()
                 try assertAResumedRunContinuesTheDraws("yolo \(nominal ?? 0)", uncarried: .refuses, network: {
                     seededNetwork { NFKMLXYOLONet(.tiny) }
                 }) { net, checkpoint, observer in
-                    try NFKMLXYOLO.fineTune(net, examples: { _ in item }, steps: 4, stepsPerEpoch: 4, nominalBatchSize: nominal,
-                                            checkpoint: checkpoint, observer: observer)
+                    histories.append(try NFKMLXYOLO.fineTune(
+                        net, examples: { _ in item }, steps: 4, stepsPerEpoch: 4, nominalBatchSize: nominal,
+                        checkpoint: checkpoint, observer: observer))
+                    return histories[histories.count - 1]
                 }
+                wholeRuns.append(try XCTUnwrap(histories.first))
             }
         }
+        XCTAssertNotEqual(wholeRuns[0], wholeRuns[1], "the second run updates half as often")
     }
 }
