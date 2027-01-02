@@ -374,12 +374,13 @@ extension NFKMLXMODNet {
                     earlier.train(false)
                     eval(earlier.parameters())
                 }
+                // Before the loss, since a half-precision step casts the statistics by the mode it starts in.
+                net.holdNormalizationStatistics()
                 let held = earlier.branches(pictures)
                 eval(held.detail, held.matte)
                 return [pictures, held.detail, held.matte]
             },
             loss: { net, arrays in
-                net.holdNormalizationStatistics()
                 let terms = objective.terms(prediction: net.branches(arrays[0]), earlier: (arrays[1], arrays[2]))
                 return terms.semantic + terms.detail
             },
