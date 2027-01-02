@@ -249,17 +249,20 @@ enum NFKSuperResolutionRecipe {
             return [small, large]
         }
         let first = try read(0)
-        var average: NFKMLXModelWeightAverage?
+        func freeze() {
+            net.unfreeze()
+            if trainable == .reconstruction {
+                net.freeze()
+                net.thawReconstruction()
+            }
+        }
+        // The average tracks what trains, so the freezing is in place before it is built.
+        freeze()
+        let average = averageDecay > 0 ? NFKMLXModelWeightAverage(trainableParametersOf: net, decay: averageDecay) : nil
         let losses = try NFKMLXFineTune.run(
             net,
-            freezing: {
-                net.unfreeze()
-                if trainable == .reconstruction {
-                    net.freeze()
-                    net.thawReconstruction()
-                }
-                average = averageDecay > 0 ? NFKMLXModelWeightAverage(trainableParametersOf: net, decay: averageDecay) : nil
-            },
+            carrying: average.map { [$0.carried] } ?? [],
+            freezing: freeze,
             optimizer: optimizer,
             reference: { NFKMLXAdam(learningRate: learningRate, betas: betas) },
             referenceSchedule: { schedule(steps: steps, halvings: halvings) },
@@ -274,12 +277,7 @@ enum NFKSuperResolutionRecipe {
             },
             clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps, precision: precision,
             learningRateSchedule: learningRateSchedule, checkpoint: checkpoint, seed: seed,
-            observer: { step in
-                if step.updated {
-                    average?.update(from: net)
-                }
-                return observer?(step) ?? true
-            })
+            observer: observer)
         average?.apply(to: net)
         return losses
     }

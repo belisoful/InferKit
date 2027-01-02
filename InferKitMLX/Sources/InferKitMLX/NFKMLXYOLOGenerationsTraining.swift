@@ -99,11 +99,12 @@ extension NFKMLXYOLOGenerations {
         checkpoint: NFKMLXTrainingCheckpoint? = nil,
         observer: NFKMLXTrainer.Observer? = nil
     ) throws -> [Float] {
-        var average = averagesWeights ? NFKMLXModelWeightAverage(net) : nil
+        let average = averagesWeights ? NFKMLXModelWeightAverage(net) : nil
         let perEpoch = max(stepsPerEpoch, 1)
         let epochs = (steps + perEpoch - 1) / perEpoch
         let history = try NFKMLXFineTune.run(
             net,
+            carrying: average.map { [$0.carried] } ?? [],
             freezing: {
                 switch trainable {
                 case .everything:
@@ -152,10 +153,7 @@ extension NFKMLXYOLOGenerations {
             clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps,
             learningRateSchedule: learningRateSchedule,
             checkpoint: checkpoint,
-            observer: { step in
-                average?.update(from: net)
-                return observer?(step) ?? true
-            })
+            observer: observer)
         average?.apply(to: net)
         return history
     }

@@ -322,4 +322,19 @@ final class NFKMLXRTDetrTrainingTests: XCTestCase {
         XCTAssertEqual(try NFKMLXRTDetr.classCount(in: url), 3)
         XCTAssertTrue(try NFKMLXRTDetr.backend(variant: .r18vd, weightsURL: url, labels: ["a", "b", "c"]).isReady)
     }
+
+    /// On the CPU, whose steps repeat exactly, and without the denoising queries, whose noise MLX's global state draws.
+    func testAResumedRunContinuesItsAverage() throws {
+        try requireMLXRuntime()
+        let item = batch()
+        eval(item.images)
+        try Device.withDefaultDevice(.cpu) {
+            try assertAResumedRunContinuesTheDraws("rt-detr", uncarried: .refuses, network: {
+                seededNetwork { network() }
+            }) { net, checkpoint, observer in
+                try NFKMLXRTDetr.fineTune(net, variant: .r50vd, examples: { _ in item }, steps: 4,
+                                          checkpoint: checkpoint, observer: observer)
+            }
+        }
+    }
 }

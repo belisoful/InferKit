@@ -543,6 +543,24 @@ final class NFKMLXRVMTrainingTests: XCTestCase {
         XCTAssertNotNil(try NFKMLXRVM.backend(weightsURL: file).runInference(for: request).output(forKey: NFKOutputMask))
     }
 
+    /// On the CPU, whose steps repeat exactly. The matting head has trained by the stop and no later clip reaches it, so it
+    /// moves on by its momentum alone, in both precisions.
+    func testAResumedRunKeepsTheHeadsItsPassesReached() throws {
+        try requireMLXRuntime()
+        let clip = try NFKMLXRVM.trainingClip(try subject(frames: 2, width: 64, height: 64), length: 2, width: 64, height: 64)
+        let people = NFKMLXRVMTrainingClip(frames: clip.frames, mask: (clip.matte .> 0.5).asType(.float32))
+        try Device.withDefaultDevice(.cpu) {
+            for precision in [NFKMLXTrainingPrecision.float32, .bfloat16] {
+                try assertAResumedRunContinuesTheDraws("rvm \(precision)", uncarried: .strays, network: {
+                    seededNetwork { NFKMLXRVMNet(.tiny) }
+                }) { net, checkpoint, observer in
+                    try NFKMLXRVM.fineTune(net, clips: { $0 < 2 ? [clip] : [people] }, stage: .shortClips, steps: 4,
+                                           precision: precision, checkpoint: checkpoint, observer: observer)
+                }
+            }
+        }
+    }
+
     func testABadBatchEndsTheRunWithItsReason() throws {
         try requireMLXRuntime()
         let net = NFKMLXRVMNet(.tiny)

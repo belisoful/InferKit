@@ -370,7 +370,7 @@ final class NFKMLXTrainingRun: @unchecked Sendable {
                         randomState: MLXRandom.RandomState?) throws -> Int {
         let checkpoint = try NFKTrainingCheckpoint(directoryURL: url)
         let state = try loadArrays(url: url.appendingPathComponent(Self.stateName))
-        let (moments, recorded, random) = try NFKMLXOptimizerState.load(from: url.appendingPathComponent(Self.optimizerName))
+        let (moments, recorded, random, _) = try NFKMLXOptimizerState.load(from: url.appendingPathComponent(Self.optimizerName))
         eval(Array(state.values) + Array(moments.values) + (random.map { [$0] } ?? []))
         if let failure = NFKMLXErrorScope.failure { throw failure }
         let own = Self.changing(model)

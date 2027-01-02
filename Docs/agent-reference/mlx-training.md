@@ -28,11 +28,12 @@ What the engine owns, so that no recipe repeats it:
   resume. `NFKMLXTrainingEngineTests` compares a stopped and resumed run with an uninterrupted one, bit for
   bit, over a network with dropout.
   A recipe's own test calls `assertAResumedRunContinuesTheDraws` (`NFKMLXTrainingResumeSupport.swift`), which
-  makes the same comparison through the recipe's `fineTune`.
+  makes the same comparison through the recipe's `fineTune`. A test over a network larger than a layer or two runs it
+  under `Device.withDefaultDevice(.cpu)`, since GPU steps do not repeat bit for bit.
 - **The hooks.** `NFKMLXTrainingCheckpoint.Hooks` replaces the two fixed files with the engine's directories. A
   hooked checkpoint is written after the observer sees the step, and again at the run's last step. It holds
-  neither a loss scale nor a partly accumulated gradient, so the trainer refuses it with float16 or a grouping
-  rule. A recipe that needs either adds that state first.
+  neither a loss scale, nor a partly accumulated gradient, nor an `NFKMLXCarriedState`, so the trainer refuses it with
+  float16, a grouping rule, or a recipe that carries state. A recipe that needs one adds that state first.
 - **One run at a time.** The cache policy is the process's own setting, so every engine shares one queue.
 - **The buffer cache.** The engine holds it at zero for the whole run. The trainer's own policy covers its steps
   alone, and Stable Diffusion's autoencoder filled the cache while it read the images: at 768 pixels the process
@@ -641,7 +642,19 @@ counts below are the ledger's, over its 191 rows.
     several times too large. The state file also holds the random state of a run seeded through
     `NFKMLXFineTune.run(seed:)`, so dropout masks continue
     (`testASeededRunResumedFromItsFilesContinuesItsDropoutMasks`). A recipe that passes no `seed:` draws
-    from MLX's global state, and neither this form nor the engine can resume it exactly. mlx-swift's `OptimizerBase` keeps its state internal and unkeyed, so the
+    from MLX's global state, and neither this form nor the engine can resume it exactly.
+    What a recipe keeps between steps in its own closures is an `NFKMLXCarriedState`, passed to the internal
+    `NFKMLXFineTune.run(_:carrying:)`: a name, the arrays to write, and how to read them back. The trainer
+    writes each under `inferkit.carried/<name>/` in the state file and restores it before the first step. Carried
+    today: the weight average (YOLO, YOLO generations, RT-DETR, RF-DETR, SGMSE and StoRM, SwinIR and HAT, the Cosmos
+    tokenizer), the seeded augmentations and time masks (AdaIN, the denoiser, NAFNet, Demucs and HT-Demucs, wav2vec 2.0,
+    W2V-BERT), the passes Robust Video Matting has reached, the copy a MODNet adaptation keeps, and a float16 run's
+    loss scale. The average's `updated` runs before the write: an observer runs after it, so an average kept there would lose an
+    update at each stop. A file without the average is refused, since the average would restart from the resumed run's
+    starting network; a file without any other part resumes as it did before. A draw that is a function of the seed and
+    the step carries nothing, and is the better design for a new recipe. The helper's `uncarried:` control takes the
+    state out of the file and asserts that the comparison notices.
+    mlx-swift's `OptimizerBase` keeps its state internal and unkeyed, so the
     reference optimizers are the package's own: `NFKMLXAdam` and `NFKMLXSGD` compute what mlx-swift's
     `Adam`, `AdamW`, and `SGD` compute, bit for bit (`testTheResumableOptimizersComputeWhatMLXSwiftsDo`),
     and the Keras, RAdam, fairseq, and AMSGrad forms keep their state by parameter path. A

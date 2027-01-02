@@ -221,22 +221,24 @@ public extension NFKMLXNAFNet {
         checkpoint: NFKMLXTrainingCheckpoint? = nil,
         observer: NFKMLXTrainer.Observer? = nil
     ) throws -> [Float] {
-        var draws = NFKDenoiserSeededDraws(seed: augmentationSeed)
+        let draws = NFKMLXCarriedGenerator(NFKDenoiserSeededDraws(seed: augmentationSeed))
         return try NFKMLXFineTune.run(
             net,
+            carrying: [draws.carried],
             freezing: {},
             optimizer: optimizer,
             reference: { referenceOptimizer(recipe: recipe) },
             referenceSchedule: { recipe.schedule },
             steps: steps,
-            batch: { step in
+            arrays: { step in
                 let example = examples(step)
                 guard let augmentation = recipe.augmentation else {
-                    return (example.degraded, example.clean)
+                    return [example.degraded, example.clean]
                 }
-                return augmentation.apply(degraded: example.degraded, clean: example.clean, draws: &draws)
+                let augmented = augmentation.apply(degraded: example.degraded, clean: example.clean, draws: &draws.generator)
+                return [augmented.0, augmented.1]
             },
-            loss: objective.callAsFunction,
+            loss: { net, arrays in objective(net, arrays[0], arrays[1]) },
             clipGradientNorm: recipe.clipGradientNorm, accumulationSteps: accumulationSteps, precision: precision,
             learningRateSchedule: learningRateSchedule, checkpoint: checkpoint, observer: observer)
     }

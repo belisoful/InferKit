@@ -236,7 +236,7 @@ public enum NFKMLXRVMObjective {
 }
 
 /// What one training pass runs through.
-enum NFKRVMTrainingPass: Equatable {
+enum NFKRVMTrainingPass: Int32 {
     /// The matting head at full size.
     case matting
     /// The matting head on reduced frames, lifted by the guided filter.
@@ -588,11 +588,16 @@ extension NFKMLXRVM {
             return (arrays, ratio == 1 ? .matting : .refined, ratio)
         }
         var latest = try batch(0)
-        var reached = [NFKRVMTrainingPass]()
+        // The passes the run has taken, whose heads train. A resumed run places them before its first batch.
+        var reached = [NFKRVMTrainingPass](), placed = false
+        let carried = NFKMLXCarriedState(
+            name: "reached", arrays: { ["passes": MLXArray(reached.map(\.rawValue))] },
+            restore: { reached = $0["passes"]?.asArray(Int32.self).compactMap(NFKRVMTrainingPass.init) ?? [] })
         let rates = stage.learningRates
         defer { net.prepare(training: trainable) }
         return try NFKMLXFineTune.run(
             net,
+            carrying: [carried],
             freezing: { net.prepare(training: trainable) },
             optimizer: optimizer,
             reference: {
@@ -606,8 +611,9 @@ extension NFKMLXRVM {
                 if step > 0 {
                     latest = try batch(step)
                 }
-                if !reached.contains(latest.pass) {
-                    reached.append(latest.pass)
+                if !placed || !reached.contains(latest.pass) {
+                    placed = true
+                    reached += reached.contains(latest.pass) ? [] : [latest.pass]
                     net.prepare(training: trainable, reached: reached)
                 }
                 return latest.arrays

@@ -154,7 +154,7 @@ protocol NFKDenoiserDraws {
 
 /// SplitMix64 draws from a seed, so an augmented run repeats.
 struct NFKDenoiserSeededDraws: NFKDenoiserDraws {
-    private var state: UInt64
+    var state: UInt64
 
     init(seed: UInt64) {
         state = seed
@@ -410,23 +410,24 @@ public extension NFKMLXDenoiser {
         checkpoint: NFKMLXTrainingCheckpoint? = nil,
         observer: NFKMLXTrainer.Observer? = nil
     ) throws -> [Float] {
-        var draws = NFKDenoiserSeededDraws(seed: augmentationSeed)
+        let draws = NFKMLXCarriedGenerator(NFKDenoiserSeededDraws(seed: augmentationSeed))
         return try NFKMLXFineTune.run(
             net,
+            carrying: [draws.carried],
             freezing: {},
             optimizer: optimizer,
             reference: { referenceOptimizer(for: net) },
             referenceSchedule: { .constant },
             steps: steps,
-            batch: { step in
+            arrays: { step in
                 let example = examples(step)
                 guard let augmentation else {
-                    return (example.noisy, example.clean)
+                    return [example.noisy, example.clean]
                 }
-                let augmented = augmentation.apply(noisy: example.noisy, clean: example.clean, draws: &draws)
-                return (augmented.noisy, augmented.clean)
+                let augmented = augmentation.apply(noisy: example.noisy, clean: example.clean, draws: &draws.generator)
+                return [augmented.noisy, augmented.clean]
             },
-            loss: objective.callAsFunction,
+            loss: { net, arrays in objective(net, arrays[0], arrays[1]) },
             clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps, precision: precision,
             learningRateSchedule: learningRateSchedule, checkpoint: checkpoint, observer: observer)
     }

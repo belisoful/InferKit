@@ -121,7 +121,7 @@ public struct NFKMLXWav2Vec2Objective: Sendable {
 
 /// SplitMix64, the seeded generator SpecAugment's draws use so a run repeats from its seed.
 struct NFKMLXSplitMix64: RandomNumberGenerator {
-    private var state: UInt64
+    var state: UInt64
 
     init(seed: UInt64) { state = seed }
 
@@ -246,14 +246,15 @@ extension NFKMLXWav2Vec2 {
         observer: NFKMLXTrainer.Observer? = nil
     ) throws -> [Float] {
         let c = net.configuration
-        var generator = NFKMLXSplitMix64(seed: seed)
+        let draws = NFKMLXCarriedGenerator(NFKMLXSplitMix64(seed: seed))
         return try fineTune(
             net, examples: examples, trainable: trainable, objective: objective,
             timeMasks: { frames in
                 timeMasking ? NFKMLXSpecAugment.timeMask(frames: frames, probability: c.maskTimeProbability,
                                                          length: c.maskTimeLength, minimumMasks: c.maskTimeMinimumMasks,
-                                                         using: &generator) : nil
+                                                         using: &draws.generator) : nil
             },
+            carrying: [draws.carried],
             optimizer: optimizer, learningRate: learningRate, weightDecay: weightDecay, steps: steps,
             clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps, learningRateSchedule: learningRateSchedule,
             checkpoint: checkpoint, observer: observer)
@@ -267,6 +268,7 @@ extension NFKMLXWav2Vec2 {
         trainable: NFKMLXWav2Vec2Trainable,
         objective: NFKMLXWav2Vec2Objective,
         timeMasks: (Int) -> MLXArray?,
+        carrying: [NFKMLXCarriedState] = [],
         optimizer: Optimizer?,
         learningRate: Float,
         weightDecay: Float,
@@ -285,6 +287,7 @@ extension NFKMLXWav2Vec2 {
         var utterances = [[Int]]()
         return try NFKMLXFineTune.run(
             net,
+            carrying: carrying,
             freezing: { apply(trainable, to: net) },
             optimizer: optimizer,
             reference: { NFKMLXReferenceOptimizers.adamW(learningRate: learningRate, weightDecay: weightDecay) },

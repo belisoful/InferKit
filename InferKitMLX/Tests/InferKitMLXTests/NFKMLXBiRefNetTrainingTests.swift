@@ -455,6 +455,24 @@ final class NFKMLXBiRefNetTrainingTests: XCTestCase {
         }
     }
 
+    /// On the CPU, whose steps repeat exactly. Each step after the first is a closing pass of its own, on both sides of the stop.
+    func testAResumedRunContinuesItsClosingPasses() throws {
+        try requireMLXRuntime()
+        let (picture, matte) = try scene()
+        let example = try NFKMLXBiRefNet.trainingExample(image: picture, matte: matte, side: 64)
+        eval(example.plate, example.matte)
+        let passes = (0 ..< 4).map { NFKMLXBiRefNet.closingPass(of: $0, steps: 4, closingPasses: 3, stepsPerPass: 1) }
+        XCTAssertEqual(passes, [0, 1, 2, 3])
+        try Device.withDefaultDevice(.cpu) {
+            try assertAResumedRunContinuesTheDraws("birefnet", network: {
+                seededNetwork { NFKMLXBiRefNetModel(configuration: tiny) }
+            }) { net, checkpoint, observer in
+                try NFKMLXBiRefNet.fineTune(net, examples: { _ in [example, example] }, trainable: .everything, steps: 4,
+                                            closingPasses: 3, stepsPerPass: 1, checkpoint: checkpoint, seed: 5, observer: observer)
+            }
+        }
+    }
+
     func testARunLowersTheLossAndReloadsThroughTheBackend() throws {
         try requireMLXRuntime()
         let net = NFKMLXBiRefNetModel(configuration: tiny), (picture, matte) = try scene()

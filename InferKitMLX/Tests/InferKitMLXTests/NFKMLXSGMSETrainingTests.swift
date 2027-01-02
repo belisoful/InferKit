@@ -400,7 +400,7 @@ final class NFKMLXSGMSETrainingTests: XCTestCase {
             layer.update(parameters: ModuleParameters.unflattened([("weight", MLXArray([value], [1, 1]))]))
         }
         place(0)
-        var average = NFKMLXModelWeightAverage(trainableParametersOf: layer, decay: 0.2, warmingUp: true)
+        let average = NFKMLXModelWeightAverage(trainableParametersOf: layer, decay: 0.2, warmingUp: true)
         place(1)
         average.update(from: layer)
         average.update(from: layer)
@@ -427,6 +427,20 @@ final class NFKMLXSGMSETrainingTests: XCTestCase {
         let output = "score_net.output_layer.weight"
         XCTAssertGreaterThan(largest(try XCTUnwrap(after[output]) - (try XCTUnwrap(before[output]))), 0)
         XCTAssertFalse(net.score.recomputesBlocksInBackward, "inference runs its blocks plainly")
+    }
+
+    /// On the CPU, whose steps repeat exactly.
+    func testAResumedRunContinuesItsAverage() throws {
+        try requireMLXRuntime()
+        let config = smallConfiguration(), sound = pair(15 * 16)
+        try Device.withDefaultDevice(.cpu) {
+            try assertAResumedRunContinuesTheDraws("sgmse", uncarried: .refuses, network: {
+                try seededNetwork { try NFKMLXSGMSE.network(weightsURL: nil, config: config) }
+            }) { net, checkpoint, observer in
+                try NFKMLXSGMSE.fineTune(net, examples: { _ in [sound, sound] }, learningRate: 3e-3, steps: 4,
+                                         checkpoint: checkpoint, seed: 5, observer: observer)
+            }
+        }
     }
 
     func testAnSGMSERunLowersTheLossAndItsFileReloads() throws {

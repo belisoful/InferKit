@@ -349,8 +349,17 @@ extension NFKMLXMODNet {
         }
         let first = try read(0), earlier = makeNet(net.configuration)
         var copied = false
+        let carried = NFKMLXCarriedState(
+            name: "earlier", arrays: { Dictionary(uniqueKeysWithValues: earlier.parameters().flattened()) },
+            restore: { stored in
+                guard !stored.isEmpty else { return }
+                try NFKMLXWeights.apply(stored.map { ($0.key, $0.value) }, to: earlier, verifyShapes: true)
+                earlier.train(false)
+                copied = true
+            })
         return try NFKMLXFineTune.run(
             net,
+            carrying: [carried],
             freezing: { freeze(net, trainable: .everything) },
             optimizer: optimizer,
             reference: { NFKMLXAdam(learningRate: learningRate, betas: (0.9, 0.99)) },
@@ -358,7 +367,7 @@ extension NFKMLXMODNet {
             steps: steps,
             arrays: { step in
                 let pictures = step == 0 ? first : try read(step)
-                // A resumed run can begin within a pass, whose copy no checkpoint holds.
+                // A run resumed within a pass from a file that holds no copy is held to the checkpoint's own weights.
                 if !copied || step % max(stepsPerPass, 1) == 0 {
                     copied = true
                     earlier.update(parameters: net.parameters().mapValues { $0 * 1 })

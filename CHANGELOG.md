@@ -701,6 +701,19 @@ Runtime:
 - The MobileNetV3 encoder's running statistics follow a training batch at torchvision's momentum of 0.01. They followed at 0.1.
 - A seeded clip moves its subject and its scene and changes their colors, grain, focus, and pace, as the authors' data sets do.
 
+#### A resumed fine-tune ends where the uninterrupted one would
+
+- A checkpoint with an optimizer-state file now also records what a recipe keeps from step to step, and a resumed run
+  continues it:
+  - The average of the weights, in YOLO, RT-DETR, RF-DETR, SGMSE, StoRM, SwinIR, HAT, and the Cosmos tokenizer. The average
+    restarted from the starting weights before.
+  - The seeded augmentations and time masks of AdaIN, the denoiser, NAFNet, Demucs, HT-Demucs, wav2vec 2.0, and W2V-BERT.
+    A resumed run repeated the first steps' draws before.
+  - Which heads a Robust Video Matting run has trained, and the copy a MODNet adaptation stays near.
+  - A float16 run's loss scale.
+- A run that averages its weights refuses a state file written without the average, and says so. Turn averaging off to
+  continue from such a file.
+
 #### Chatterbox fine-tunes on your own recordings
 
 - `NFKMLXChatterbox.fineTuneT3` trains the T3 of the English and multilingual releases on recordings and their

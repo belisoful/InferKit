@@ -69,11 +69,13 @@ enum NFKMLXOptimizerState {
         _ = try Self.arrays(of: optimizer)
     }
 
-    /// Writes `optimizer`'s state, the state a seeded run draws from, and the number of completed updates to
-    /// `url`, through a scratch file so a process killed mid-write leaves the previous file whole.
-    static func save(_ optimizer: Optimizer, randomState: MLXRandom.RandomState? = nil, completedSteps: Int,
-                     to url: URL) throws {
+    /// Writes `optimizer`'s state, the state a seeded run draws from, what the recipe carries between steps, and the
+    /// number of completed updates to `url`, through a scratch file so a process killed mid-write leaves the previous
+    /// file whole.
+    static func save(_ optimizer: Optimizer, randomState: MLXRandom.RandomState? = nil, carrying: [NFKMLXCarriedState] = [],
+                     completedSteps: Int, to url: URL) throws {
         var arrays = try Self.arrays(of: optimizer)
+        arrays.merge(NFKMLXCarriedState.arrays(of: carrying)) { $1 }
         arrays[randomStateKey] = randomState?.innerState().first
         eval(Array(arrays.values))
         let scratch = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).safetensors")
@@ -81,15 +83,17 @@ enum NFKMLXOptimizerState {
         _ = try FileManager.default.replaceItemAt(url, withItemAt: scratch)
     }
 
-    /// Reads a state file ``save(_:randomState:completedSteps:to:)`` wrote, returning the optimizer's arrays, the
-    /// step count, and the run's random state, which is nil in a file that holds none.
-    static func load(from url: URL) throws -> (arrays: [String: MLXArray], completedSteps: Int, randomState: MLXArray?) {
+    /// Reads a state file ``save(_:randomState:carrying:completedSteps:to:)`` wrote, returning the optimizer's arrays, the
+    /// step count, the run's random state, which is nil in a file that holds none, and what the recipe carried.
+    static func load(from url: URL) throws -> (arrays: [String: MLXArray], completedSteps: Int, randomState: MLXArray?,
+                                               carried: [String: MLXArray]) {
         var (arrays, metadata) = try loadArraysAndMetadata(url: url)
         guard let steps = metadata[completedStepsKey].flatMap(Int.init) else {
             throw NFKMLXError.checkpointNotReadable("\(url.path) is not an optimizer-state file")
         }
         let randomState = arrays.removeValue(forKey: randomStateKey)
-        return (arrays, steps, randomState)
+        let carried = NFKMLXCarriedState.remove(from: &arrays)
+        return (arrays, steps, randomState, carried)
     }
 
     /// Continues `randomState` from a stored state. Either is nil for a run or a file without one.

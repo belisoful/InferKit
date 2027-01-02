@@ -564,7 +564,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   tenth of the rate after each quarter. The reference scores its masked matte against the plain one, so the trimap's own
   distance from the matte adds a constant that no weight moves. `adapt` is `soc_adaptation_iter`: Adam 1e-5 with betas
   0.9 and 0.99, normalizations in evaluation mode while their weights train, and a copy of the network taken at each pass
-  that the detail and the matte stay near. Its boundary is SciPy's grey dilation less its erosion, whose even squares
+  that the detail and the matte stay near, which a checkpoint that resumes holds. Its boundary is SciPy's grey dilation less its erosion, whose even squares
   reach one pixel further down and right, and up and left, respectively. The loader and the trimaps are unpublished; the
   ones here are this package's own. The reference divides the drift by the boundary's pixels, so a picture in which it
   finds no subject makes its step NaN; here such a picture adds no drift.

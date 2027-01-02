@@ -132,13 +132,14 @@ public extension NFKMLXHTDemucs {
                                                     seed: augmentationSeed)
         return try NFKMLXFineTune.run(
             net,
+            carrying: [batches.carried],
             freezing: {},
             optimizer: optimizer,
             reference: { referenceOptimizer(for: net, recipe: recipe) },
             referenceSchedule: { .constant },
             steps: steps,
-            sample: { batches.next($0, from: stems) },
-            loss: objective.callAsFunction,
+            arrays: { [batches.next($0, from: stems)] },
+            loss: { net, arrays in objective(net, arrays[0]) },
             clipGradientNorm: recipe.clipGradientNorm, accumulationSteps: accumulationSteps, precision: precision,
             learningRateSchedule: learningRateSchedule, checkpoint: checkpoint, observer: observer)
     }

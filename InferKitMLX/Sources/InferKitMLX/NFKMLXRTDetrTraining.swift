@@ -628,11 +628,12 @@ extension NFKMLXRTDetr {
         checkpoint: NFKMLXTrainingCheckpoint? = nil,
         observer: NFKMLXTrainer.Observer? = nil
     ) throws -> [Float] {
-        var average = averagesWeights ? NFKMLXModelWeightAverage(net) : nil
+        let average = averagesWeights ? NFKMLXModelWeightAverage(net) : nil
         let configuration = net.config
         let recipe = referenceRecipe(for: variant)
         let history = try NFKMLXFineTune.run(
             net,
+            carrying: average.map { [$0.carried] } ?? [],
             freezing: { applyFreezing(trainable, recipe: recipe, to: net) },
             optimizer: optimizer,
             reference: { referenceOptimizer(for: net, recipe: recipe) },
@@ -669,10 +670,7 @@ extension NFKMLXRTDetr {
             clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps,
             learningRateSchedule: learningRateSchedule,
             checkpoint: checkpoint,
-            observer: { step in
-                average?.update(from: net)
-                return observer?(step) ?? true
-            })
+            observer: observer)
         average?.apply(to: net)
         return history
     }

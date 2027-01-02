@@ -856,9 +856,10 @@ enum NFKRFDetrRecipe {
             return arrays(batch, withMasks: withMasks)
         }
         let first = try read(0)
-        var average = averagesWeights ? NFKMLXModelWeightAverage(net, decay: 0.993, tau: 100) : nil
+        let average = averagesWeights ? NFKMLXModelWeightAverage(net, decay: 0.993, tau: 100) : nil
         let history = try NFKMLXFineTune.run(
             net,
+            carrying: average.map { [$0.carried] } ?? [],
             freezing: { freeze(trainable, in: net) },
             optimizer: optimizer,
             reference: {
@@ -874,12 +875,7 @@ enum NFKRFDetrRecipe {
             },
             clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps,
             learningRateSchedule: learningRateSchedule, checkpoint: checkpoint, seed: seed,
-            observer: { step in
-                if step.updated {
-                    average?.update(from: net)
-                }
-                return observer?(step) ?? true
-            })
+            observer: observer)
         average?.apply(to: net)
         return history
     }

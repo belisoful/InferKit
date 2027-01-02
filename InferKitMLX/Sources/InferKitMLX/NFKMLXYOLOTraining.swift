@@ -510,7 +510,7 @@ extension NFKMLXYOLO {
         checkpoint: NFKMLXTrainingCheckpoint? = nil,
         observer: NFKMLXTrainer.Observer? = nil
     ) throws -> [Float] {
-        var average = averagesWeights ? NFKMLXModelWeightAverage(net) : nil
+        let average = averagesWeights ? NFKMLXModelWeightAverage(net) : nil
         let accumulation = nominalBatchSize.map { nominal in
             NFKMLXGradientAccumulation.ultralytics(batchSize: examples(0).images.dim(0),
                                                    warmupBatches: ultralyticsWarmupBatches(steps: steps, stepsPerEpoch: stepsPerEpoch),
@@ -518,6 +518,7 @@ extension NFKMLXYOLO {
         }
         let history = try NFKMLXFineTune.run(
             net,
+            carrying: average.map { [$0.carried] } ?? [],
             freezing: {
                 switch trainable {
                 case .everything:
@@ -562,38 +563,33 @@ extension NFKMLXYOLO {
             accumulation: accumulation,
             learningRateSchedule: learningRateSchedule,
             checkpoint: checkpoint,
-            observer: { step in
-                if step.updated {
-                    average?.update(from: net)
-                }
-                return observer?(step) ?? true
-            })
+            observer: observer)
         average?.apply(to: net)
         return history
     }
 }
 
-/// An exponential moving average of a network's parameters, updated after each step and applied when
-/// the run ends.
-struct NFKMLXModelWeightAverage {
+/// An exponential moving average of a network's parameters, updated after each update through ``carried``
+/// and applied when the run ends.
+final class NFKMLXModelWeightAverage {
     private var shadow: [String: MLXArray]
     private var updates = 0
     private let decay: (Int) -> Float
 
     /// ultralytics' `ModelEMA`, which RT-DETR's `ema.py` repeats: every floating weight and running
     /// statistic, decayed by `0.9999 · (1 − e^(−updates / 2000))` so the early updates count for more.
-    init(_ net: Module) {
+    convenience init(_ net: Module) {
         self.init(net, decay: 0.9999, tau: 2000)
     }
 
     /// The same average at another decay: `decay · (1 − e^(−updates / tau))`.
-    init(_ net: Module, decay: Double, tau: Double) {
+    convenience init(_ net: Module, decay: Double, tau: Double) {
         self.init(net.parameters().flattened()) { Float(decay * (1 - exp(-Double($0) / tau))) }
     }
 
     /// cosmos-predict1's `EMAModelTracker`: the parameters trainable when it is built, at a constant
     /// decay. Warming up holds the decay to `(1 + updates) / (10 + updates)` until that passes it, as `torch_ema` does.
-    init(trainableParametersOf net: Module, decay: Float, warmingUp: Bool = false) {
+    convenience init(trainableParametersOf net: Module, decay: Float, warmingUp: Bool = false) {
         self.init(net.trainableParameters().flattened()) { updates in
             warmingUp ? min(decay, Float(1 + updates) / Float(10 + updates)) : decay
         }
@@ -604,7 +600,7 @@ struct NFKMLXModelWeightAverage {
         self.decay = decay
     }
 
-    mutating func update(from net: Module) {
+    func update(from net: Module) {
         updates += 1
         let decay = decay(updates)
         for (key, value) in net.parameters().flattened() {
@@ -617,5 +613,33 @@ struct NFKMLXModelWeightAverage {
 
     func apply(to net: Module) {
         net.update(parameters: ModuleParameters.unflattened(shadow.map { ($0.key, $0.value) }))
+    }
+
+    /// The average as a run carries it: brought up to date by every update, and in every checkpoint that resumes.
+    var carried: NFKMLXCarriedState {
+        NFKMLXCarriedState(
+            name: "weight_average", updated: { self.update(from: $0) },
+            arrays: {
+                var arrays = Dictionary(uniqueKeysWithValues: self.shadow.map { ("shadow/" + $0.key, $0.value) })
+                arrays["updates"] = MLXArray(Int32(self.updates))
+                return arrays
+            },
+            restore: { try self.restore($0) })
+    }
+
+    /// The average starts from the network it is built over, so a run that cannot read its own back would return
+    /// weights pulled toward the ones it began with.
+    private func restore(_ arrays: [String: MLXArray]) throws {
+        let stored = arrays.filter { $0.key.hasPrefix("shadow/") }
+        guard let count = arrays["updates"], stored.count == shadow.count,
+              shadow.allSatisfy({ stored["shadow/" + $0.key]?.shape == $0.value.shape }) else {
+            throw NFKMLXError.checkpointNotReadable(
+                "the state file holds no average of the parameters this run averages, so the run cannot continue it; "
+                + "start the run over, or resume it without averaging the weights")
+        }
+        updates = Int(count.item(Int32.self))
+        for key in shadow.keys {
+            shadow[key] = stored["shadow/" + key]
+        }
     }
 }

@@ -249,4 +249,21 @@ final class NFKMLXDemucsTrainingTests: XCTestCase {
         let vocals = try XCTUnwrap(result.output(forKey: "vocals") as? NFKAudioAsset)
         if let stemURL = vocals.fileURL { try? FileManager.default.removeItem(at: stemURL) }
     }
+
+    /// On the CPU, whose steps repeat exactly.
+    func testAResumedRunContinuesItsAugmentation() throws {
+        try requireMLXRuntime()
+        let length = NFKMLXDemucs.makeNet(NFKMLXDemucsTests.tinyConfiguration()).validLength(400) + 64
+        let batch = Self.stems(batch: 4, length: length)
+        var augmentation = NFKMLXDemucsAugmentation.demucsV2
+        augmentation.shift = 64
+        try Device.withDefaultDevice(.cpu) {
+            try assertAResumedRunContinuesTheDraws("demucs", uncarried: .strays, network: {
+                seededNetwork { NFKMLXDemucs.makeNet(NFKMLXDemucsTests.tinyConfiguration()) }
+            }) { net, checkpoint, observer in
+                try NFKMLXDemucs.fineTune(net, stems: { _ in batch }, augmentation: augmentation, steps: 4,
+                                          checkpoint: checkpoint, observer: observer)
+            }
+        }
+    }
 }

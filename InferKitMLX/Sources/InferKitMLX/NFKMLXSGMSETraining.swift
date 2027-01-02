@@ -198,9 +198,10 @@ enum NFKSGMSERecipe {
     ) throws -> [Float] {
         let first = try arrays(for: try examples(0), config: config, seed: seed)
         freezing()
-        var average = weightAverageDecay.map { NFKMLXModelWeightAverage(trainableParametersOf: net, decay: $0, warmingUp: true) }
+        let average = weightAverageDecay.map { NFKMLXModelWeightAverage(trainableParametersOf: net, decay: $0, warmingUp: true) }
         let losses = try NFKMLXFineTune.run(
             net,
+            carrying: average.map { [$0.carried] } ?? [],
             freezing: freezing,
             optimizer: optimizer,
             reference: { NFKMLXAdam(learningRate: learningRate) },
@@ -212,10 +213,7 @@ enum NFKSGMSERecipe {
             loss: loss,
             clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps,
             learningRateSchedule: learningRateSchedule, checkpoint: checkpoint, seed: seed,
-            observer: { step in
-                average?.update(from: net)
-                return observer?(step) ?? true
-            })
+            observer: observer)
         average?.apply(to: net)
         return losses
     }

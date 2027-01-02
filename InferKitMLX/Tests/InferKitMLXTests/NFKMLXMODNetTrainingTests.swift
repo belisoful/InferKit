@@ -392,24 +392,23 @@ final class NFKMLXMODNetTrainingTests: XCTestCase {
         XCTAssertGreaterThan(moved, 10)
     }
 
-    func testAResumedAdaptationIsHeldToItsCheckpoint() throws {
+    /// On the CPU, whose steps repeat exactly. The stop falls within the one pass, whose copy the checkpoint holds.
+    func testAResumedAdaptationKeepsItsPassesCopy() throws {
         try requireMLXRuntime()
         let net = try NFKMLXMODNet.network(weightsURL: nil, configuration: .tiny), (picture, matte) = try portrait()
         let example = try NFKMLXMODNet.trainingExample(image: picture, matte: matte, side: 64)
         try NFKMLXMODNet.fineTune(net, examples: { _ in [example, example] }, steps: 40)
-        let plate = try NFKMLXMODNet.adaptationImage(picture, side: 64).expandedDimensions(axis: 0)
-        let file = try scratchFile(), state = try scratchFile()
-        func checkpoint(resumes: Bool) -> NFKMLXTrainingCheckpoint {
-            NFKMLXTrainingCheckpoint(url: file, everySteps: 1, optimizerStateURL: state, resumes: resumes)
+        let plate = try NFKMLXMODNet.adaptationImage(picture, side: 64).expandedDimensions(axis: 0), start = try scratchFile()
+        eval(plate)
+        try NFKMLXWeights.save(net, to: start)
+        try Device.withDefaultDevice(.cpu) {
+            try assertAResumedRunContinuesTheDraws("modnet", uncarried: .strays, network: {
+                try seededNetwork { try NFKMLXMODNet.network(weightsURL: start, configuration: .tiny) }
+            }) { net, checkpoint, observer in
+                try NFKMLXMODNet.adapt(net, images: { _ in plate }, stepsPerPass: 4, steps: 4, checkpoint: checkpoint,
+                                       observer: observer)
+            }
         }
-        try NFKMLXMODNet.adapt(net, images: { _ in plate }, stepsPerPass: 8, steps: 3, checkpoint: checkpoint(resumes: false))
-        let saved = try NFKMLXMODNet.network(weightsURL: file, configuration: .tiny)
-        let first = try NFKMLXMODNet.adapt(saved, images: { _ in plate }, stepsPerPass: 8, steps: 1)[0]
-        let resumed = try NFKMLXMODNet.network(weightsURL: nil, configuration: .tiny)
-        let losses = try NFKMLXMODNet.adapt(resumed, images: { _ in plate }, stepsPerPass: 8, steps: 5,
-                                            checkpoint: checkpoint(resumes: true))
-        XCTAssertEqual(losses.count, 2)
-        XCTAssertEqual(losses[0], first, accuracy: 1e-5 * max(first, 1))
     }
 
     func testABadBatchEndsTheRunWithItsReason() throws {

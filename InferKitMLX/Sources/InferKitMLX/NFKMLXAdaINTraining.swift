@@ -141,9 +141,10 @@ public extension NFKMLXAdaIN {
         checkpoint: NFKMLXTrainingCheckpoint? = nil,
         observer: NFKMLXTrainer.Observer? = nil
     ) throws -> [Float] {
-        var draws = NFKDenoiserSeededDraws(seed: augmentationSeed)
+        let draws = NFKMLXCarriedGenerator(NFKDenoiserSeededDraws(seed: augmentationSeed))
         return try NFKMLXFineTune.run(
             net,
+            carrying: [draws.carried],
             freezing: {
                 net.unfreeze()
                 net.encoder.freeze()
@@ -152,12 +153,13 @@ public extension NFKMLXAdaIN {
             reference: { referenceOptimizer() },
             referenceSchedule: { referenceSchedule },
             steps: steps,
-            batch: { step in
+            arrays: { step in
                 let example = examples(step)
-                guard let augmentation else { return (example.content, example.style) }
-                return augmentation.apply(content: example.content, style: example.style, draws: &draws)
+                guard let augmentation else { return [example.content, example.style] }
+                let cut = augmentation.apply(content: example.content, style: example.style, draws: &draws.generator)
+                return [cut.0, cut.1]
             },
-            loss: objective.callAsFunction,
+            loss: { net, arrays in objective(net, arrays[0], arrays[1]) },
             clipGradientNorm: nil, accumulationSteps: accumulationSteps, precision: precision,
             learningRateSchedule: learningRateSchedule, checkpoint: checkpoint, observer: observer)
     }

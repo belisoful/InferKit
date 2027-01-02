@@ -149,4 +149,20 @@ final class NFKMLXAdaINTrainingTests: XCTestCase {
         let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: image, NFKInputControl: image]))
         XCTAssertNotNil(result.output(forKey: NFKOutputImage), "the backend stylizes with the trained decoder")
     }
+
+    /// On the CPU, whose steps repeat exactly.
+    func testAResumedRunContinuesItsCrops() throws {
+        try requireMLXRuntime()
+        let content = NFKMLXStyleTransferTrainingTests.images(batch: 1, size: 48)
+        let style = NFKMLXStyleTransferTrainingTests.images(batch: 1, size: 48, phase: 2)
+        try Device.withDefaultDevice(.cpu) {
+            try assertAResumedRunContinuesTheDraws("adain", uncarried: .strays, network: {
+                try seededNetwork { try NFKMLXAdaIN.network(encoderURL: nil, decoderURL: nil) }
+            }) { net, checkpoint, observer in
+                try NFKMLXAdaIN.fineTune(net, examples: { _ in (content, style) },
+                                         augmentation: NFKMLXAdaINAugmentation(patchSize: 32), steps: 4,
+                                         checkpoint: checkpoint, observer: observer)
+            }
+        }
+    }
 }

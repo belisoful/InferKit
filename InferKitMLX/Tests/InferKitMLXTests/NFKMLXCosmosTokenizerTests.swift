@@ -318,6 +318,22 @@ final class NFKMLXCosmosTokenizerTests: XCTestCase {
         }
     }
 
+    /// On the CPU, whose steps repeat exactly.
+    func testAResumedRunContinuesItsAverage() throws {
+        try requireMLXRuntime()
+        let objective = try NFKMLXCosmosTokenizerObjective(vggWeightsURL: nil)
+        let batch = MLX.clip(MLXRandom.normal([2, 32, 32, 3], key: MLXRandom.key(5)) * 0.5, min: -1, max: 1)
+        eval(batch)
+        try Device.withDefaultDevice(.cpu) {
+            try assertAResumedRunContinuesTheDraws("cosmos-tokenizer", uncarried: .refuses, network: {
+                seededNetwork { tinyNetwork(video: false) }
+            }) { net, checkpoint, observer in
+                try NFKMLXCosmosTokenizer.fineTune(net, examples: { _ in batch }, objective: objective, steps: 4,
+                                                   weightAverageDecay: 0.9, checkpoint: checkpoint, observer: observer)
+            }
+        }
+    }
+
     func testADecoderFineTuneLeavesTheEncoderAndItsTokensUnchanged() throws {
         try requireMLXRuntime()
         let objective = try objective()

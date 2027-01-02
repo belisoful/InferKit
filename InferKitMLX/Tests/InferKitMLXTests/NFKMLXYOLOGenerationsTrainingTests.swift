@@ -138,4 +138,19 @@ final class NFKMLXYOLOGenerationsTrainingTests: XCTestCase {
         XCTAssertEqual(try NFKMLXYOLOGenerations.classCount(in: url, release: .v26Nano), 3)
         XCTAssertTrue(try NFKMLXYOLOGenerations.backend(release: .v26Nano, weightsURL: url, labels: ["a", "b", "c"]).isReady)
     }
+
+    /// On the CPU, whose steps repeat exactly.
+    func testAResumedRunContinuesItsAverage() throws {
+        try requireMLXRuntime()
+        let item = batch()
+        eval(item.images)
+        try Device.withDefaultDevice(.cpu) {
+            try assertAResumedRunContinuesTheDraws("yolo11", uncarried: .refuses, network: {
+                try seededNetwork { try NFKMLXYOLOGenerations.network(release: .v11Nano, classCount: 3, weightsURL: nil) }
+            }) { net, checkpoint, observer in
+                try NFKMLXYOLOGenerations.fineTune(net, examples: { _ in item }, steps: 4, stepsPerEpoch: 4,
+                                                   checkpoint: checkpoint, observer: observer)
+            }
+        }
+    }
 }

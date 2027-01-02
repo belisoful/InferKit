@@ -165,10 +165,11 @@ extension NFKMLXWav2Vec2Bert {
                 "this W2V-BERT network has no CTC head; build it with network(directoryURL:vocabulary:)")
         }
         let c = net.configuration
-        var generator = NFKMLXSplitMix64(seed: seed)
+        let draws = NFKMLXCarriedGenerator(NFKMLXSplitMix64(seed: seed))
         var utterance = [Int]()
         return try NFKMLXFineTune.run(
             net,
+            carrying: [draws.carried],
             freezing: { apply(trainable, to: net) },
             optimizer: optimizer,
             reference: { NFKMLXReferenceOptimizers.adamW(learningRate: learningRate, weightDecay: 0) },
@@ -181,7 +182,7 @@ extension NFKMLXWav2Vec2Bert {
                 let timeMask = timeMasking
                     ? NFKMLXSpecAugment.timeMask(frames: features.dim(1), probability: c.maskTimeProbability,
                                                  length: c.maskTimeLength, minimumMasks: c.maskTimeMinimumMasks,
-                                                 using: &generator)
+                                                 using: &draws.generator)
                     : nil
                 return [features, mask] + (timeMask.map { [$0] } ?? [])
             },

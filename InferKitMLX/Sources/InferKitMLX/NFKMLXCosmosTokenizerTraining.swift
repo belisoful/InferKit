@@ -223,9 +223,10 @@ extension NFKMLXCosmosTokenizer {
     ) throws -> [Float] {
         // The average tracks what trains, so the freezing is in place before it is built.
         apply(trainable, to: net)
-        var average = weightAverageDecay.map { NFKMLXModelWeightAverage(trainableParametersOf: net, decay: $0) }
+        let average = weightAverageDecay.map { NFKMLXModelWeightAverage(trainableParametersOf: net, decay: $0) }
         let history = try NFKMLXFineTune.run(
             net,
+            carrying: average.map { [$0.carried] } ?? [],
             freezing: { apply(trainable, to: net) },
             optimizer: optimizer,
             reference: {
@@ -233,15 +234,12 @@ extension NFKMLXCosmosTokenizer {
             },
             referenceSchedule: { .linearWarmup(steps: 5000) },
             steps: steps,
-            sample: examples,
-            loss: { net, batch in objective.loss(reconstruction: net(batch), target: batch) },
+            arrays: { [examples($0)] },
+            loss: { net, arrays in objective.loss(reconstruction: net(arrays[0]), target: arrays[0]) },
             clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps, precision: precision,
             learningRateSchedule: learningRateSchedule,
             checkpoint: checkpoint,
-            observer: { step in
-                average?.update(from: net)
-                return observer?(step) ?? true
-            })
+            observer: observer)
         average?.apply(to: net)
         return history
     }

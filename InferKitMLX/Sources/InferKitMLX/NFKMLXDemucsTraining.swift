@@ -347,13 +347,14 @@ public extension NFKMLXDemucs {
         let batches = try NFKDemucsAugmentedBatches(stems: stems, augmentation: augmentation, seed: augmentationSeed)
         return try NFKMLXFineTune.run(
             net,
+            carrying: [batches.carried],
             freezing: {},
             optimizer: optimizer,
             reference: { referenceOptimizer(for: net) },
             referenceSchedule: { .constant },
             steps: steps,
-            sample: { batches.next($0, from: stems) },
-            loss: objective.callAsFunction,
+            arrays: { [batches.next($0, from: stems)] },
+            loss: { net, arrays in objective(net, arrays[0]) },
             clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps, precision: precision,
             learningRateSchedule: learningRateSchedule, checkpoint: checkpoint, observer: observer)
     }
@@ -363,7 +364,7 @@ public extension NFKMLXDemucs {
 /// run starts.
 final class NFKDemucsAugmentedBatches {
     private let augmentation: NFKMLXDemucsAugmentation?
-    private var draws: NFKDenoiserSeededDraws
+    private let draws: NFKMLXCarriedGenerator<NFKDenoiserSeededDraws>
     private var first: MLXArray?
 
     init(stems: (Int) -> MLXArray, augmentation: NFKMLXDemucsAugmentation?, seed: UInt64) throws {
@@ -373,7 +374,7 @@ final class NFKDemucsAugmentedBatches {
                 "a remix in groups of \(augmentation.remixGroupSize) needs a batch that is a multiple of it, not \(first.dim(0))")
         }
         self.augmentation = augmentation
-        self.draws = NFKDenoiserSeededDraws(seed: seed)
+        self.draws = NFKMLXCarriedGenerator(NFKDenoiserSeededDraws(seed: seed))
         self.first = first
     }
 
@@ -388,6 +389,8 @@ final class NFKDemucsAugmentedBatches {
         guard let augmentation else {
             return batch
         }
-        return augmentation.apply(batch, draws: &draws)
+        return augmentation.apply(batch, draws: &draws.generator)
     }
+
+    var carried: NFKMLXCarriedState { draws.carried }
 }

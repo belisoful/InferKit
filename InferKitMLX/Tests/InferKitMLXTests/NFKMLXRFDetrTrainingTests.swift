@@ -337,6 +337,19 @@ final class NFKMLXRFDetrTrainingTests: XCTestCase {
         XCTAssertGreaterThan(gap(head, net.classEmbed.weight), 0)
     }
 
+    /// On the CPU, whose steps repeat exactly.
+    func testAResumedRunContinuesItsAverage() throws {
+        try requireMLXRuntime()
+        let batch = example(Self.recorded, masks: true)
+        try Device.withDefaultDevice(.cpu) {
+            try assertAResumedRunContinuesTheDraws("rf-detr", uncarried: .refuses,
+                                                   network: { seededNetwork { NFKMLXRFDetrSegmentationNet(Self.recorded) } }) {
+                try NFKMLXRFDetrSegmentation.fineTune($0, batches: { _ in batch }, learningRate: 2e-3, steps: 4, seed: 1,
+                                                      checkpoint: $1, observer: $2)
+            }
+        }
+    }
+
     func testASegmentationRunLowersTheLossWithTheAverageLeftInTheNetwork() throws {
         try requireMLXRuntime()
         let net = NFKMLXRFDetrSegmentationNet(Self.recorded)

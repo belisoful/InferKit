@@ -372,6 +372,27 @@ final class NFKMLXSuperResolutionTrainingTests: XCTestCase {
         XCTAssertThrowsError(try NFKMLXSwinIR.network(weightsURL: file, configuration: configuration), "another body")
     }
 
+    /// On the CPU, whose steps repeat exactly. The average covers what trains, and a bfloat16 run averages the full weights.
+    func testAResumedRunContinuesItsAverage() throws {
+        try requireMLXRuntime()
+        let item = try dimmedPairs(scale: 2, patch: 8)
+        eval(item.small, item.large)
+        let runs: [(NFKMLXTrainingPrecision, NFKMLXSuperResolutionTrainable)] = [
+            (.float32, .everything), (.bfloat16, .reconstruction),
+        ]
+        try Device.withDefaultDevice(.cpu) {
+            for (precision, trainable) in runs {
+                try assertAResumedRunContinuesTheDraws("swinir \(precision)", uncarried: .refuses, network: {
+                    try seededNetwork { try NFKMLXSwinIR.network(weightsURL: nil, configuration: .tiny) }
+                }) { net, checkpoint, observer in
+                    try NFKMLXSwinIR.fineTune(net, examples: { _ in item }, trainable: trainable, learningRate: 2e-3,
+                                              averageDecay: 0.9, steps: 4, precision: precision, checkpoint: checkpoint,
+                                              seed: 3, observer: observer)
+                }
+            }
+        }
+    }
+
     func testTheAverageRemembersTheStart() throws {
         try requireMLXRuntime()
         let file = try scratchFile(), start = try NFKMLXSwinIR.network(weightsURL: nil, configuration: .tiny)

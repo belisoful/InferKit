@@ -224,6 +224,20 @@ final class NFKMLXWav2Vec2TrainingTests: XCTestCase {
 
     /// A tiny fine-tune lowers the loss, moves the encoder and head, and leaves the frozen feature encoder
     /// exactly where it was; a head-only run moves the head alone.
+    /// On the CPU, whose steps repeat exactly.
+    func testAResumedRunContinuesItsTimeMasks() throws {
+        try requireMLXRuntime()
+        let samples: [Float] = (0 ..< 4000).map { 0.3 * sinf(Float($0) * 0.05) }
+        try Device.withDefaultDevice(.cpu) {
+            try assertAResumedRunContinuesTheDraws("wav2vec2", uncarried: .strays, network: {
+                seededNetwork { NFKMLXWav2Vec2Net(Self.tiny) }
+            }) { net, checkpoint, observer in
+                try NFKMLXWav2Vec2.fineTune(net, examples: { _ in (samples, [1, 2, 3, 3, 4]) }, learningRate: 3e-3, steps: 4,
+                                            checkpoint: checkpoint, observer: observer)
+            }
+        }
+    }
+
     func testAFineTuneLowersTheLossAndHoldsTheFrozenGroups() throws {
         try requireMLXRuntime()
         MLXRandom.seed(3)

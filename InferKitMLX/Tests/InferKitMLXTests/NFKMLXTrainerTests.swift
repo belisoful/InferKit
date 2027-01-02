@@ -407,6 +407,34 @@ final class NFKMLXTrainerTests: XCTestCase {
         XCTAssertEqual(model.weight.dtype, .float32)
     }
 
+    /// The fourth update is the first at a scale the gradient fits, so a run resumed at the starting scale trains nothing.
+    func testAResumedFloat16RunKeepsItsLossScale() throws {
+        try requireMLXRuntime()
+        try assertAResumedRunContinuesTheDraws("float16", uncarried: .strays, network: {
+            Linear(weight: MLXArray([Float(0.5), 0.25, -0.5, 1], [2, 2]), bias: MLXArray.zeros([2]))
+        }) { model, checkpoint, observer in
+            try NFKMLXTrainer.train(model, optimizer: NFKMLXAdam(learningRate: 1e-2), steps: 4, batch: { _ in self.fixedBatch() },
+                                    loss: { model, input, _ in model(input).sum() * 2 }, precision: .float16,
+                                    checkpoint: checkpoint, observer: observer)
+        }
+    }
+
+    func testAnEnginesCheckpointRefusesStateItCannotHold() throws {
+        try requireMLXRuntime()
+        let model = Linear(2, 2), average = NFKMLXModelWeightAverage(model), batch = fixedBatch()
+        let hooks = NFKMLXTrainingCheckpoint.Hooks(resume: { _, _, _ in 0 }, writes: { _, _ in false }, write: { _, _, _, _ in })
+        let checkpoint = NFKMLXTrainingCheckpoint(directory: FileManager.default.temporaryDirectory, everySteps: 1, hooks: hooks)
+        func train(_ carrying: [NFKMLXCarriedState]) throws -> [Float] {
+            try NFKMLXTrainer.train(
+                model, carrying: carrying, optimizer: NFKMLXAdam(learningRate: 1e-2), steps: 1, arrays: { _ in [batch.0, batch.1] },
+                loss: { model, arrays in (model(arrays[0]) - arrays[1]).square().mean() }, clipGradientNorm: nil,
+                accumulationSteps: 1, precision: .float32, accumulation: nil, learningRateSchedule: nil, checkpoint: checkpoint,
+                cachePolicy: .disabledOnGPU, constraint: nil, observer: nil)
+        }
+        XCTAssertEqual(try train([]).count, 1)
+        XCTAssertThrowsError(try train([average.carried])) { XCTAssertTrue("\($0)".contains("averages its weights"), "\($0)") }
+    }
+
     func testTheLossScaleHalvesOnOverflowAndDoublesAfterTwoThousandCleanUpdates() {
         var scale = NFKMLXLossScale()
         XCTAssertFalse(scale.record(finite: false))

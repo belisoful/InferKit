@@ -133,17 +133,39 @@ final class NFKMLXWav2Vec2BertTrainingTests: XCTestCase {
         print("VALIDATION PARITY w2v-bert steps: " + lines.joined(separator: ", "))
     }
 
-    /// A tiny fine-tune lowers the loss; the saved directory reloads through the network builder with the
-    /// same logits and transcribes through the `@objc` factory.
-    func testTheFineTunedDirectoryRoundTripsThroughTheFactory() throws {
-        try requireMLXRuntime()
-        MLXRandom.seed(11)
+    private static var tiny: NFKMLXWav2Vec2BertConfiguration {
         var c = NFKMLXWav2Vec2BertConfiguration()
         c.hiddenSize = 32
         c.outputHiddenSize = 32
         c.numHiddenLayers = 1
         c.numAttentionHeads = 2
         c.intermediateSize = 64
+        return c
+    }
+
+    /// On the CPU, whose steps repeat exactly.
+    func testAResumedRunContinuesItsTimeMasks() throws {
+        try requireMLXRuntime()
+        let release = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: release) }
+        try NFKMLXWav2Vec2Bert.save(seededNetwork { NFKMLXWav2Vec2BertNet(Self.tiny) }, tokenizer: nil, toDirectoryURL: release)
+        let samples = (0 ..< 16000).map { Float(sin(Double($0) * 0.05) * 0.3) }
+        try Device.withDefaultDevice(.cpu) {
+            try assertAResumedRunContinuesTheDraws("w2v-bert", uncarried: .strays, network: {
+                try seededNetwork { try NFKMLXWav2Vec2Bert.network(directoryURL: release, vocabulary: ["A", "B", "C", "D"]) }
+            }) { net, checkpoint, observer in
+                try NFKMLXWav2Vec2Bert.fineTune(net, examples: { _ in (samples, [1, 2, 3]) }, timeMasking: true, learningRate: 1e-3,
+                                                warmupSteps: 0, steps: 4, checkpoint: checkpoint, observer: observer)
+            }
+        }
+    }
+
+    /// A tiny fine-tune lowers the loss; the saved directory reloads through the network builder with the
+    /// same logits and transcribes through the `@objc` factory.
+    func testTheFineTunedDirectoryRoundTripsThroughTheFactory() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(11)
+        let c = Self.tiny
         let release = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let saved = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer {

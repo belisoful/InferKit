@@ -124,6 +124,8 @@ public struct NFKMLXGradientAccumulation: Sendable {
 ///   must be a recipe's reference optimizer or an ``NFKMLXResumableOptimizer``.
 /// - The same file records the state a run seeded through ``NFKMLXFineTune`` draws from, so a resumed run
 ///   continues its dropout masks. A run without a seed draws from MLX's global state, which no file records.
+/// - It also records what a recipe carries from step to step: its average of the weights, its seeded
+///   augmentations, and a float16 run's loss scale. A resumed run ends where the uninterrupted one would.
 ///
 /// Introduced in InferKit 0.4.0 (`optimizerStateURL`, `resumes`).
 public struct NFKMLXTrainingCheckpoint: Sendable {
@@ -175,7 +177,7 @@ public struct NFKMLXTrainingCheckpoint: Sendable {
 
     /// The completed-update count of the run to continue, after loading its weights into `model` and
     /// its state into `optimizer`; 0 when there is nothing to resume.
-    func resume(_ model: Module, optimizer: Optimizer) throws -> Int {
+    func resume(_ model: Module, optimizer: Optimizer, carrying: [NFKMLXCarriedState] = []) throws -> Int {
         if let hooks {
             return try hooks.resume(model, optimizer, randomState)
         }
@@ -189,19 +191,20 @@ public struct NFKMLXTrainingCheckpoint: Sendable {
         let state = try NFKMLXOptimizerState.load(from: optimizerStateURL)
         try NFKMLXOptimizerState.restore(state.arrays, into: optimizer)
         NFKMLXOptimizerState.restore(state.randomState, into: randomState)
+        try NFKMLXCarriedState.restore(state.carried, into: carrying)
         return state.completedSteps
     }
 
     /// Writes the model and, when one is named, the optimizer's state after `completedSteps` updates.
-    func write(_ model: Module, optimizer: Optimizer, completedSteps: Int) throws {
+    func write(_ model: Module, optimizer: Optimizer, carrying: [NFKMLXCarriedState] = [], completedSteps: Int) throws {
         if let hooks {
             try hooks.write(model, optimizer, randomState, completedSteps)
             return
         }
         try NFKMLXWeights.save(model, to: url)
         if let optimizerStateURL {
-            try NFKMLXOptimizerState.save(optimizer, randomState: randomState, completedSteps: completedSteps,
-                                           to: optimizerStateURL)
+            try NFKMLXOptimizerState.save(optimizer, randomState: randomState, carrying: carrying,
+                                          completedSteps: completedSteps, to: optimizerStateURL)
         }
     }
 }
@@ -387,6 +390,17 @@ struct NFKMLXLossScale {
         }
         return true
     }
+
+    var arrays: [String: MLXArray] {
+        ["scale": MLXArray(scale), "clean_updates": MLXArray(Int32(cleanUpdates))]
+    }
+
+    /// A file written without the scale leaves it as it is.
+    mutating func restore(_ arrays: [String: MLXArray]) {
+        guard let scale = arrays["scale"], let clean = arrays["clean_updates"] else { return }
+        self.scale = scale.item(Float.self)
+        cleanUpdates = Int(clean.item(Int32.self))
+    }
 }
 
 /// Runs a supervised training loop over an MLX module.
@@ -558,8 +572,32 @@ public enum NFKMLXTrainer {
         constraint: ((Model) -> Void)? = nil,
         observer: Observer? = nil
     ) throws -> [Float] {
+        try train(model, carrying: [], optimizer: optimizer, steps: steps, arrays: arrays, loss: loss,
+                  clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps, precision: precision,
+                  accumulation: accumulation, learningRateSchedule: learningRateSchedule, checkpoint: checkpoint,
+                  cachePolicy: cachePolicy, constraint: constraint, observer: observer)
+    }
+
+    /// The run of a recipe that keeps state of its own between steps; see ``NFKMLXCarriedState``.
+    static func train<Model: Module>(
+        _ model: Model,
+        carrying: [NFKMLXCarriedState],
+        optimizer: Optimizer,
+        steps: Int,
+        arrays: (Int) throws -> [MLXArray],
+        loss: @escaping (Model, [MLXArray]) -> MLXArray,
+        clipGradientNorm: Float?,
+        accumulationSteps: Int,
+        precision: NFKMLXTrainingPrecision,
+        accumulation: NFKMLXGradientAccumulation?,
+        learningRateSchedule: NFKMLXLearningRateSchedule?,
+        checkpoint: NFKMLXTrainingCheckpoint?,
+        cachePolicy: NFKMLXTrainingCachePolicy,
+        constraint: ((Model) -> Void)?,
+        observer: Observer?
+    ) throws -> [Float] {
         try NFKMLXChunkedProducts.training {
-            try run(model, optimizer: optimizer, steps: steps, arrays: arrays, loss: loss,
+            try run(model, carrying: carrying, optimizer: optimizer, steps: steps, arrays: arrays, loss: loss,
                     accumulationSteps: accumulationSteps, clipGradientNorm: clipGradientNorm,
                     learningRateSchedule: learningRateSchedule,
                     precision: precision, accumulation: accumulation, checkpoint: checkpoint, cachePolicy: cachePolicy,
@@ -605,6 +643,7 @@ public enum NFKMLXTrainer {
     /// The loop every entry point shares, over an arbitrary number of per-step arrays.
     private static func run<Model: Module>(
         _ model: Model,
+        carrying: [NFKMLXCarriedState] = [],
         optimizer: Optimizer,
         steps: Int,
         arrays: (Int) throws -> [MLXArray],
@@ -675,15 +714,19 @@ public enum NFKMLXTrainer {
             throw NFKMLXError.unsupportedConfiguration(
                 "an update averages at least one batch; accumulationSteps was \(accumulationSteps)")
         }
-        guard checkpoint?.hooks == nil || (accumulation == nil && precision != .float16) else {
+        guard checkpoint?.hooks == nil || (accumulation == nil && precision != .float16 && carrying.isEmpty) else {
             throw NFKMLXError.unsupportedConfiguration(
-                "an engine's checkpoint holds no loss scale and no partly accumulated gradient, so it takes neither "
-                + "float16 nor a grouping rule")
+                "an engine's checkpoint holds no loss scale, no partly accumulated gradient, and no state a recipe carries, "
+                + "so it takes neither float16, nor a grouping rule, nor a recipe that averages its weights or draws in order")
         }
         let fullPrecision = valueAndGrad(model: model) { model, arrays in [loss(model, arrays)] }
         var lossScale = NFKMLXLossScale()
         // A resumed run loads its float32 checkpoint before the frozen parameters are cast.
-        let firstStep = try checkpoint?.resume(model, optimizer: optimizer) ?? 0
+        var carrying = carrying
+        if precision == .float16 {
+            carrying.append(NFKMLXCarriedState(name: "loss_scale", arrays: { lossScale.arrays }, restore: { lossScale.restore($0) }))
+        }
+        let firstStep = try checkpoint?.resume(model, optimizer: optimizer, carrying: carrying) ?? 0
         let frozen = precision.dtype.map { NFKMLXHalfFrozenParameters(of: model, dtype: $0) }
         defer { frozen?.restore() }
         let lossAndGradient: (Model, [MLXArray]) -> ([MLXArray], ModuleParameters) = { model, arrays in
@@ -746,7 +789,7 @@ public enum NFKMLXTrainer {
             guard let checkpoint else { return }
             // A checkpoint holds the frozen parameters at the precision the model was built in.
             frozen?.restore()
-            try checkpoint.write(model, optimizer: optimizer, completedSteps: completedSteps)
+            try checkpoint.write(model, optimizer: optimizer, carrying: carrying, completedSteps: completedSteps)
             frozen?.apply()
         }
 
@@ -781,6 +824,9 @@ public enum NFKMLXTrainer {
                     updates += 1
                 }
                 let step = report(batch, loss: batchLoss, updated: completes, norm: norm, since: start)
+                if completes {
+                    carrying.forEach { $0.updated?(model) }
+                }
                 if completes, let checkpoint, updates % checkpoint.everySteps == 0 {
                     try write(after: batch + 1)
                 }
@@ -814,6 +860,7 @@ public enum NFKMLXTrainer {
             let stepLoss = try checked(lossValue, at: step)
             history.append(stepLoss)
             let completed = report(step, loss: stepLoss, norm: norm, since: start)
+            carrying.forEach { $0.updated?(model) }
             let due = checkpoint.map { (step + 1) % $0.everySteps == 0 } ?? false
             if due, checkpoint?.hooks == nil {
                 try write(after: step + 1)

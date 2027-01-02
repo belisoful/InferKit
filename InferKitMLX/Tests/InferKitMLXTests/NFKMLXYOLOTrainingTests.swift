@@ -144,7 +144,7 @@ final class NFKMLXYOLOTrainingTests: XCTestCase {
         try requireMLXRuntime()
         let linear = Linear(3, 2)
         linear.update(parameters: ModuleParameters.unflattened(["weight": MLXArray.ones([2, 3]), "bias": MLXArray.zeros([2])]))
-        var average = NFKMLXModelWeightAverage(linear)
+        let average = NFKMLXModelWeightAverage(linear)
         for step in 0 ..< 3 {
             linear.update(parameters: ModuleParameters.unflattened(["weight": MLXArray.ones([2, 3]) * Float(step + 2),
                                                                     "bias": MLXArray.ones([2]) * Float(-(step + 1))]))
@@ -188,7 +188,7 @@ final class NFKMLXYOLOTrainingTests: XCTestCase {
         }
         let start = weight(0) + 0, frozenStart = weight(1) + 0
         eval(start, frozenStart)
-        var average = NFKMLXModelWeightAverage(trainableParametersOf: model, decay: 0.9)
+        let average = NFKMLXModelWeightAverage(trainableParametersOf: model, decay: 0.9)
         let moved = start + 1
         model.update(parameters: ModuleParameters.unflattened([("layers.0.weight", moved),
                                                                ("layers.1.weight", frozenStart + 5)]))
@@ -196,5 +196,23 @@ final class NFKMLXYOLOTrainingTests: XCTestCase {
         average.apply(to: model)
         XCTAssertLessThan(abs(weight(0) - (start * 0.9 + moved * 0.1)).max().item(Float.self), 1e-6)
         XCTAssertEqual(abs(weight(1) - (frozenStart + 5)).max().item(Float.self), 0, "a frozen weight is not averaged")
+    }
+
+    /// On the CPU, whose steps repeat exactly. The second run groups its batches as ultralytics does, which takes the
+    /// trainer's other loop.
+    func testAResumedRunContinuesItsAverage() throws {
+        try requireMLXRuntime()
+        let item = batch()
+        eval(item.images)
+        try Device.withDefaultDevice(.cpu) {
+            for nominal in [nil, 2] {
+                try assertAResumedRunContinuesTheDraws("yolo \(nominal ?? 0)", uncarried: .refuses, network: {
+                    seededNetwork { NFKMLXYOLONet(.tiny) }
+                }) { net, checkpoint, observer in
+                    try NFKMLXYOLO.fineTune(net, examples: { _ in item }, steps: 4, stepsPerEpoch: 4, nominalBatchSize: nominal,
+                                            checkpoint: checkpoint, observer: observer)
+                }
+            }
+        }
     }
 }

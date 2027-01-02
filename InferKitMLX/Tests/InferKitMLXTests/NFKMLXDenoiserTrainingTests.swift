@@ -193,6 +193,22 @@ final class NFKMLXDenoiserTrainingTests: XCTestCase {
         XCTAssertTrue(net.modules().allSatisfy { !$0.training }, "a fine-tune restores evaluation mode")
     }
 
+    /// On the CPU, whose steps repeat exactly. Two micro-batches an update draw twice before each checkpoint.
+    func testAResumedRunContinuesItsAugmentation() throws {
+        try requireMLXRuntime()
+        let (noisy, clean) = pair(length: 4064)
+        eval(noisy, clean)
+        let augmentation = NFKMLXDenoiserAugmentation(remix: true, shift: 64)
+        try Device.withDefaultDevice(.cpu) {
+            try assertAResumedRunContinuesTheDraws("denoiser", uncarried: .strays, network: {
+                try seededNetwork { try NFKMLXDenoiser.network(weightsURL: nil, baseChannels: 4) }
+            }) { net, checkpoint, observer in
+                try NFKMLXDenoiser.fineTune(net, examples: { _ in (noisy, clean) }, augmentation: augmentation, steps: 4,
+                                            accumulationSteps: 2, checkpoint: checkpoint, observer: observer)
+            }
+        }
+    }
+
     func testFineTuningLowersTheLossAndReloadsThroughBothFactories() throws {
         try requireMLXRuntime()
         let net = try NFKMLXDenoiser.network(weightsURL: nil, baseChannels: 4)

@@ -110,6 +110,36 @@ public enum NFKMLXFineTune {
         seed: UInt64? = nil,
         observer: NFKMLXTrainer.Observer? = nil
     ) throws -> [Float] {
+        try run(net, carrying: [], freezing: freezing, optimizer: optimizer, reference: reference,
+                referenceSchedule: referenceSchedule, steps: steps, arrays: arrays, loss: loss,
+                clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps, precision: precision,
+                accumulation: accumulation, learningRateSchedule: learningRateSchedule, checkpoint: checkpoint,
+                cachePolicy: cachePolicy, constraint: constraint, seed: seed, observer: observer)
+    }
+
+    /// The sequence of a recipe that keeps state of its own between steps, such as an average of the weights or a generator
+    /// its augmentations draw from. A checkpoint that resumes holds each part; see ``NFKMLXCarriedState``.
+    static func run<Net: Module>(
+        _ net: Net,
+        carrying: [NFKMLXCarriedState],
+        freezing: () throws -> Void,
+        optimizer: Optimizer?,
+        reference: () -> Optimizer,
+        referenceSchedule: () -> NFKMLXLearningRateSchedule,
+        steps: Int,
+        arrays: (Int) throws -> [MLXArray],
+        loss: @escaping (Net, [MLXArray]) -> MLXArray,
+        clipGradientNorm: Float?,
+        accumulationSteps: Int = 1,
+        precision: NFKMLXTrainingPrecision = .float32,
+        accumulation: NFKMLXGradientAccumulation? = nil,
+        learningRateSchedule: NFKMLXLearningRateSchedule? = nil,
+        checkpoint: NFKMLXTrainingCheckpoint? = nil,
+        cachePolicy: NFKMLXTrainingCachePolicy = .disabledOnGPU,
+        constraint: ((Net) -> Void)? = nil,
+        seed: UInt64? = nil,
+        observer: NFKMLXTrainer.Observer? = nil
+    ) throws -> [Float] {
         let randomState = seed.map { MLXRandom.RandomState(seed: $0) }
         var checkpoint = checkpoint
         checkpoint?.randomState = randomState
@@ -119,7 +149,7 @@ public enum NFKMLXFineTune {
             // single rate, which an optimizer such as Adafactor does not have.
             let schedule = learningRateSchedule ?? (optimizer == nil ? referenceSchedule() : nil)
             return try NFKMLXTrainer.train(
-                net, optimizer: optimizer ?? reference(), steps: steps,
+                net, carrying: carrying, optimizer: optimizer ?? reference(), steps: steps,
                 arrays: arrays, loss: loss,
                 clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps, precision: precision,
                 accumulation: accumulation,

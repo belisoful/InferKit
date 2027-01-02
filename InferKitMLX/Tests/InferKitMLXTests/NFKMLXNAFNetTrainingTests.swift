@@ -179,4 +179,20 @@ final class NFKMLXNAFNetTrainingTests: XCTestCase {
         let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: NFKMLXZeroDCETrainingTests.darkImage(32)]))
         XCTAssertNotNil(result.output(forKey: NFKOutputImage), "the variant factory restores with the trained weights")
     }
+
+    /// On the CPU, whose steps repeat exactly.
+    func testAResumedRunContinuesItsAugmentation() throws {
+        try requireMLXRuntime()
+        let (degraded, clean) = Self.pairs(batch: 2, size: 32)
+        var recipe = NFKMLXNAFNetTrainingRecipe.sidd
+        recipe.augmentation = NFKMLXNAFNetAugmentation(patchSize: 16, flip: true, rotation: true)
+        try Device.withDefaultDevice(.cpu) {
+            try assertAResumedRunContinuesTheDraws("nafnet", uncarried: .strays, network: {
+                seededNetwork { NFKMLXNAFNet.makeNet(Self.tinyConfiguration()) }
+            }) { net, checkpoint, observer in
+                try NFKMLXNAFNet.fineTune(net, examples: { _ in (degraded, clean) }, recipe: recipe, steps: 4,
+                                          checkpoint: checkpoint, observer: observer)
+            }
+        }
+    }
 }
