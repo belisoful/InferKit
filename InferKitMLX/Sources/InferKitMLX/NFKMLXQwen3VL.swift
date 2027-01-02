@@ -381,6 +381,13 @@ public final class NFKMLXQwen3VLVisionNet: Module {
     /// `get_image_features` casts them, so a bfloat16 load computes the image path in bfloat16.
     public func callAsFunction(_ pixelValues: MLXArray, grid: (t: Int, h: Int, w: Int))
         -> (output: MLXArray, deepstack: [MLXArray]) {
+        let (hidden, deepstack) = unmerged(pixelValues, grid: grid)
+        return (merger(hidden), deepstack)
+    }
+
+    /// The last block's states `[patches, hidden]`, which ``merger`` folds into the image features, and the
+    /// deepstack feature maps.
+    func unmerged(_ pixelValues: MLXArray, grid: (t: Int, h: Int, w: Int)) -> (hidden: MLXArray, deepstack: [MLXArray]) {
         let pixels = pixelValues.asType(NFKReferenceRounding.parameterType(of: patchEmbed))
         var hidden = patchEmbed(pixels) + interpolatedPositionEmbedding(grid: grid)
         let (cos, sin) = rotaryEmbedding(grid: grid)
@@ -392,7 +399,7 @@ public final class NFKMLXQwen3VLVisionNet: Module {
                 deepstack.append(deepstackMergers[stack](hidden))
             }
         }
-        return (merger(hidden), deepstack)
+        return (hidden, deepstack)
     }
 
     /// The learned 48×48 position embedding bilinearly interpolated to the image's grid, then reordered
@@ -495,12 +502,12 @@ public final class NFKMLXQwen3VL: NSObject {
     static let optionalFiles = ["preprocessor_config.json", "vocab.json", "merges.txt", "added_tokens.json"]
     static let weightFiles = ["model.safetensors", "model.safetensors.index.json"]
 
-    private let visionNet: NFKMLXQwen3VLVisionNet
+    let visionNet: NFKMLXQwen3VLVisionNet
     let textDecoder: NFKMLXLanguageNet
     /// The strengths the held adapters were loaded at, in load order; empty for a model that holds none.
     var adapterStrengths: [Float] = []
     private let tokenizer: NFKTokenizer
-    private let processor: NFKMLXQwen3VLImageProcessor
+    let processor: NFKMLXQwen3VLImageProcessor
     private let endTokens: Set<Int>
     /// The release directory the model loaded from, or nil for a model built in memory.
     var releaseDirectoryURL: URL?
@@ -1112,6 +1119,10 @@ extension NFKMLXQwen3VL: NFKMLXVisionChatModel {
     var chatAdapterStrengths: [Float] { adapterStrengths }
 
     func prepareChatImage(_ image: CGImage) -> NFKMLXVisionImage {
+        prepareChatImage(image, processor: processor)
+    }
+
+    func prepareChatImage(_ image: CGImage, processor: NFKMLXQwen3VLImageProcessor) -> NFKMLXVisionImage {
         let (pixelValues, grid) = processor.process(image)
         let merged = grid.t * (grid.h / processor.mergeSize) * (grid.w / processor.mergeSize)
         return NFKMLXVisionImage(pixels: pixelValues, expansion: String(repeating: "<|image_pad|>", count: merged),

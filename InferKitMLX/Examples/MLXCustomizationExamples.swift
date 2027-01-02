@@ -270,6 +270,36 @@ final class MLXCustomizationExamples: XCTestCase {
         }
     }
 
+    // Docs/examples.md: Teaching Qwen3-VL your own images and conversations
+    func testExampleTeachingQwen3VLOwnConversations() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A tiny network stands in for a release; an example is each image's patches and grid, the
+        // conversation's ids with one image token for each merged patch, and the ids to score.
+        let vision = NFKMLXQwen3VLVisionConfiguration(
+            hiddenSize: 32, depth: 3, headCount: 2, intermediateSize: 64, patchSize: 4, outHiddenSize: 32, positionGridSide: 4,
+            deepstackLayers: [0, 1, 2])
+        var decoder = NFKMLXQwen3VL.decoderConfiguration
+        decoder.hiddenSize = 32
+        decoder.layerCount = 3
+        decoder.headCount = 2
+        decoder.keyValueHeadCount = 1
+        decoder.headDimensions = 16
+        decoder.intermediateSize = 48
+        let tiny = NFKMLXQwen3VLNet(vision: vision, decoder: decoder)
+        let imageToken = 151_655, text = [17, 42, 99, 7]
+        let example = NFKMLXQwen3VLTrainingExample(
+            images: [(pixelValues: MLXRandom.normal([16, 96]), grid: (t: 1, h: 4, w: 4))],
+            inputIds: [Int](repeating: imageToken, count: 4) + text,
+            labels: [Int32](repeating: NFKMLXCausalLanguageObjective.ignoredLabel, count: 4) + text.map(Int32.init))
+        let history = try NFKMLXQwen3VL.fineTune(tiny, examples: { _ in example }, steps: 2)
+        XCTAssertEqual(history.count, 2)
+        let tuned = FileManager.default.temporaryDirectory.appendingPathComponent("qwen3vl-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+        try NFKMLXQwen3VL.saveAdapters(of: tiny, toDirectoryURL: tuned, baseModel: "Qwen/Qwen3-VL-2B-Instruct")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tuned.appendingPathComponent("adapter_config.json").path))
+    }
+
     /// A UNet of two or three narrow levels, which stands in for a release's.
     private func narrowed(_ release: NFKMLXSDUNetConfiguration, _ channels: [Int], attends: [Bool]) -> NFKMLXSDUNetConfiguration {
         var configuration = release

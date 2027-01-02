@@ -905,6 +905,11 @@ The figures have three limits:
 - ``NFKMLXSAM3Trainable``
 - ``NFKMLXCosmosTokenizerObjective``
 - ``NFKMLXCosmosTokenizerTrainable``
+- ``NFKMLXQwen3VLNet``
+- ``NFKMLXQwen3VLTrainingExample``
+- ``NFKMLXQwen3VLTrainable``
+- ``NFKMLXQwen3VLFineTuning``
+- ``NFKMLXQwen3VLFineTuneOptions``
 - ``NFKMLXSmolVLMTrainingExample``
 - ``NFKMLXSmolVLMTrainable``
 - ``NFKMLXSmolVLMFineTuning``

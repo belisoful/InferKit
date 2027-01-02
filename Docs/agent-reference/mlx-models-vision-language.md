@@ -144,6 +144,13 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   transposes `down_proj`. The 4B keeps the 2B's 24-block tower; the 8B, 32B, and 30B-A3B run the
   27-block one. Held to their released headers by shape, tower and decoder together: 713 / 750 /
   1058 / 930 tensors, 0 missing, 0 mismatched, 0 unaccounted.
+  Customization: `NFKMLXQwen3VL.fineTune` (`NFKMLXQwen3VLTraining.swift`), the step of QwenLM/Qwen3-VL's `qwen-vl-finetune` at
+  96588727, for the 2B and the 4B. The default is LoRA at rank 8 and alpha 16 on the decoder's attention projections, scored on
+  every assistant turn.
+  - `run_reference.py qwen3vl_loss` (`IK_PARITY_QWEN3_VL_LOSS`) runs the step at a tiny random configuration.
+  - The released 2B, its weights in bfloat16, takes 1.0 s a step on an M1 Max over a 448-pixel picture and 222 tokens, and
+    peaks at 7.5 GB. Twenty steps at 5e-4 teach it an answer it does not give, and the release with the saved adapters held
+    beside it gives it. No released 4B has been trained here.
 - `NFKMLXPixtralVisionNet` / `NFKMLXPixtralConnector` / `NFKMLXPixtral` — the vision tower of a third
   VLM, Pixtral 12B (`mistral-experimental/pixtral-12b`, Mistral, Apache-2.0), and a third vision
   architecture beside SmolVLM's SigLIP and Qwen3-VL's merge-block ViT. Pixtral's encoder is a

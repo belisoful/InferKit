@@ -7652,6 +7652,61 @@ id<NFKInferenceBackend> tuned = [NFKMLXSmolVLM backendWithDirectoryURL:tunedDire
   `learningRateSchedule` (`warmupSteps` in Objective-C).
 - Each layer is recomputed in the backward pass, so a step holds one layer's activations at a time.
 
+### Teaching Qwen3-VL your own images and conversations
+
+Qwen3-VL's 2B and 4B fine-tune by the training code their authors publish: LoRA on the decoder's query, key,
+value, and output projections, the image tower frozen. The model builds an example from an image, a question,
+and the answer to teach, or from a whole conversation.
+
+```swift
+let model = try NFKMLXQwen3VL.model(directoryURL: qwen3VLRelease, precision: .checkpoint, residency: .resident)
+let examples = try mySet.map { try model.trainingExample(image: $0.photo, question: $0.question, answer: $0.answer) }
+
+try NFKMLXQwen3VL.fineTune(model.network, examples: { examples[$0 % examples.count] }, steps: 500,
+                           accumulationSteps: NFKMLXQwen3VL.referenceAccumulationSteps, precision: .bfloat16)
+try NFKMLXQwen3VL.saveAdapters(of: model.network, toDirectoryURL: tuned, baseModel: "Qwen/Qwen3-VL-2B-Instruct")
+
+let adapter = [NFKModelAdapterPath: tuned.appendingPathComponent("adapter_model.safetensors").path, NFKModelAdapterStrength: 1]
+let backend = try NFKMLXModelRegistry.backend(named: NFKMLXQwen3VL.modelName, weightsURL: qwen3VLRelease,
+                                              options: [NFKModelLoadOptionAdapters: [adapter]])
+```
+
+`saveAdapters` writes what PEFT writes, a few megabytes that load beside the release and that PEFT loads over
+the published model. From Objective-C, one call loads the release, trains, and writes that directory:
+
+<!-- objc-check: given NSArray *photos; NSArray<NSString *> *questions; NSArray<NSString *> *answers; NSURL *tunedDirectory; -->
+```objc
+NFKMLXQwen3VLFineTuneOptions *options = [[NFKMLXQwen3VLFineTuneOptions alloc] init];
+options.steps = 500;
+options.accumulationSteps = NFKMLXQwen3VL.referenceAccumulationSteps;
+options.trainsInHalfPrecision = YES;
+options.baseModel = @"Qwen/Qwen3-VL-2B-Instruct";
+NSArray<NSNumber *> *losses = [NFKMLXQwen3VLFineTuning fineTuneWithDirectoryURL:releaseDirectory
+                                                                         images:photos
+                                                                      questions:questions
+                                                                        answers:answers
+                                                                        options:options
+                                                             outputDirectoryURL:tunedDirectory
+                                                                          error:&error];
+NSString *file = [tunedDirectory URLByAppendingPathComponent:@"adapter_model.safetensors"].path;
+NSDictionary *adapter = @{ NFKModelAdapterPath: file, NFKModelAdapterStrength: @1 };
+NSDictionary *loadOptions = @{ NFKModelLoadOptionAdapters: @[ adapter ] };
+id<NFKInferenceBackend> tuned = [NFKMLXModelRegistry backendNamed:NFKMLXQwen3VL.modelName
+                                                       weightsURL:releaseDirectory
+                                                          options:loadOptions
+                                                            error:&error];
+```
+
+- Every assistant turn is scored through its end; the questions and the images are not.
+- To write a release directory instead, merge and save: `NFKMLXLoRA.merge(into:)`, then
+  `save(_:toDirectoryURL:release:)` (`mergesAdapters` in Objective-C).
+- `trainable: .mergerAndDecoder` trains every weight of the image merger and the decoder, and needs memory for
+  their gradients and optimizer state. Load the release at float32 for it.
+- `maximumPixels` bounds an example's image, 451,584 pixels by default, which is 441 tokens. Inference reads a
+  larger image at the release's own bound.
+- The rate, 1e-5, is the authors' script for the 4B, which trains without LoRA. They publish no LoRA rate, so
+  treat it as a starting point.
+
 ### Teaching Sa2VA your own referring segmentation
 
 Sa2VA's authors fine-tune it with LoRA on the language model while training the `[SEG]` bridge and SAM's

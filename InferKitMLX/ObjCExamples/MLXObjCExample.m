@@ -2663,6 +2663,26 @@
 	XCTAssertTrue([NFKMLXSmolVLM respondsToSelector:@selector(backendWithDirectoryURL:error:)]);
 }
 
+// Docs/examples.md: Teaching Qwen3-VL your own images and conversations. The fine-tune's settings, its entry,
+// and the factory that loads the adapter it writes; a run reads a release, which the Swift tests cover.
+- (void)testQwen3VLFineTuneReachesObjectiveC
+{
+	NFKMLXQwen3VLFineTuneOptions *options = [[NFKMLXQwen3VLFineTuneOptions alloc] init];
+	XCTAssertEqual(options.rank, 8);
+	XCTAssertEqualWithAccuracy(options.alpha, 16.0f, 1e-6);
+	XCTAssertEqualWithAccuracy(options.dropout, 0.05f, 1e-6);
+	XCTAssertEqualWithAccuracy(options.learningRate, NFKMLXQwen3VL.referenceLearningRate, 1e-12);
+	XCTAssertEqualWithAccuracy(options.warmupRatio, 0.03, 1e-12);
+	XCTAssertEqual(options.maximumPixels, NFKMLXQwen3VL.referenceMaximumPixels);
+	XCTAssertFalse(options.mergesAdapters);
+	XCTAssertNil(options.baseModel);
+	options.accumulationSteps = NFKMLXQwen3VL.referenceAccumulationSteps;
+	XCTAssertEqual(options.accumulationSteps, 16);
+	XCTAssertTrue([NFKMLXQwen3VLFineTuning respondsToSelector:
+	               @selector(fineTuneWithDirectoryURL:images:questions:answers:options:outputDirectoryURL:error:)]);
+	XCTAssertTrue([NFKMLXModelRegistry respondsToSelector:@selector(backendNamed:weightsURL:options:error:)]);
+}
+
 // Docs/examples.md: Teaching Marigold your own depth, and Teaching the ×4 upscaler your own pictures. The settings and the
 // entries; a run reads a release, which the Swift tests cover.
 - (void)testLatentDiffusionFineTunesReachObjectiveC

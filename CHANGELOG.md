@@ -690,6 +690,22 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Qwen3-VL fine-tunes on your own images and conversations
+
+- `NFKMLXQwen3VL.fineTune` trains the 2B and the 4B by their authors' training code: LoRA at rank 8 and alpha
+  16 on the decoder's attention projections, AdamW at 1e-5, a warm-up over 3% of the updates, and a cosine
+  to zero. `NFKMLXQwen3VLTrainable.mergerAndDecoder` trains the image merger and the decoder instead.
+- `trainingExample(image:question:answer:maximumPixels:)` and `trainingExample(messages:images:maximumPixels:)`
+  build an example through the release's processor, chat template, and tokenizer. Every assistant turn is
+  scored, and nothing else.
+- `saveAdapters(of:toDirectoryURL:baseModel:)` writes PEFT's `adapter_model.safetensors` and
+  `adapter_config.json`, which `NFKModelLoadOptionAdapters` loads beside the release.
+  `save(_:toDirectoryURL:release:)` writes a release directory once the adapters are merged.
+- A decoder loaded at `.checkpoint` trains its adapters over the release's bfloat16 weights.
+- Objective-C runs the whole sequence through `NFKMLXQwen3VLFineTuning` and `NFKMLXQwen3VLFineTuneOptions`.
+- `NFKMLXQwen3VLNet` joins the image tower and the decoder as one network, and
+  `NFKMLXLearningRateSchedule.cosineWithWarmup(steps:warmupSteps:)` is transformers' cosine schedule.
+
 #### SmolVLM2 fine-tunes on your own images and questions
 
 - `NFKMLXSmolVLM.fineTune` trains the 256M, 500M, and 2.2B by the notebook their authors publish: LoRA at

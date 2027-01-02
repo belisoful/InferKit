@@ -125,6 +125,18 @@ public struct NFKMLXLearningRateSchedule {
         }
     }
 
+    /// transformers' `get_cosine_schedule_with_warmup`, its `Trainer`'s `cosine`: `k / warmupSteps` during
+    /// the warm-up, then half a cosine to zero at `steps`.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    public static func cosineWithWarmup(steps: Int, warmupSteps: Int) -> NFKMLXLearningRateSchedule {
+        NFKMLXLearningRateSchedule { step in
+            if step < warmupSteps { return Float(step) / Float(max(1, warmupSteps)) }
+            let progress = Float(step - warmupSteps) / Float(max(1, steps - warmupSteps))
+            return max(0, 0.5 * (1 + cos(Float.pi * progress)))
+        }
+    }
+
     /// SAM 3's `InverseSquareRootParamScheduler`: a linear warm-up over `warmupSteps`, decay as
     /// `1 / √((k + timescale − warmupSteps) / timescale)` after it, and a linear cool-down over the
     /// last `cooldownSteps` of a run of `steps`.

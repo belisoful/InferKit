@@ -325,14 +325,20 @@ extension NFKMLXLanguageNet {
 
     /// The normalized hidden states of a training pass over embeddings `[1, T, hidden]`, with no cache, each
     /// layer's dropout under its own seed and its activations recomputed in the backward pass where asked.
-    func trainingHiddenStates(fromEmbeddings embeddings: MLXArray, dropoutSeed seed: UInt64,
-                              recomputesBlocks: Bool) -> MLXArray {
+    /// `multimodal` is the rotary and the deepstack ``hiddenStates(fromEmbeddings:cache:multimodal:applyFinalNorm:)`` takes.
+    func trainingHiddenStates(fromEmbeddings embeddings: MLXArray, multimodal: NFKLMMultimodal? = nil,
+                              dropoutSeed seed: UInt64, recomputesBlocks: Bool) -> MLXArray {
         let mask = NFKMLXLanguageNet.causalMask(embeddings.dim(1), offset: 0)
         var hidden = embeddings
         for (index, layer) in model.layers.enumerated() {
             hidden = NFKMLXSmolVLMNet.run(layer, on: hidden, dropoutSeed: NFKMLXSmolVLMNet.dropoutSeed(seed, UInt64(index)),
                                           recomputes: recomputesBlocks) {
-                layer($0, mask: mask, cache: nil, layer: index, rope: nil, maskIsCausal: true)
+                layer($0, mask: mask, cache: nil, layer: index, rope: multimodal?.rope, maskIsCausal: true)
+            }
+            if let multimodal, index < multimodal.features.count {
+                let gathered = multimodal.features[index].take(multimodal.featureIndex, axis: 0)
+                    .expandedDimensions(axis: 0).asType(hidden.dtype)
+                hidden = hidden + MLX.where(multimodal.mask, gathered, MLXArray(Float(0)).asType(hidden.dtype))
             }
         }
         return model.norm(hidden)

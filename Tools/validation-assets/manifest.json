@@ -7192,6 +7192,7 @@
         "mixtral",
         "smolvlm",
         "smolvlm_loss",
+        "qwen3vl_loss",
         "gguf",
         "qwen3_vl",
         "gguf_lm",
@@ -9114,6 +9115,12 @@
       "record": "reference/smolvlm-loss.safetensors",
       "environment": "llm",
       "command": "smolvlm_loss --checkpoint $IK_VAL_SMOLVLM2_256M"
+    },
+    {
+      "key": "IK_PARITY_QWEN3_VL_LOSS",
+      "record": "reference/qwen3vl-loss.safetensors",
+      "environment": "llm",
+      "command": "qwen3vl_loss --checkpoint $IK_VAL_QWEN3_VL"
     },
     {
       "key": "IK_PARITY_SD_LORA_LOSS",
