@@ -690,6 +690,17 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Parakeet fine-tunes on your own recordings
+
+- `NFKMLXParakeet.fineTune` trains Parakeet-TDT v2 and v3 on clips and their transcripts with NeMo's
+  token-and-duration transducer loss and the releases' masks, dropout, optimizer, and schedule. By default the
+  prediction network and the joint train and the encoder stays as released; `NFKMLXParakeetTrainable.everything`
+  trains the encoder too.
+- `NFKMLXParakeetExampleReader` builds an example from a clip of up to 40 seconds and its transcript.
+- `network(releaseURL:)` opens the `.nemo` archive, the unpacked directory, or a directory a run saved.
+- Objective-C runs the whole sequence through `NFKMLXParakeetFineTuning` and `NFKMLXParakeetFineTuneOptions`.
+- Nemotron ASR's reference optimizer decays the prediction network's bias once. It decayed it twice.
+
 #### RF-DETR fine-tunes on your own boxes and masks
 
 - `NFKMLXRFDetr.fineTune` and `NFKMLXRFDetrSegmentation.fineTune` train every released size with the `rfdetr`

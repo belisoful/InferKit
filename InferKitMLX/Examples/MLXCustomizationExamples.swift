@@ -353,6 +353,21 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: tuned.appendingPathComponent("adapter_model.safetensors").path))
     }
 
+    // Docs/examples.md: Teaching Parakeet your own recordings
+    func testExampleTeachingParakeetOwnRecordings() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A tiny network stands in for network(releaseURL:); an example is the clip's features and its transcript's ids.
+        let tiny = NFKMLXParakeetNet(.tiny)
+        let examples = [[3, 7, 0], [5, 1]].map {
+            NFKMLXParakeetTrainingExample(features: MLXRandom.normal([1, 64, 16]), labels: $0)
+        }
+        let sampler = NFKMLXBatchSampler(count: examples.count, batchSize: 2, seed: 7)
+        let history = try NFKMLXParakeet.fineTune(tiny, examples: { sampler.indices(forStep: $0).map { examples[$0] } }, steps: 2)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertTrue(history.allSatisfy(\.isFinite))
+    }
+
     // Docs/examples.md: Teaching Voxtral your own recordings
     func testExampleTeachingVoxtralOwnRecordings() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

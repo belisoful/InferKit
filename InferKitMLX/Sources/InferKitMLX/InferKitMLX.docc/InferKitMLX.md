@@ -911,6 +911,12 @@ The figures have three limits:
 - ``NFKMLXGraniteSpeechTrainable``
 - ``NFKMLXGraniteSpeechFineTuning``
 - ``NFKMLXGraniteSpeechFineTuneOptions``
+- ``NFKMLXParakeetExampleReader``
+- ``NFKMLXParakeetTrainingExample``
+- ``NFKMLXParakeetTrainable``
+- ``NFKMLXParakeetObjective``
+- ``NFKMLXParakeetFineTuning``
+- ``NFKMLXParakeetFineTuneOptions``
 - ``NFKMLXGemma2ExampleReader``
 - ``NFKMLXGemma2TrainingExample``
 - ``NFKMLXGemma2FineTuning``

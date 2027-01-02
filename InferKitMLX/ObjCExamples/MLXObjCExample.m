@@ -2699,6 +2699,31 @@
 	XCTAssertTrue([NFKMLXGraniteSpeech respondsToSelector:@selector(graniteSpeechBackendWithDirectoryURL:error:)]);
 }
 
+// Docs/examples.md: Teaching Parakeet your own recordings. The fine-tune's settings and its entry; a run reads the release,
+// which the Swift tests cover.
+- (void)testParakeetFineTuneReachesObjectiveC
+{
+	NFKMLXParakeetFineTuneOptions *options = [[NFKMLXParakeetFineTuneOptions alloc] init];
+	XCTAssertEqual(options.batchSize, 4);
+	XCTAssertEqual(options.learningRate, 0);
+	XCTAssertFalse(options.trainsEncoder);
+	XCTAssertTrue(options.masksSpectrogram);
+	XCTAssertEqualWithAccuracy(options.encoderDropout, NFKMLXParakeet.referenceEncoderDropout, 1e-6);
+	XCTAssertEqualWithAccuracy(options.transducerDropout, NFKMLXParakeet.referenceTransducerDropout, 1e-6);
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/parakeet.nemo"];
+	NSArray *clips = @[ NSData.data ];
+	NSArray<NSString *> *transcripts = @[ @"hello" ];
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXParakeetFineTuning fineTuneWithReleaseURL:absent audio:clips texts:@[] options:options
+	                                           outputDirectoryURL:absent error:&error]);
+	XCTAssertNotNil(error);
+	error = nil;
+	XCTAssertNil([NFKMLXParakeetFineTuning fineTuneWithReleaseURL:absent audio:clips texts:transcripts options:options
+	                                           outputDirectoryURL:absent error:&error]);
+	XCTAssertNotNil(error, @"the release is absent");
+}
+
 // Docs/examples.md: Teaching Gemma 2 your own text. The fine-tune's settings, its entry, and the factories that load
 // the adapter or the release it writes; a run reads a release, which the Swift tests cover.
 - (void)testGemma2FineTuneReachesObjectiveC

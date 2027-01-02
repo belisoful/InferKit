@@ -185,6 +185,25 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   Weights: `nvidia/parakeet-tdt-0.6b-v2` (2.47 GB `.nemo`; v3 and the CTC release are the same encoder).
   The catalog measures it at `c00e3877` (2026-11-19), whose `README.md` points to v3; the `.nemo` is the
   file `ae9ad070` served.
+  - Customization is a head retarget and it ships (`NFKMLXParakeetTraining.swift`): the prediction network and
+    the joint over a frozen FastConformer, or every weight with the batch normalizations held.
+    - The settings are the v2 and v3 `model_config.yaml`: the `tdt` loss at sigma 0.02 and omega 0.1 under
+      `mean_volume`, dropout 0.1 in the encoder and 0.2 in the prediction network and the joint, AdamW (0.9, 0.98)
+      with decay 0.001 at 1e-4 (v2) or 1e-5 (v3), `CosineAnnealing` to 1e-6 with no warmup, no gradient bound.
+      transformers' `loss_tdt.py` names `mean` as the releases' reduction, which both files contradict.
+    - `omega` is a probability. For that share of the kernel's calls NeMo's `GPUTDT` runs the plain transducer
+      recursion over the token logits, without sigma and without a gradient on the durations. A call covers
+      `fused_batch_size` clips, 4.
+    - The release's `tdt` kernel is CUDA alone. `run_reference.py parakeet_loss` (`IK_PARITY_PARAKEET_LOSS`) runs
+      `TDTLossPytorch`, the same recursion, on the CPU; that sigma, the arcs, and the exits agree was read in
+      `gpu_rnnt_kernel.py` at 6c6f76d.
+    - The recursion runs a frame at a time: arrivals from earlier frames summed over the durations, then the
+      labels emitted without advancing chained by a cumulative log-sum. The objective reads 7 of the 1,030 (v2)
+      or 8,198 (v3) scores at a lattice point, so the joint's output runs 32 frames at a time and is recomputed in
+      the backward pass.
+    - `transformers`-layout releases have no `*_tokenizer.model`, and the reader refuses one.
+    - The released v2 takes 0.23 s a step on an M1 Max over one 3.5 s clip and peaks at 2.9 GB. Sixty steps at 3e-4 teach it a
+      transcript with two words changed.
 - `NFKMLXNemotronASR` / `NFKMLXNemotronASRNet` / `NFKMLXNemotronASRBackend` (`@objc`) — **Nemotron ASR
   Streaming 0.6B** (`nvidia/nemotron-speech-streaming-en-0.6b` at `ebe59e5a`, NVIDIA Open Model License),
   the live recognizer: NVIDIA's cache-aware streaming FastConformer with an RNN-T transducer, ported from
@@ -281,7 +300,18 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   (`run_reference.py nemotron_asr_streaming_loss`, `IK_PARITY_NEMOTRON_ASR_STREAMING_LOSS`): each utterance's plain negative log-likelihood at 55.21628 and 38.548912 against 55.216278 and 38.548912, the release's loss at 11.779253 against 11.779252, and its gradient with respect to the logits at max |d| 6.2e-7 over a peak of 0.125.
   The reference optimizer is the configuration's: AdamW at 3.0, betas (0.9, 0.98), weight decay 0.001,
   under `NoamAnnealing` (`d_model` 1024, 8,000 warmup steps, floor 1e-6), with the folded LSTM bias at
-  twice the rate.
+  twice the rate and half the decay.
+  - The half decay follows from the pair. NeMo's prediction network is `LSTMDropout`
+    (`collections/common/parts/rnn.py` at 6c6f76d), a `torch.nn.LSTM` whose layers each keep `bias_ih` and
+    `bias_hh`. `ModelPT.setup_optimizer_param_groups` puts every parameter in one group at one decay, and the
+    release's `model_config.yaml` sets no `optim_param_groups` or `optim_param_group_rules` to exempt a bias.
+  - Both biases take the same gradient, so AdamW moves each by the same step `s`. Their sum goes to
+    `(1 − lr·wd)(ih + hh) − 2·lr·s`. One bias at rate `2·lr` reaches that with a decay of `wd / 2`; at the full
+    decay it shrinks by `2·lr·wd`. Parakeet's optimizer follows the same rule, and neither of its two
+    configurations sets those options either.
+  - `run_reference.py parakeet_loss` records it as `decay.*`: three AdamW steps on NeMo's own LSTM pair at the
+    release's peak rate and decay, and one bias at the full decay as the control. Both models' reference
+    optimizers are held to the pair's sum.
   - **Transcripts train as text.** `fineTune(_:transcribed:tokenizer:…)` encodes each transcript with
     `NFKMLXNemotronASRTokenizer.encode` and trains on the ids; `tokenizer(directoryURL:)` reads the
     release's. NeMo trains on the ids of the `.nemo`'s SentencePiece BPE model, so the encoder is

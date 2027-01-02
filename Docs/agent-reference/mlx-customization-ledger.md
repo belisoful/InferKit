@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 121 |
-| `trainable`, no recipe yet | 5 |
+| `ships` | 122 |
+| `trainable`, no recipe yet | 4 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 22 |
@@ -88,7 +88,7 @@ The model entries become 191 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-One hundred twenty-one rows ship a recipe and 5 models are trainable with none written. That is the size of
+One hundred twenty-two rows ship a recipe and 4 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -361,7 +361,7 @@ negatives.
 | `NFKMLXWav2Vec2` | ships | full | public | transformers' `run_speech_recognition_ctc.py`: a retargetable CTC head, the feature encoder frozen, SpecAugment; loss and steps at measured parity. |
 | `NFKMLXWav2Vec2Bert` | ships | full | public | Hugging Face's W2V-BERT recipe: the output adapter and a CTC head added, every parameter trained; loss and steps at measured parity. |
 | `NFKMLXNemotronASR` | ships | head-retarget | public | The release's `model_config.yaml` loss, NeMo's `RNNTLoss` with FastEmit 0.005 and `mean_volume`, matched against the numba kernel and `RNNTLossPytorch`; the encoder projection, prediction network, and joint retrain over the frozen streaming FastConformer under the release's own optimizer. Transcripts train as text through SentencePiece's encoding, whose ids equal those of the `.nemo`'s SentencePiece model on 29 of 29 transcripts. |
-| `NFKMLXParakeet` | trainable | head-retarget | public | NeMo's `TDTLossPytorch` is pure PyTorch and portable. The prediction network and joint retrain over a frozen FastConformer. |
+| `NFKMLXParakeet` | ships | head-retarget or full | public | NeMo's token-and-duration transducer loss as the releases' `model_config.yaml` sets it, with its plain transducer draw, spectrogram masks, dropout, optimizer, and schedule. The prediction network and the joint train over a frozen FastConformer by default, and `.everything` trains the encoder too. |
 | `NFKMLXVAD` | ships | full | public | The release's own recipe: NeMo's masked cross-entropy, SGD, and `PolynomialHoldDecayAnnealing`, matched by `run_reference.py vad_training`. |
 | `NFKMLXSileroVAD` | ships | head-retarget | public | snakers4's `tuning/` (v6.2.1): the decoder alone under Adam at 5e-4, a per-chunk binary cross-entropy weighing non-speech by 0.5. Targets, loss, and two Adam steps measured by `run_reference.py silero_vad_training`. |
 | `NFKMLXAudioTagger` | ships | head-retarget | public | PANNs at d2f4b8c: `finetune_template.py`'s new classifier over the frozen Cnn14, `main.py`'s `clip_bce` and Adam with AMSGrad at 1e-3. Loss and three steps measured by `run_reference.py audio_tagger_training`. |

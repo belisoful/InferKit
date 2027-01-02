@@ -421,6 +421,7 @@ transfer, AdaIN) lists nothing for it.
 | Granite Speech | ibm-granite/granite-speech-models 19d8590 `notebooks/fine_tuning_granite_speech.ipynb`: AdamW 3e-5, no decay, clip 1, a warm-up over a fifth of the run and a linear fall to zero | the 32 examples an update averages, which `accumulationSteps` sets; the notebook's own instruction, where an example takes the prompt the backend writes |
 | Voxtral | Deep-unlearning/Finetune-Voxtral-ASR fff34515 `train_lora.py`, a community recipe over transformers' `Trainer`: AdamW 5e-5, no decay, clip 1, a linear fall to zero; LoRA at rank 8, alpha 32 | the 8 examples an update averages, which `accumulationSteps` sets |
 | Canary-1B-v2 | the release's `model_config.yaml`: AdamW, betas 0.9 / 0.98, decay 0.001, no clip, dropout 0.1, `spec_augment` | the rate and the schedule, which NVIDIA sets for training every weight: `referenceLearningRate` (5e-5) and `referenceSchedule(steps:)` give them, and adapters train at a constant 1e-4, this package's choice; the front end's dither |
+| Parakeet-TDT | the releases' `model_config.yaml`: AdamW 1e-4 (v2) or 1e-5 (v3), betas 0.9 / 0.98, decay 0.001, a cosine to 1e-6, dropout 0.1 in the encoder and 0.2 in the transducer, `spec_augment` | the front end's dither; the encoder's batch statistics, which stay the release's |
 | GTCRN | none published; a bias-corrected Adam at 1e-3, no clip, a constant rate, each this package's choice | — |
 | NU-Wave 2 | `hparameter.yaml`: Adam 2e-4, betas 0.9 / 0.99, epsilon 1e-9, no clip, a constant rate | the random Chebyshev type I pre-filter on the narrow-band copy; `trainingPair` band-limits with the package's windowed-sinc resampler |
 | Conv-TasNet | asteroid's Libri2Mix recipe: Adam 1e-3, clip 5 | the halve-on-plateau schedule and early stopping, which need a validation set; the recipe holds the rate |
@@ -455,8 +456,8 @@ counts below are the ledger's, over its 191 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 121 |
-| `trainable`, no recipe yet | 5 |
+| `ships` | 122 |
+| `trainable`, no recipe yet | 4 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 22 |

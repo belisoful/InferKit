@@ -1248,7 +1248,8 @@ models.
 - **`NFKMLXParakeet`** — Parakeet-TDT 0.6B v2 (NVIDIA, CC-by-4.0), a second speech recognizer beside
   Whisper: a FastConformer encoder and a token-and-duration transducer, greedy TDT decoding, a
   timestamp per token under `NFKOutputSegments`. `backend(directoryURL:)` reads an unpacked `.nemo`;
-  at reference parity against NeMo (tokens and timestamps exact).
+  at reference parity against NeMo (tokens and timestamps exact). `fineTune` trains it on your own
+  recordings at NeMo's transducer loss.
 - **`NFKMLXNemotronASR`** — Nemotron ASR Streaming 0.6B (NVIDIA, NVIDIA Open Model License), a
   cache-aware streaming recognizer: a causal FastConformer whose attention keeps a 70-frame key/value
   window and whose convolutions keep their past frames, and a transducer whose state carries from chunk
@@ -1305,7 +1306,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred twenty-one models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred twenty-two models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

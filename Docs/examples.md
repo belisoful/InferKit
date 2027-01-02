@@ -6701,6 +6701,45 @@ id<NFKInferenceBackend> tuned = [NFKMLXModelRegistry backendNamed:NFKMLXCanary.m
 - The loss scores the prompt beside the text, as the release's does.
   `objective: NFKMLXCanaryObjective(scoresPrompt: false)` scores the text alone.
 
+### Teaching Parakeet your own recordings
+
+Parakeet learns new words, names, and spellings from clips and their transcripts, with NeMo's transducer loss at the
+settings of the release's own configuration. By default the encoder stays as released and the prediction network and
+the joint train.
+
+```swift
+let net = try NFKMLXParakeet.network(releaseURL: parakeetRelease)
+let reader = try NFKMLXParakeetExampleReader(net: net, releaseURL: parakeetRelease)
+let examples = try mySet.map { try reader.example(samples: $0.samples, sampleRate: 16_000, text: $0.transcript) }
+let sampler = NFKMLXBatchSampler(count: examples.count, batchSize: 4, seed: 7)
+
+try NFKMLXParakeet.fineTune(net, examples: { sampler.indices(forStep: $0).map { examples[$0] } }, steps: 500)
+try NFKMLXParakeet.save(net, toDirectoryURL: tuned, release: parakeetRelease)
+let recognizer = try NFKMLXParakeet.backend(directoryURL: tuned)
+```
+
+From Objective-C, one call loads the release, trains, and writes a directory the backend loads. A clip is an
+`NFKAudioAsset` or WAV data:
+
+<!-- objc-check: given NSURL *parakeetRelease; NSArray *clips; NSArray<NSString *> *transcripts; NSURL *tunedDirectory; -->
+```objc
+NFKMLXParakeetFineTuneOptions *options = [[NFKMLXParakeetFineTuneOptions alloc] init];
+options.steps = 500;
+NSArray<NSNumber *> *losses = [NFKMLXParakeetFineTuning fineTuneWithReleaseURL:parakeetRelease
+                                                                         audio:clips
+                                                                         texts:transcripts
+                                                                       options:options
+                                                            outputDirectoryURL:tunedDirectory
+                                                                         error:&error];
+id<NFKInferenceBackend> tuned = [NFKMLXParakeet backendWithDirectoryURL:tunedDirectory error:&error];
+```
+
+- A release is its `.nemo` archive or the unpacked directory. A clip lasts from 0.1 to 40 seconds.
+- Write the transcripts the way the model is to write: cased, with punctuation.
+- `trainable: .everything` (`trainsEncoder = YES` in Objective-C) trains the encoder too, for recordings that
+  sound unlike the release's training data. A step then holds the encoder's activations and gradients.
+- The rate starts at the release's own, 1e-4 for v2 and 1e-5 for v3, and falls to 1e-6 along a cosine.
+
 ### Teaching Voxtral your own recordings
 
 Voxtral trains LoRA adapters on the attention of its decoder and its audio encoder. Mistral publishes no

@@ -31738,6 +31738,218 @@ def run_bisenetv2_loss(image, checkpoint):
     return loss.reshape(1)
 
 
+_PARAKEET_TRAINING_TEXTS = ["The quick brown fox jumps over the lazy dog.", "Dr. Okonkwo re-ran the assay at 4:15 p.m., twice.",
+                            "  two   spaces\tand a tab ", "na\u00efve caf\u00e9 \u2014 50% off", "InferKit, MLX & Metal"]
+
+
+def _parakeet_training_model():
+    """The encoder, prediction network, and joint of NeMo's EncDecRNNTBPEModel at a tiny random configuration, built with
+    the release's dropouts so the joint keeps its layer indices, then set to drop nothing."""
+    from nemo.collections.asr.modules import ConformerEncoder, RNNTDecoder, RNNTJoint
+    model = torch.nn.Module()
+    model.encoder = ConformerEncoder(
+        feat_in=16, feat_out=-1, n_layers=2, d_model=32, subsampling="dw_striding", subsampling_factor=8,
+        subsampling_conv_channels=8, causal_downsampling=False, ff_expansion_factor=4, self_attention_model="rel_pos",
+        n_heads=2, att_context_size=[-1, -1], xscaling=False, untie_biases=True, pos_emb_max_len=5000, use_bias=False,
+        conv_kernel_size=5, conv_norm_type="batch_norm", dropout=0.0, dropout_pre_encoder=0.0, dropout_emb=0.0,
+        dropout_att=0.0)
+    model.decoder = RNNTDecoder(
+        prednet={"pred_hidden": 16, "pred_rnn_layers": 2, "t_max": None, "dropout": 0.2}, vocab_size=12,
+        normalization_mode=None, random_state_sampling=False, blank_as_pad=True)
+    model.joint = RNNTJoint(
+        jointnet={"joint_hidden": 16, "activation": "relu", "dropout": 0.2, "encoder_hidden": 32, "pred_hidden": 16},
+        num_classes=12, num_extra_outputs=5, vocabulary=[str(index) for index in range(12)], log_softmax=None,
+        preserve_memory=False, fuse_loss_wer=False)
+    dropped = 0
+    for module in model.modules():
+        if isinstance(module, torch.nn.Dropout) and module.p > 0:
+            module.p, dropped = 0.0, dropped + 1
+        if isinstance(module, torch.nn.LSTM) and module.dropout > 0:
+            module.dropout, dropped = 0.0, dropped + 1
+    if dropped != 3:
+        raise SystemExit(f"{dropped} dropouts, where the prediction network holds two and the joint one")
+    return model
+
+
+def _parakeet_folded_bias_decay(lstm, generator):
+    """What AdamW does to the two biases each layer of NeMo's prediction LSTM keeps, at Nemotron ASR's peak rate and
+    decay, against one bias standing for their sum: for each layer the sum before (`start`), the gradient of each of three
+    steps, the pair's sum after them (`sum`), and a control, one bias at twice the rate and the full decay (`control`)."""
+    rate, betas, decay, layers = 3.0, (0.9, 0.98), 1e-3, lstm.num_layers
+    biases = [(getattr(lstm, f"bias_ih_l{layer}"), getattr(lstm, f"bias_hh_l{layer}")) for layer in range(layers)]
+    steps = []
+    for _ in range(3):
+        lstm.zero_grad(set_to_none=True)
+        output, _ = lstm(torch.randn(9, 1, lstm.input_size, generator=generator))
+        (output * torch.randn(output.shape, generator=generator)).sum().backward()
+        for ih, hh in biases:
+            if (ih.grad - hh.grad).abs().max() > 1e-6 * ih.grad.abs().max():
+                raise SystemExit("the two biases of a layer receive different gradients")
+        steps.append([ih.grad.clone() for ih, _ in biases])
+
+    def folded(layer, weight_decay):
+        value = torch.nn.Parameter((biases[layer][0] + biases[layer][1]).detach().clone())
+        optimizer = torch.optim.AdamW([value], lr=2 * rate, betas=betas, weight_decay=weight_decay)
+        for step in steps:
+            value.grad = step[layer].clone()
+            optimizer.step()
+        return value.detach()
+
+    record = {}
+    for layer in range(layers):
+        record[f"decay.start.{layer}"] = (biases[layer][0] + biases[layer][1]).detach().clone()
+        record[f"decay.control.{layer}"] = folded(layer, decay)
+        record[f"decay.half.{layer}"] = folded(layer, decay / 2)
+        for index, step in enumerate(steps):
+            record[f"decay.grad.{index}.{layer}"] = step[layer]
+    optimizer = torch.optim.AdamW([bias for pair in biases for bias in pair], lr=rate, betas=betas, weight_decay=decay)
+    for step in steps:
+        for (ih, hh), gradient in zip(biases, step):
+            ih.grad, hh.grad = gradient.clone(), gradient.clone()
+        optimizer.step()
+    for layer, (ih, hh) in enumerate(biases):
+        record[f"decay.sum.{layer}"] = (ih + hh).detach().clone()
+    return record
+
+
+def run_parakeet_loss(image, checkpoint):
+    """Parakeet-TDT's training loss, NeMo's own `RNNTLoss` over `tdt_pytorch` with the releases' settings (durations 0 to 4,
+    sigma 0.02, `mean_volume`), under the `nemo` oracle env. No CUDA: the releases' `tdt` kernel runs on CUDA alone, and
+    `TDTLossPytorch` is the same recursion, whose `.cuda()` calls are made to return the tensor.
+
+    `lattice.*` is fixed random logits for two utterances of unequal length: each one's loss, the batch's, its gradient,
+    and the plain transducer loss of the token logits, which the `tdt` kernel computes in place of its own for a share
+    `omega` of the calls.
+
+    Then a tiny random encoder, prediction network, and joint on two clips' features: every weight (`w::`), the encoder
+    frames, the joint's logits, the loss (the output), and every gradient (`grad::`, zero for a buffer), the encoder in
+    evaluation mode. Then three updates of the prediction network and the joint under AdamW and NeMo's CosineAnnealing
+    from 1e-3 to 1e-6: the losses, the rates, and the weights after them (`updated::`). `decay.*` is
+    `_parakeet_folded_bias_decay` over the prediction network's LSTM.
+
+    `--checkpoint` is a release's `.nemo` archive, read for its SentencePiece model alone: `tokens.<i>` is what NeMo's
+    tokenizer gives each of _PARAKEET_TRAINING_TEXTS (`text.<i>`, UTF-8)."""
+    import tarfile
+    import tempfile
+    from nemo.collections.asr.losses.rnnt import RNNTLoss
+    from nemo.collections.asr.losses.rnnt_pytorch import RNNTLossPytorch
+    from nemo.collections.common.tokenizers.sentencepiece_tokenizer import SentencePieceTokenizer
+    from nemo.core.optim.lr_scheduler import CosineAnnealing
+
+    torch.Tensor.cuda = lambda self, *arguments, **keywords: self
+    generator = torch.Generator().manual_seed(83)
+    blank, durations = 12, [0, 1, 2, 3, 4]
+
+    def objective(reduction):
+        return RNNTLoss(num_classes=blank, reduction=reduction, loss_name="tdt_pytorch",
+                        loss_kwargs={"durations": durations, "sigma": 0.02})
+
+    logits = 2 * torch.randn(2, 11, 6, blank + 1 + len(durations), generator=generator)
+    labels = torch.randint(0, blank, (2, 5), generator=generator)
+    frames, counts = torch.tensor([11, 7]), torch.tensor([5, 2])
+    leaf = logits.clone().requires_grad_(True)
+    batch = objective("mean_volume")(log_probs=leaf, targets=labels, input_lengths=frames, target_lengths=counts)
+    batch.backward()
+    each = objective(None)(log_probs=logits, targets=labels, input_lengths=frames, target_lengths=counts)
+    plain = RNNTLossPytorch(blank=blank, reduction=None)(logits[..., :blank + 1], labels, frames, counts)
+    extra = {"lattice.logits": logits, "lattice.labels": labels.int(), "lattice.frames": frames.int(),
+             "lattice.counts": counts.int(), "lattice.losses": each.detach().reshape(-1).float(),
+             "lattice.plain": plain.detach().reshape(-1).float(), "lattice.loss": batch.detach().reshape(1).float(),
+             "lattice.grad": leaf.grad}
+
+    model = _parakeet_training_model()
+    state = model.state_dict()
+    for key in sorted(state):
+        tensor = state[key]
+        if key.endswith(("pos_enc", "num_batches_tracked")) or not tensor.is_floating_point():
+            continue
+        noise = torch.randn(tensor.shape, generator=generator)
+        if key.endswith("running_var"):
+            tensor.copy_(1 + 0.2 * noise.abs())
+        elif tensor.ndim == 1 and not key.endswith(("running_mean",)) and ".bias" not in key and "bias_" not in key:
+            tensor.copy_(1 + 0.1 * noise)
+        elif tensor.ndim == 1:
+            tensor.copy_(0.1 * noise)
+        else:
+            tensor.copy_(0.3 * noise)
+    names = [key for key, value in state.items() if value.is_floating_point() and not key.endswith("pos_enc")]
+    extra.update({f"w::{key}": state[key].float().clone() for key in names})
+
+    clips = [torch.randn(1, 16, length, generator=generator) for length in (96, 57)]
+    texts = [torch.tensor([[3, 7, 7, 0, 11]]), torch.tensor([[5, 1, 9]])]
+    model.train()
+    model.encoder.eval()
+
+    def lattice(index, frozen=False):
+        with torch.set_grad_enabled(not frozen):
+            encoded, length = model.encoder(audio_signal=clips[index], length=torch.tensor([clips[index].shape[2]]))
+        predicted, _, _ = model.decoder(targets=texts[index], target_length=torch.tensor([texts[index].shape[1]]))
+        return encoded, length, model.joint(encoder_outputs=encoded, decoder_outputs=predicted)
+
+    def scored(frozen):
+        losses = []
+        for index, text in enumerate(texts):
+            _, length, output = lattice(index, frozen)
+            losses.append(objective(None)(log_probs=output, targets=text, input_lengths=length,
+                                          target_lengths=torch.tensor([text.shape[1]])).reshape(-1))
+        return torch.cat(losses).sum() / sum(text.shape[1] for text in texts)
+
+    loss = scored(False)
+    loss.backward()
+    gradients = {name: parameter.grad for name, parameter in model.named_parameters()}
+    silent = [name for name, gradient in gradients.items() if gradient is None or not gradient.abs().max() > 0]
+    if silent:
+        raise SystemExit(f"no gradient reaches {silent}, so the record would not test them")
+    for key in names:
+        gradient = gradients.get(key)
+        extra[f"grad::{key}"] = torch.zeros_like(state[key]).float() if gradient is None else gradient.clone()
+    with torch.no_grad():
+        for index in range(2):
+            encoded, _, output = lattice(index)
+            extra.update({f"features.{index}": clips[index][0].T, f"labels.{index}": texts[index][0].int(),
+                          f"encoded.{index}": encoded[0].T, f"logits.{index}": output[0].float()})
+
+    model.zero_grad(set_to_none=True)
+    trained = list(model.decoder.parameters()) + list(model.joint.parameters())
+    optimizer = torch.optim.AdamW(trained, lr=1e-3, betas=(0.9, 0.98), weight_decay=1e-3)
+    scheduler = CosineAnnealing(optimizer, max_steps=3, warmup_steps=0, min_lr=1e-6)
+    losses, rates = [], []
+    for _ in range(3):
+        optimizer.zero_grad()
+        step = scored(True)
+        step.backward()
+        losses.append(step.item())
+        rates.append(optimizer.param_groups[0]["lr"])
+        optimizer.step()
+        scheduler.step()
+    extra.update({f"updated::{key}": model.state_dict()[key].float().clone() for key in names})
+    extra["losses"], extra["rates"] = torch.tensor(losses), torch.tensor(rates, dtype=torch.float32)
+
+    extra.update(_parakeet_folded_bias_decay(model.decoder.prediction["dec_rnn"].lstm, generator))
+    misses = {name: max((extra[f"decay.{name}.{layer}"] - extra[f"decay.sum.{layer}"]).abs().max().item() for layer in range(2))
+              for name in ("half", "control")}
+    print(f"parakeet bias decay: from the pair's sum, one bias at half the decay {misses['half']:.3e}, at the full decay "
+          f"{misses['control']:.3e}")
+
+    def ids(values):
+        return torch.tensor(list(values), dtype=torch.int32)
+    with tempfile.TemporaryDirectory() as directory, tarfile.open(checkpoint) as archive:
+        member = next(name for name in archive.getnames() if name.endswith("_tokenizer.model"))
+        path = os.path.join(directory, "tokenizer.model")
+        with open(path, "wb") as handle:
+            handle.write(archive.extractfile(member).read())
+        tokenizer = SentencePieceTokenizer(model_path=path)
+        extra["pieces"] = ids([tokenizer.vocab_size])
+        for index, text in enumerate(_PARAKEET_TRAINING_TEXTS):
+            extra[f"text.{index}"] = ids(text.encode("utf-8"))
+            extra[f"tokens.{index}"] = ids(tokenizer.text_to_ids(text))
+    print(f"parakeet loss: lattice {batch.item():.6f} (plain transducer {plain.reshape(-1).tolist()}), network {loss.item():.6f} "
+          f"over {len(gradients)} tensors, then {losses}; rates {rates}; {len(_PARAKEET_TRAINING_TEXTS)} texts over "
+          f"{int(extra['pieces'][0])} pieces")
+    globals()["_extra"] = {key: value.detach().contiguous() for key, value in extra.items()}
+    return loss.detach().reshape(1).float()
+
+
 def run_sana_lora_loss(image):
     """The step of NVlabs' SANA LoRA trainer (`train_scripts/train_dreambooth_lora_sana.py` in NVlabs/Sana at edd85c3, its path in
     IK_SANA_TRAINER) on `run_sana`'s tiny random DiT, under the `flux3` oracle env (diffusers 0.42.1, peft 0.21.2).
@@ -47755,6 +47967,7 @@ def run_grounding_dino_loss(image, checkpoint):
 
 
 CHECKPOINT_MODELS["grounding_dino_loss"] = run_grounding_dino_loss
+CHECKPOINT_MODELS["parakeet_loss"] = run_parakeet_loss
 CHECKPOINT_MODELS["sana_release"] = run_sana_release
 
 

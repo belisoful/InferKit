@@ -69,7 +69,7 @@ public struct NFKMLXNemotronASRObjective: Sendable {
     ///   - labels: the label ids, `[labels]`.
     public func negativeLogLikelihood(logits: MLXArray, labels: MLXArray) -> MLXArray {
         let logProbabilities = logits - logSumExp(logits, axis: -1, keepDims: true)
-        let frames = logits.dim(0), count = labels.dim(0)
+        let count = labels.dim(0)
         let blanks = logProbabilities[0..., 0..., blank]                                         // [T, U + 1]
         var emitted = takeAlong(logProbabilities[0..., 0 ..< count, 0...],
                                 labels.reshaped([1, count, 1]).asType(.int32), axis: 2)[0..., 0..., 0]   // [T, U]
@@ -77,6 +77,14 @@ public struct NFKMLXNemotronASRObjective: Sendable {
             // The same values, with their gradient scaled by 1 + λ.
             emitted = emitted + fastEmitLambda * (emitted - stopGradient(emitted))
         }
+        let nll = Self.negativeLogLikelihood(blanks: blanks, emitted: emitted)
+        return nll + stopGradient(fastEmitLambda * nll)
+    }
+
+    /// The recursion itself, over the blank's log-probabilities `[frames, labels + 1]` and each next label's
+    /// `[frames, labels]`.
+    static func negativeLogLikelihood(blanks: MLXArray, emitted: MLXArray) -> MLXArray {
+        let frames = blanks.dim(0), count = emitted.dim(1)
         func runningSums(_ frame: Int) -> MLXArray {
             concatenated([MLXArray.zeros([1]), emitted[frame].cumsum()], axis: 0)                // [U + 1]
         }
@@ -85,8 +93,7 @@ public struct NFKMLXNemotronASRObjective: Sendable {
             let sums = runningSums(frame)
             alpha = sums + (alpha + blanks[frame - 1] - sums).logCumsumExp(axis: 0)
         }
-        let nll = -(alpha[count] + blanks[frames - 1, count])
-        return nll + stopGradient(fastEmitLambda * nll)
+        return -(alpha[count] + blanks[frames - 1, count])
     }
 
     /// The batch's loss under the objective's reduction.
@@ -247,10 +254,11 @@ extension NFKMLXNemotronASR {
     /// The release's own optimizer, `model_config.yaml`'s `optim`: AdamW at a peak rate of 3.0 with betas
     /// (0.9, 0.98) and a weight decay of 0.001, over the trainable parameters. The prediction network's
     /// LSTM keeps one bias where PyTorch keeps two that each receive the gradient, so the folded bias steps
-    /// at twice the rate, which moves it as the pair moves. ``referenceSchedule`` scales the rate.
+    /// at twice the rate and half the decay, which moves it as the pair's sum moves. ``referenceSchedule``
+    /// scales the rate.
     public static func referenceOptimizer(for net: NFKMLXNemotronASRNet) -> Optimizer {
         NFKMLXReferenceOptimizers.adamW(learningRate: 3.0, betas: (0.9, 0.98), over: net) { key in
-            (key.hasPrefix("decoder.lstm.") && key.hasSuffix(".bias") ? 2 : 1, 0.001)
+            key.hasPrefix("decoder.lstm.") && key.hasSuffix(".bias") ? (2, 5e-4) : (1, 1e-3)
         }
     }
 
