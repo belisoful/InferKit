@@ -282,7 +282,7 @@ The causes and their fixes:
    ```
    xcodebuild test -scheme InferKitMLXTests        …    # 5349 — the model and API suite
    xcodebuild test -scheme InferKitMLXExamples     …    #  224 — the Swift documented snippets
-   xcodebuild test -scheme InferKitMLXObjCExamples …    #   112 — the Objective-C ones
+   xcodebuild test -scheme InferKitMLXObjCExamples …    #  112 — the Objective-C ones
    ```
 
    Without the library, `swift test` must still exit 0, with the MLX-dependent tests reported as

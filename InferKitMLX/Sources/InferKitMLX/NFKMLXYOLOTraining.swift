@@ -307,8 +307,12 @@ struct NFKYOLOTaskAlignedAssigner {
                 }
             }
             // The class target, scaled by each anchor's alignment relative to its box's best.
-            let bestAlign = (0 ..< boxCount).map { n in (0 ..< anchorCount).map { align[n][$0] * positive[n][$0] }.max() ?? 0 }
-            let bestOverlap = (0 ..< boxCount).map { n in (0 ..< anchorCount).map { overlaps[n][$0] * positive[n][$0] }.max() ?? 0 }
+            func best(of values: [[Float]], for n: Int) -> Float {
+                let assigned: [Float] = zip(values[n], positive[n]).map { $0 * $1 }
+                return assigned.max() ?? 0
+            }
+            let bestAlign: [Float] = (0 ..< boxCount).map { best(of: align, for: $0) }
+            let bestOverlap: [Float] = (0 ..< boxCount).map { best(of: overlaps, for: $0) }
             let epsilon: Float = 1e-9
             for a in 0 ..< anchorCount {
                 let column = (0 ..< boxCount).map { positive[$0][a] }

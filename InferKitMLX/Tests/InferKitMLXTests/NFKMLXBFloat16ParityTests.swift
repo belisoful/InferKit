@@ -3399,8 +3399,14 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
                 let (row, column) = index.quotientAndRemainder(dividingBy: width)
                 return Float((row * 131 + column * 37) % modulus - modulus / 2) / scale
             }, [rows, width]).asType(dtype)
-            let weight = affine ? MLXArray((0 ..< width).map { 1 + Float(($0 * 29) % 33 - 16) / 64 }).asType(dtype) : nil
-            let bias = affine ? MLXArray((0 ..< width).map { Float(($0 * 17) % 41 - 20) / 128 }).asType(dtype) : nil
+            var weights = [Float](), biases = [Float]()
+            for index in 0 ..< width {
+                let weightStep: Int = (index * 29) % 33 - 16, biasStep: Int = (index * 17) % 41 - 20
+                weights.append(1 + Float(weightStep) / 64)
+                biases.append(Float(biasStep) / 128)
+            }
+            let weight = affine ? MLXArray(weights).asType(dtype) : nil
+            let bias = affine ? MLXArray(biases).asType(dtype) : nil
             let label = "\(dtype) \(rows)×\(width)\(affine ? "" : " without the affine")"
             XCTAssertEqual(digest(NFKReferenceRounding.torchLayerNorm(x, weight: weight, bias: bias, eps: 1e-5)),
                            expected, label)

@@ -46,7 +46,6 @@ func assertAResumedRunContinuesTheDraws<Net: Module>(
 
     let whole = try network()
     let losses = try train(whole, nil, nil)
-    print("resumed \(label): the whole run's losses \(losses)")
     let expected = Dictionary(uniqueKeysWithValues: whole.parameters().flattened())
     func gap(_ net: Net) throws -> Float {
         let trained = net.parameters().flattened()
