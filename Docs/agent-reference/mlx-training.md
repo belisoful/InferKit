@@ -443,6 +443,7 @@ transfer, AdaIN) lists nothing for it.
 | RAFT | princeton-vl/RAFT 2888e15 `train.py` with `train_standard.sh`: AdamW at a peak of 4e-4 on the first stage, 1.25e-4 on the next two, and 1e-4 on the last, clip 1; a one-cycle over the run plus 100 updates that rises for its first twentieth, then falls in a line | each stage's own range of resizing: the examples draw the Sintel stage's; the recipe steps on the batch `examples` returns |
 | RetinaFace | biubug6/Pytorch_Retinaface b984b4b `train.py` and `cfg_mnet`: `torch.optim.SGD` 1e-3, momentum 0.9, weight decay 5e-4 on every parameter, no clip; ×0.1 at epochs 190 and 220 of 250 (`NFKMLXRetinaFace.referenceSchedule(steps:)`) | `preproc`'s random crop, color distortion, mirror, and 640-pixel resize, the caller's data choices; the batch of 32 (`NFKMLXRetinaFace.referenceBatchSize`) |
 | RT-DETR | lyuwenyu/RT-DETR, each release's configuration: its AdamW groups and freezing (`referenceRecipe(for:)`), clip 0.1, RT-DETRv2's 2,000-update linear warm-up, a constant rate otherwise; the weight average kept | photometric distortion, zoom-out, IoU crop, and flips, the caller's data choices |
+| RF-DETR and RF-DETR segmentation | roboflow/rf-detr 42e92b9, the `rfdetr` package: AdamW 1e-4, decay 1e-4, the decoder at 0.7 of the rate and the backbone falling by 0.8 a block; clip 0.1; a constant rate; the weight average kept, decay 0.993 | the batch of 4, where the recipe steps on the batch `batches` returns |
 | ViTPose | ViTAE-Transformer/ViTPose c050ed2, the COCO ViT-B configuration and `LayerDecayOptimizerConstructor`: AdamW 5e-4, betas 0.9 / 0.999, decay 0.1 except on biases, normalizations, and positions, each layer at 0.75 of the next one's rate, clip 1, 500 updates of warmup from a thousandth, the rate cut tenfold at 170 and 200 of 210 epochs, stochastic depth to 0.3 | the batch of 64 on each GPU; one shift of a person's box for the whole run, where the recipe draws one for each example |
 | SimpleBaseline | microsoft/human-pose-estimation.pytorch 49f3f44 `lib/utils/utils.py get_optimizer` and the COCO ResNet-50 configuration: `torch.optim.Adam` 1e-3, no decay, no clip, the rate cut tenfold at 90 and 120 of 140 epochs | the batch of 32 on each GPU |
 
@@ -454,8 +455,8 @@ counts below are the ledger's, over its 191 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 119 |
-| `trainable`, no recipe yet | 7 |
+| `ships` | 121 |
+| `trainable`, no recipe yet | 5 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 22 |

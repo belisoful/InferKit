@@ -312,6 +312,28 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: tuned.appendingPathComponent("adapter_model.safetensors").path))
     }
 
+    // Docs/examples.md: Teaching RF-DETR your own classes
+    func testExampleTeachingRFDetrOwnClasses() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A tiny network stands in for a release.
+        let tiny = NFKMLXRFDetrNet(.tiny)
+        let side = tiny.config.inputResolution
+        let photo = Self.gray(64, level: 128)
+        let ship = NFKDetection(label: "ship", classIndex: 0, confidence: 1,
+                                boundingBox: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5))
+        let history = try NFKMLXRFDetr.fineTune(tiny, batches: { _ in
+            try NFKMLXRFDetrBatch(images: [photo, photo], detections: [[ship], []], resolution: side)
+        }, steps: 2)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertTrue(history.allSatisfy(\.isFinite))
+
+        let tuned = FileManager.default.temporaryDirectory.appendingPathComponent("rf-detr-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+        try NFKMLXRFDetr.save(tiny, labels: ["ship", "buoy", "gull", "crane"], toDirectory: tuned)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tuned.appendingPathComponent("model.safetensors").path))
+    }
+
     // Docs/examples.md: Teaching Canary your own recordings
     func testExampleTeachingCanaryOwnRecordings() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

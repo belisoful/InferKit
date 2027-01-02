@@ -111,6 +111,31 @@ public final class NFKMLXRFDetrSegmentationHead: Module {
         }
         return output
     }
+
+    /// A training pass's masks as their factors: one set per decoder layer, and one for the first stage's
+    /// proposals, whose features skip the blocks.
+    ///
+    /// - Parameters:
+    ///   - spatial: the projected feature map, `[B, H, W, C]`.
+    ///   - queries: each decoder layer's normalized output, `[B, Q, C]`.
+    ///   - proposals: the selected proposals' features, `[B, Q, C]`.
+    ///   - imageSize: the input's height and width.
+    func factors(spatial: MLXArray, queries: [MLXArray], proposals: MLXArray, imageSize: (height: Int, width: Int))
+        -> (layers: [NFKMLXRFDetrMaskFactors], proposals: NFKMLXRFDetrMaskFactors) {
+        func factors(_ features: MLXArray, _ queries: MLXArray) -> NFKMLXRFDetrMaskFactors {
+            NFKMLXRFDetrMaskFactors(spatial: spatialProjection(features), queries: queryProjection(queryBlock(queries)),
+                                    bias: bias)
+        }
+        let resized = NFKMLXResample.resizeBilinear(spatial, height: imageSize.height / downsampleRatio,
+                                                    width: imageSize.width / downsampleRatio)
+        var features = resized
+        var layers = [NFKMLXRFDetrMaskFactors]()
+        for (block, layerQueries) in zip(blocks, queries) {
+            features = block(features)
+            layers.append(factors(features, layerQueries))
+        }
+        return (layers, factors(resized, proposals))
+    }
 }
 
 /// `RfDetrForInstanceSegmentation`: the detector's own stack, with the mask head reading the
@@ -466,17 +491,19 @@ public final class NFKMLXRFDetrSegmentation: NSObject {
         try backend(variant: .nano, weightsURL: weightsURL, labels: labels)
     }
 
-    /// The segmentation backend at `variant`'s geometry, from a released `model.safetensors`.
+    /// The segmentation backend at `variant`'s geometry, from a released `model.safetensors` or a file a
+    /// fine-tune saved, whose class count its head gives.
     @objc(backendWithVariant:weightsURL:labels:error:)
     public static func backend(variant: NFKMLXRFDetrSegmentationVariant, weightsURL: URL?,
                                labels: [String]?) throws -> any NFKInferenceBackend {
         let spec = specs(for: variant)
-        let net = NFKMLXRFDetrSegmentationNet(spec.configuration)
-        if let weightsURL {
-            try NFKMLXRFDetr.loadWeights(into: net, from: weightsURL)
+        let weights = try weightsURL.map { try NFKMLXRFDetr.releaseWeights(from: $0) }
+        let net = NFKMLXRFDetrSegmentationNet(NFKMLXRFDetr.configuration(spec.configuration, reading: weights))
+        if let weights {
+            try NFKMLXWeights.apply(weights, to: net)
         }
         net.train(false)
-        let names = NFKMLXRFDetr.resolvedLabels(labels, classCount: spec.configuration.numLabels,
+        let names = NFKMLXRFDetr.resolvedLabels(labels, classCount: net.config.numLabels,
                                                 weightsURL: weightsURL)
         return NFKMLXRFDetrSegmentationBackend(net: net, identifier: spec.name, labels: names)
     }

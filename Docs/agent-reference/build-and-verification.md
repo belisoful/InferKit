@@ -280,9 +280,9 @@ The causes and their fixes:
    -skipPackagePluginValidation` throughout):
 
    ```
-   xcodebuild test -scheme InferKitMLXTests        …    # 5259 — the model and API suite
-   xcodebuild test -scheme InferKitMLXExamples     …    #  220 — the Swift documented snippets
-   xcodebuild test -scheme InferKitMLXObjCExamples …    #   108 — the Objective-C ones
+   xcodebuild test -scheme InferKitMLXTests        …    # 5277 — the model and API suite
+   xcodebuild test -scheme InferKitMLXExamples     …    #  221 — the Swift documented snippets
+   xcodebuild test -scheme InferKitMLXObjCExamples …    #   109 — the Objective-C ones
    ```
 
    Without the library, `swift test` must still exit 0, with the MLX-dependent tests reported as

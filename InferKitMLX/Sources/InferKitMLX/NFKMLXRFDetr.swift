@@ -692,8 +692,8 @@ final class NFKRFDetrMLP: Module {
 }
 
 /// LW-DETR self-attention (`self_attn`): the query position is added to q and k; the value reads the
-/// hidden state WITHOUT position. Separate `q_proj`/`k_proj`/`v_proj`/`o_proj`. (The group-DETR split is
-/// a training-only technique and is skipped at inference.)
+/// hidden state WITHOUT position. Separate `q_proj`/`k_proj`/`v_proj`/`o_proj`. In training the queries
+/// arrive as several groups, and each group attends within itself.
 final class NFKRFDetrSelfAttention: Module {
     @ModuleInfo(key: "q_proj") var qProj: Linear
     @ModuleInfo(key: "k_proj") var kProj: Linear
@@ -717,7 +717,12 @@ final class NFKRFDetrSelfAttention: Module {
         return t.reshaped([b, n, heads, headDim]).transposed(0, 2, 1, 3)
     }
 
-    func callAsFunction(_ hidden: MLXArray, position: MLXArray) -> MLXArray {
+    /// - Parameter groups: how many equal runs of queries attend separately.
+    func callAsFunction(_ hidden: MLXArray, position: MLXArray, groups: Int = 1) -> MLXArray {
+        guard groups == 1 else {
+            let split = [hidden.dim(0) * groups, hidden.dim(1) / groups, hidden.dim(2)]
+            return self(hidden.reshaped(split), position: position.reshaped(split)).reshaped(hidden.shape)
+        }
         let (b, n) = (hidden.dim(0), hidden.dim(1))
         let withPos = hidden + position
         let q = split(qProj(withPos)), k = split(kProj(withPos)), v = split(vProj(hidden))
@@ -775,7 +780,8 @@ final class NFKRFDetrDeformableAttention: Module {
             let valid = logicalAnd(insideX, insideY).asType(value.dtype)
             let xClamped = clip(xc, min: Float(0), max: maxX).asType(.int32)
             let yClamped = clip(yc, min: Float(0), max: maxY).asType(.int32)
-            let flatIndex = yClamped * Int32(width) + xClamped
+            // An index carries no gradient, and MLX refuses to differentiate a gather through one.
+            let flatIndex = stopGradient(yClamped * Int32(width) + xClamped)
             let indices = broadcast(flatIndex.reshaped([headCount, n, 1]), to: [headCount, n, hd])
             let gathered = takeAlong(flat, indices, axis: 1)
             output = output + gathered * (weight * valid).reshaped([headCount, n, 1])
@@ -783,39 +789,41 @@ final class NFKRFDetrDeformableAttention: Module {
         return output
     }
 
-    /// `hidden` `[1, Q, dModel]` already carrying its position, `value` the flattened encoder features
-    /// `[1, S, dModel]`, `referencePoints` `[1, Q, levels, 4]`, `shapes` per-level `(h, w)`.
+    /// `hidden` `[B, Q, dModel]` already carrying its position, `value` the flattened encoder features
+    /// `[B, S, dModel]`, `referencePoints` `[B, Q, levels, 4]`, `shapes` per-level `(h, w)`. The batch joins
+    /// the heads for the sampling.
     func callAsFunction(_ hidden: MLXArray, value valueInput: MLXArray, referencePoints: MLXArray,
                         shapes: [(Int, Int)]) -> MLXArray {
-        let q = hidden.dim(1)
+        let (b, q) = (hidden.dim(0), hidden.dim(1))
         let hd = dModel / heads
-        let value = valueProj(valueInput).reshaped([valueInput.dim(1), heads, hd])
-        let offsets = samplingOffsets(hidden).reshaped([q, heads, levels, points, 2])
-        var weights = attentionWeights(hidden).reshaped([q, heads, levels * points])
-        weights = softmax(weights, axis: -1).reshaped([q, heads, levels, points])
+        let rows = b * heads
+        let value = valueProj(valueInput).reshaped([b, valueInput.dim(1), heads, hd])
+        let offsets = samplingOffsets(hidden).reshaped([b, q, heads, levels, points, 2])
+        var weights = attentionWeights(hidden).reshaped([b, q, heads, levels * points])
+        weights = softmax(weights, axis: -1)
 
         // 4-coordinate reference points: location = ref_xy + offset / n_points * ref_wh * 0.5.
-        let ref = referencePoints.reshaped([q, 1, levels, 1, 4])
-        let refXY = ref[0..., 0..., 0..., 0..., 0 ..< 2]
-        let refWH = ref[0..., 0..., 0..., 0..., 2 ..< 4]
+        let ref = referencePoints.reshaped([b, q, 1, levels, 1, 4])
+        let refXY = ref[.ellipsis, 0 ..< 2]
+        let refWH = ref[.ellipsis, 2 ..< 4]
         let locations = refXY + (offsets / Float(points)) * refWH * Float(0.5)
 
         var levelStart = 0
         var perLevel = [MLXArray]()
         for (levelIndex, (h, w)) in shapes.enumerated() {
             let count = h * w
-            let levelValue = value[levelStart ..< (levelStart + count)]
+            let levelValue = value[0..., levelStart ..< (levelStart + count)]
             levelStart += count
-            let reshaped = levelValue.transposed(1, 0, 2).reshaped([heads, h, w, hd])
-            let levelLoc = locations[0..., 0..., levelIndex, 0..., 0...]
-            let coords = levelLoc.transposed(1, 0, 2, 3).reshaped([heads, q * points, 2])
+            let reshaped = levelValue.transposed(0, 2, 1, 3).reshaped([rows, h, w, hd])
+            let levelLoc = locations[0..., 0..., 0..., levelIndex, 0..., 0...]
+            let coords = levelLoc.transposed(0, 2, 1, 3, 4).reshaped([rows, q * points, 2])
             let sampled = sample(reshaped, coords: coords, height: h, width: w)
-            perLevel.append(sampled.reshaped([heads, q, points, hd]))
+            perLevel.append(sampled.reshaped([rows, q, points, hd]))
         }
-        let stackedLevels = stacked(perLevel, axis: 2).reshaped([heads, q, levels * points, hd])
-        let weightHead = weights.transposed(1, 0, 2, 3).reshaped([heads, q, levels * points, 1])
-        let combined = (stackedLevels * weightHead).sum(axis: 2)
-        return outputProj(combined.transposed(1, 0, 2).reshaped([1, q, heads * hd]))
+        let stackedLevels = stacked(perLevel, axis: 2).reshaped([rows, q, levels * points, hd])
+        let weightHead = weights.transposed(0, 2, 1, 3).reshaped([rows, q, levels * points, 1])
+        let combined = (stackedLevels * weightHead).sum(axis: 2).reshaped([b, heads, q, hd])
+        return outputProj(combined.transposed(0, 2, 1, 3).reshaped([b, q, heads * hd]))
     }
 }
 
@@ -839,8 +847,8 @@ final class NFKRFDetrDecoderLayer: Module {
     }
 
     func callAsFunction(_ hidden: MLXArray, position: MLXArray, value: MLXArray,
-                        referencePoints: MLXArray, shapes: [(Int, Int)]) -> MLXArray {
-        var x = hidden + selfAttn(hidden, position: position)
+                        referencePoints: MLXArray, shapes: [(Int, Int)], groups: Int = 1) -> MLXArray {
+        var x = hidden + selfAttn(hidden, position: position, groups: groups)
         x = selfAttnNorm(x)
         let cross = crossAttn(x + position, value: value, referencePoints: referencePoints, shapes: shapes)
         x = crossAttnNorm(x + cross)
@@ -879,21 +887,22 @@ final class NFKRFDetrDecoder: Module {
                                                   outputDim: config.dModel, numLayers: 2)
     }
 
-    /// `target` `[1, Q, dModel]`, `referencePoints` `[1, Q, 4]` (direct box space), `value` the flattened
-    /// encoder features. Returns the decoder's last hidden state `[1, Q, dModel]`.
+    /// `target` `[B, Q, dModel]`, `referencePoints` `[B, Q, 4]` (direct box space), `value` the flattened
+    /// encoder features. Returns the decoder's last hidden state `[B, Q, dModel]`.
     func callAsFunction(_ target: MLXArray, value: MLXArray, referencePoints: MLXArray,
                         shapes: [(Int, Int)]) -> MLXArray {
         states(target, value: value, referencePoints: referencePoints, shapes: shapes)[config.decoderLayers - 1]
     }
 
     /// Every layer's normalized output, which is what the reference calls its intermediate hidden
-    /// states. The segmentation head reads one per layer; detection reads only the last.
+    /// states. The segmentation head reads one per layer; detection reads only the last. `groups` counts
+    /// the query groups a training pass concatenates.
     func states(_ target: MLXArray, value: MLXArray, referencePoints: MLXArray,
-                shapes: [(Int, Int)]) -> [MLXArray] {
+                shapes: [(Int, Int)], groups: Int = 1) -> [MLXArray] {
         // get_reference: valid_ratios are 1 (no padding), so reference_points_inputs = ref broadcast to
         // the feature levels; the query position is the sinusoidal embedding of the first level's coords.
-        let q = referencePoints.dim(1)
-        let referenceInputs = broadcast(referencePoints.expandedDimensions(axis: 2), to: [1, q, shapes.count, 4])
+        let (b, q) = (referencePoints.dim(0), referencePoints.dim(1))
+        let referenceInputs = broadcast(referencePoints.expandedDimensions(axis: 2), to: [b, q, shapes.count, 4])
         let querySine = NFKRFDetrDecoder.sinusoidalPositionEmbedding(
             referenceInputs[0..., 0..., 0, 0...], numPosFeats: config.dModel / 2)
         let queryPos = refPointHead(querySine)
@@ -902,7 +911,7 @@ final class NFKRFDetrDecoder: Module {
         var collected = [MLXArray]()
         for layer in layers {
             hidden = layer(hidden, position: queryPos, value: value,
-                           referencePoints: referenceInputs, shapes: shapes)
+                           referencePoints: referenceInputs, shapes: shapes, groups: groups)
             collected.append(layernorm(hidden))
         }
         return collected
@@ -985,7 +994,7 @@ final class NFKRFDetrModel: Module {
     /// The single-feature-level anchor proposals (`gen_encoder_output_proposals`) for a `[h, w]` grid,
     /// assuming full validity (no padding). Returns `(proposals [S, 4], invalidMask [S, 1])` in DIRECT
     /// box space. Proposals outside (0.01, 0.99) are invalid; wh = 0.05 * 2^level (level 0 -> 0.05).
-    private func proposals(height: Int, width: Int, level: Int) -> (MLXArray, MLXArray) {
+    func proposals(height: Int, width: Int, level: Int) -> (MLXArray, MLXArray) {
         var grid = [Float]()
         for i in 0 ..< height {
             for j in 0 ..< width {
@@ -1350,16 +1359,18 @@ public final class NFKMLXRFDetr: NSObject {
         try backend(variant: .base, weightsURL: weightsURL, labels: labels)
     }
 
-    /// Builds one of the released sizes from optional local weights.
+    /// Builds one of the released sizes from optional local weights: a release, or a file a fine-tune saved,
+    /// whose class count its head gives.
     ///
     /// - Since: InferKit 0.3.1
     @objc(backendWithVariant:weightsURL:labels:error:)
     public static func backend(variant: NFKMLXRFDetrVariant, weightsURL: URL?, labels: [String]?) throws -> any NFKInferenceBackend {
         let spec = specs(for: variant)
-        let net = NFKMLXRFDetrNet(spec.configuration)
-        if let weightsURL { try loadWeights(into: net, from: weightsURL) }
+        let weights = try weightsURL.map { try releaseWeights(from: $0) }
+        let net = NFKMLXRFDetrNet(configuration(spec.configuration, reading: weights))
+        if let weights { try NFKMLXWeights.apply(weights, to: net) }
         net.train(false)
-        let names = resolvedLabels(labels, classCount: spec.configuration.numLabels, weightsURL: weightsURL)
+        let names = resolvedLabels(labels, classCount: net.config.numLabels, weightsURL: weightsURL)
         return NFKMLXRFDetrBackend(net: net, identifier: spec.name, labels: names)
     }
 
@@ -1431,7 +1442,8 @@ public final class NFKMLXRFDetr: NSObject {
             replacement + key.dropFirst(prefix.count)
         }
         if key.hasSuffix("num_batches_tracked") { return nil }
-        if key.hasPrefix("class_embed.") || key.hasPrefix("bbox_embed.") { return key }
+        // `model.` begins a name a fine-tune saved, which is the module's own.
+        if key.hasPrefix("class_embed.") || key.hasPrefix("bbox_embed.") || key.hasPrefix("model.") { return key }
         if key == "query_feat.weight" { return "model.query_feat.weight" }
         if key == "refpoint_embed.weight" { return "model.reference_point_embed.weight" }
         if key.hasPrefix("backbone.0.encoder.encoder.") {
@@ -1495,6 +1507,22 @@ public final class NFKMLXRFDetr: NSObject {
     }
 
     private static func loadWeights(intoModule net: Module, from url: URL) throws {
+        try NFKMLXWeights.apply(releaseWeights(from: url), to: net)
+    }
+
+    /// `configuration` with the class count of the head in `weights`.
+    static func configuration(_ configuration: NFKMLXRFDetrConfiguration,
+                              reading weights: [(String, MLXArray)]?) -> NFKMLXRFDetrConfiguration {
+        guard let head = weights?.first(where: { $0.0 == "class_embed.bias" }) else {
+            return configuration
+        }
+        var sized = configuration
+        sized.numLabels = head.1.dim(0)
+        return sized
+    }
+
+    /// A checkpoint's tensors under the module's names, from a release or a file a fine-tune saved.
+    static func releaseWeights(from url: URL) throws -> [(String, MLXArray)] {
         let checkpoint = try NFKMLXWeights.materializedCheckpoint(url: url)
         var mapped = [(String, MLXArray)]()
         for (key, value) in checkpoint.arrays {
@@ -1512,6 +1540,6 @@ public final class NFKMLXRFDetr: NSObject {
             guard let name = remapReferenceKey(key) else { continue }
             mapped.append((name, checkpoint.needsConvTranspose && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value))
         }
-        try NFKMLXWeights.apply(mapped, to: net)
+        return mapped
     }
 }

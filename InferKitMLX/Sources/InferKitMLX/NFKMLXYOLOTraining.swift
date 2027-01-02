@@ -583,7 +583,12 @@ struct NFKMLXModelWeightAverage {
     /// ultralytics' `ModelEMA`, which RT-DETR's `ema.py` repeats: every floating weight and running
     /// statistic, decayed by `0.9999 · (1 − e^(−updates / 2000))` so the early updates count for more.
     init(_ net: Module) {
-        self.init(net.parameters().flattened()) { Float(0.9999 * (1 - exp(-Double($0) / 2000))) }
+        self.init(net, decay: 0.9999, tau: 2000)
+    }
+
+    /// The same average at another decay: `decay · (1 − e^(−updates / tau))`.
+    init(_ net: Module, decay: Double, tau: Double) {
+        self.init(net.parameters().flattened()) { Float(decay * (1 - exp(-Double($0) / tau))) }
     }
 
     /// cosmos-predict1's `EMAModelTracker`: the parameters trainable when it is built, at a constant

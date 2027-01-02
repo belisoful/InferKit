@@ -3270,6 +3270,59 @@ let (found, masks) = net.segment(try NFKMLXTrainingData.tensor(photo), labels: c
 Every released `Roboflow/rf-detr-seg-*` size is a variant, `.nano` through `.extraExtraLarge`. A
 checkpoint fits only its own size.
 
+### Teaching RF-DETR your own classes
+
+RF-DETR trains on images with a box for each object, and the segmentation releases with a mask beside each box.
+The objective, the optimizer's groups, and the moving average are the `rfdetr` package's.
+
+```swift
+let names = ["ship", "buoy", "gull"]
+let net = try NFKMLXRFDetr.network(variant: .nano, classCount: names.count, weightsURL: checkpointURL)
+let side = net.config.inputResolution
+
+try NFKMLXRFDetr.fineTune(net, batches: { step in
+    let members = (0 ..< 4).map { mySet[(step * 4 + $0) % mySet.count] }
+    return try NFKMLXRFDetrBatch(images: members.map(\.image), detections: members.map(\.objects), resolution: side)
+}, steps: 2000)
+try NFKMLXRFDetr.save(net, labels: names, toDirectory: tuned)
+let detector = try NFKMLXRFDetr.backend(variant: .nano, weightsURL: tuned.appendingPathComponent("model.safetensors"),
+                                        labels: nil)
+```
+
+An object is an `NFKDetection`: `classIndex` names the class and `boundingBox` the place, normalized with a
+top-left origin. From Objective-C, one call loads the release, trains, and writes the directory:
+
+<!-- objc-check: given NSArray *photos; NSArray<NSArray<NFKDetection *> *> *objects; NSArray<NSArray *> *objectMasks; NSURL *tunedDirectory; -->
+```objc
+NFKMLXRFDetrFineTuneOptions *options = [[NFKMLXRFDetrFineTuneOptions alloc] init];
+options.steps = 2000;
+options.batchSize = 4;
+NSArray<NSString *> *names = @[ @"ship", @"buoy", @"gull" ];
+NSArray<NSNumber *> *losses = [NFKMLXRFDetrFineTuning fineTuneWithSegmentationVariant:NFKMLXRFDetrSegmentationVariantNano
+                                                                          weightsURL:checkpointURL
+                                                                              images:photos
+                                                                          detections:objects
+                                                                               masks:objectMasks
+                                                                          classNames:names
+                                                                             options:options
+                                                                  outputDirectoryURL:tunedDirectory
+                                                                               error:&error];
+NSURL *tunedWeights = [tunedDirectory URLByAppendingPathComponent:@"model.safetensors"];
+id<NFKInferenceBackend> tuned = [NFKMLXRFDetrSegmentation backendWithVariant:NFKMLXRFDetrSegmentationVariantNano
+                                                                  weightsURL:tunedWeights
+                                                                      labels:nil
+                                                                       error:&error];
+```
+
+- `fineTuneWithVariant:weightsURL:images:detections:classNames:options:outputDirectoryURL:error:` trains a
+  detector, without masks.
+- The package trains at random scales with flips and crops. The images here train as they arrive, so augment
+  them beforehand, their boxes and masks with them.
+- An image without objects teaches the network what to leave alone.
+- `trainable: .allButTheBackbone` (`freezesBackbone = YES`) holds the backbone, for a small set.
+- The network a run leaves is the weights' moving average. It follows slowly: a run under a few hundred steps
+  wants `averagesWeights: false`.
+
 ### Thresholds and lengths a request sets
 
 The detectors read their score threshold under `NFKMLXDetectionParameterKey.confidenceThreshold`, and

@@ -690,6 +690,21 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### RF-DETR fine-tunes on your own boxes and masks
+
+- `NFKMLXRFDetr.fineTune` and `NFKMLXRFDetrSegmentation.fineTune` train every released size with the `rfdetr`
+  package's objective: all thirteen query groups, each matched to the objects on its own, over the final layer,
+  the earlier layers, and the first stage's proposals. The optimizer's groups, the gradient bound, and the
+  weights' moving average are the package's. `NFKMLXRFDetrTrainable.allButTheBackbone` holds the DINOv2 backbone.
+- `network(variant:classCount:weightsURL:)` builds a network for your classes. A release's class rows repeat
+  where the counts differ, as the package resizes them.
+- `NFKMLXRFDetrBatch` reads images, `NFKDetection`s, and mask images.
+- `save(_:labels:toDirectory:)` writes `model.safetensors` and the class names. The RF-DETR factories read the
+  class count from the file's head and the names from the `config.json` beside it.
+- Objective-C runs the whole sequence through `NFKMLXRFDetrFineTuning` and `NFKMLXRFDetrFineTuneOptions`.
+- Examples are cropped, mirrored, and scaled as the package's are: `NFKMLXRFDetrBatch` takes a seed, and
+  `trainingResolutions` lists the sides each batch is scaled to. `variesImages` switches it off for Objective-C.
+
 #### Gemma 2 generates text and fine-tunes on your own text
 
 - `NFKMLXGemma2` runs a Gemma 2 release as a language model, `gemma-2-2b-it` in the registry and the catalog. It

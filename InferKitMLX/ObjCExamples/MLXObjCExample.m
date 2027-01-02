@@ -2721,6 +2721,33 @@
 	XCTAssertNil([NFKMLXGemma2 backendWithDirectoryURL:[NSURL fileURLWithPath:@"/nonexistent/gemma2"] error:NULL]);
 }
 
+// Docs/examples.md: Teaching RF-DETR your own classes. The fine-tune's settings and its two entries; a run trains a
+// released size, which the Swift tests cover.
+- (void)testRFDetrFineTuneReachesObjectiveC
+{
+	NFKMLXRFDetrFineTuneOptions *options = [[NFKMLXRFDetrFineTuneOptions alloc] init];
+	XCTAssertEqual(options.batchSize, 4);
+	XCTAssertEqual(options.accumulationSteps, 1);
+	XCTAssertEqualWithAccuracy(options.learningRate, 1e-4f, 1e-10);
+	XCTAssertEqualWithAccuracy(options.clipGradientNorm, 0.1f, 1e-7);
+	XCTAssertFalse(options.freezesBackbone);
+	XCTAssertTrue(options.averagesWeights);
+
+	// A run without images is refused before it builds a network.
+	NSURL *directory = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	NSError *error = nil;
+	NSArray<NSString *> *names = @[ @"ship" ];
+	XCTAssertNil([NFKMLXRFDetrFineTuning fineTuneWithVariant:NFKMLXRFDetrVariantNano weightsURL:nil images:@[]
+	                                              detections:@[] classNames:names options:options
+	                                      outputDirectoryURL:directory error:&error]);
+	XCTAssertNotNil(error);
+	error = nil;
+	XCTAssertNil([NFKMLXRFDetrFineTuning fineTuneWithSegmentationVariant:NFKMLXRFDetrSegmentationVariantNano weightsURL:nil
+	                                                              images:@[] detections:@[] masks:@[] classNames:names
+	                                                             options:options outputDirectoryURL:directory error:&error]);
+	XCTAssertNotNil(error);
+}
+
 // Docs/examples.md: Teaching Canary your own recordings. The fine-tune's settings, its entry, and the factory that
 // loads the adapter it writes; a run reads a release, which the Swift tests cover.
 - (void)testCanaryFineTuneReachesObjectiveC

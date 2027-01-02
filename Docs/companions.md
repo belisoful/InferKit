@@ -780,7 +780,8 @@ models.
   detector with a mask head over its decoder; no non-max suppression. `rf-detr-seg`; at parity on the
   released seg-nano (masks 0.9999999998673923, logits 0.9999999999472337, boxes 0.999999999962897).
   The backend returns the instances under `NFKOutputDetections` and their combined mask under
-  `NFKOutputMask`.
+  `NFKOutputMask`. Both retarget to your own classes with `network(variant:classCount:weightsURL:)`, `fineTune`,
+  and `save(_:labels:toDirectory:)`, at the authors' objective.
 - **`NFKMLXTableTransformer`** — table detection and table-structure recognition under MIT (Table
   Transformer, Microsoft), a vanilla DETR with a ResNet-18 backbone; no non-max suppression.
   `backend(directoryURL:)` reads the release's `config.json` for the geometry and the class names and
@@ -1304,7 +1305,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred nineteen models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred twenty-one models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

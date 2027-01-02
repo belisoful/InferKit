@@ -26693,6 +26693,163 @@ def run_chronos_loss(image, checkpoint):
     return extra["loss"].clone()
 
 
+def _import_rfdetr():
+    """The `rfdetr` package's model, criterion, and parameter-group modules, without the top-level package,
+    whose import brings in its command line and its image stack.
+
+    IK_RFDETR_SRC is `src` of roboflow/rf-detr at 42e92b9. IK_RFDETR_DEPS is an optional site-packages directory
+    searched last, for the scipy and pydantic the `rfdetr` environment lacks. `deprecate` decorates two helpers
+    this mode does not call.
+    """
+    import importlib
+    import types
+
+    source = os.environ["IK_RFDETR_SRC"]
+    if os.environ.get("IK_RFDETR_DEPS"):
+        sys.path.append(os.environ["IK_RFDETR_DEPS"])
+    for name in ("rfdetr", "rfdetr.training"):
+        package = types.ModuleType(name)
+        package.__path__ = [os.path.join(source, *name.split("."))]
+        sys.modules[name] = package
+    deprecate = types.ModuleType("deprecate")
+    deprecate.TargetMode = types.SimpleNamespace(NOTIFY=None)
+    deprecate.deprecated = lambda **_: lambda function: function
+    sys.modules.setdefault("deprecate", deprecate)
+    return tuple(importlib.import_module(name) for name in (
+        "rfdetr.config", "rfdetr._namespace", "rfdetr.models.lwdetr", "rfdetr.models.backbone.dinov2",
+        "rfdetr.training.param_groups"))
+
+
+def run_rf_detr_loss(image):
+    """RF-DETR's training pass, objective, gradients, and parameter groups, from the `rfdetr` package itself
+    (`LWDETR`, `SetCriterion`, `HungarianMatcher`, `get_param_dict`, 42e92b9), at a tiny random configuration.
+
+    `det.` holds the detector's record and `seg.` the segmentation network's. The batch has an image with five
+    objects against four queries a group, so the matcher leaves an object out; an image with two; and one with
+    none. Three query groups train. Each half records the weights in the release's naming, the pixels, the
+    targets, each group's proposal selection, every prediction set, the uniform draws of the mask points in
+    order, every unweighted term, the weighted total, every parameter's gradient, and the rate and weight decay
+    the package's optimizer gives it. Runs under the `rfdetr` environment. `image` unused.
+    """
+    config, namespace, lwdetr, dinov2, param_groups = _import_rfdetr()
+
+    released = dinov2.get_config
+    dinov2.size_to_width["small"] = 32
+    dinov2.get_config = lambda size, registers: {
+        **released(size, registers), "hidden_size": 32, "num_hidden_layers": 4, "num_attention_heads": 2}
+
+    side, objects = 84, [5, 2, 0]
+    extra = {}
+    for prefix, segments in (("det.", False), ("seg.", True)):
+        parent = config.RFDETRSegNanoConfig if segments else config.RFDETRNanoConfig
+        settings = parent(
+            hidden_dim=32, sa_nheads=2, ca_nheads=4, dec_n_points=2, dim_feedforward=48, num_queries=4, num_select=4,
+            group_detr=3, dec_layers=2, out_feature_indexes=[2, 4], num_windows=2, patch_size=14, resolution=side,
+            positional_encoding_size=side // 14, num_classes=4, pretrain_weights=None, device="cpu")
+        training = (config.SegmentationTrainConfig if segments else config.TrainConfig)(
+            dataset_dir=".", output_dir=".")
+        torch.manual_seed(41 if segments else 40)
+        model = lwdetr.build_model_from_config(settings, training).float()
+        # The package starts its box heads at zero, where the predictions would not depend on the features.
+        with torch.no_grad():
+            for parameter in model.parameters():
+                parameter.add_(torch.randn_like(parameter) * 0.08)
+        model.train()
+        criterion, _ = lwdetr.build_criterion_from_config(settings, training)
+        criterion.train()
+
+        generator = torch.Generator().manual_seed(17)
+        pixels = torch.randn(len(objects), 3, side, side, generator=generator)
+        targets = []
+        for count in objects:
+            centers = 0.2 + 0.6 * torch.rand(count, 2, generator=generator)
+            sizes = 0.1 + 0.3 * torch.rand(count, 2, generator=generator)
+            target = {"labels": torch.randint(0, 5, (count,), generator=generator),
+                      "boxes": torch.cat([centers, sizes], dim=1)}
+            if segments:
+                rows = (torch.arange(side) + 0.5) / side
+                low, high = centers - sizes / 2, centers + sizes / 2
+                across = (rows[None] > low[:, :1]) & (rows[None] < high[:, :1])
+                down = (rows[None] > low[:, 1:]) & (rows[None] < high[:, 1:])
+                target["masks"] = down[:, :, None] & across[:, None, :]
+            targets.append(target)
+
+        selections, draws = [], []
+        original_topk, original_rand = torch.topk, torch.rand
+
+        def topk(*arguments, **keywords):
+            result = original_topk(*arguments, **keywords)
+            selections.append(result.indices.detach().clone())
+            return result
+
+        def rand(*arguments, **keywords):
+            result = original_rand(*arguments, **keywords)
+            draws.append(result.detach().clone())
+            return result
+
+        torch.topk = topk
+        try:
+            outputs = model(pixels)
+        finally:
+            torch.topk = original_topk
+        torch.manual_seed(5)
+        torch.rand = rand
+        try:
+            terms = criterion(outputs, targets)
+        finally:
+            torch.rand = original_rand
+        weights = criterion.weight_dict
+        total = sum(terms[key] * weights[key] for key in terms if key in weights)
+        total.backward()
+
+        # One call ranks every group where their heads stack, and one call a group where they do not.
+        selection = selections[0] if len(selections) == 1 else torch.stack(selections)
+        if tuple(selection.shape) != (3, len(objects), 4):
+            raise RuntimeError(f"the selections are {tuple(selection.shape)} for three groups of four queries")
+        extra[prefix + "pixels"] = pixels.permute(0, 2, 3, 1).contiguous()
+        extra[prefix + "selections"] = selection.to(torch.int32).contiguous()
+        extra[prefix + "total"] = total.detach().reshape(1)
+        for index, target in enumerate(targets):
+            extra[f"{prefix}labels.{index}"] = target["labels"].to(torch.int32).contiguous()
+            extra[f"{prefix}boxes.{index}"] = target["boxes"].contiguous()
+            if segments:
+                extra[f"{prefix}masks.{index}"] = target["masks"].float().contiguous()
+        for index, draw in enumerate(draws):
+            extra[f"{prefix}draw.{index:02d}"] = draw.contiguous()
+        sets = {"final": outputs, "enc": outputs["enc_outputs"]}
+        sets.update({f"aux{index}": auxiliary for index, auxiliary in enumerate(outputs["aux_outputs"])})
+        for name, predictions in sets.items():
+            extra[f"{prefix}{name}.logits"] = predictions["pred_logits"].detach().clone().contiguous()
+            extra[f"{prefix}{name}.boxes"] = predictions["pred_boxes"].detach().clone().contiguous()
+            if segments:
+                factors = predictions["pred_masks"]
+                extra[f"{prefix}{name}.spatial"] = factors["spatial_features"].detach().permute(0, 2, 3, 1).contiguous()
+                extra[f"{prefix}{name}.queries"] = factors["query_features"].detach().clone().contiguous()
+        for key, value in terms.items():
+            if key in weights:
+                extra[f"{prefix}term.{key}"] = value.detach().reshape(1).clone()
+
+        names = {id(parameter): name for name, parameter in model.named_parameters()}
+        settings_namespace = namespace._namespace_from_configs(settings, training)
+        groups = param_groups.get_param_dict(settings_namespace, model)
+        for group in groups:
+            for parameter in group["params"]:
+                name = names[id(parameter)]
+                extra[f"{prefix}rate::{name}"] = torch.tensor([float(group["lr"])])
+                extra[f"{prefix}decay::{name}"] = torch.tensor(
+                    [float(group.get("weight_decay", settings_namespace.weight_decay))])
+        for name, value in model.state_dict().items():
+            extra[f"{prefix}w::{name}"] = value.detach().clone().float().contiguous()
+        missing = [name for name, parameter in model.named_parameters() if parameter.grad is None]
+        for name, parameter in model.named_parameters():
+            if parameter.grad is not None:
+                extra[f"{prefix}g::{name}"] = parameter.grad.detach().clone().contiguous()
+        print(f"rf-detr loss {prefix[:-1]}: {len(terms)} terms, {len(draws)} draws, total {total.item():.6f}, "
+              f"{len(groups)} parameter groups, no gradient for {missing}")
+    globals()["_extra"] = extra
+    return extra["det.final.logits"].clone()
+
+
 def run_chronos(image):
     """Amazon Chronos-Bolt (amazon/chronos-bolt-base, Apache-2.0) time-series forecaster: a patched T5
     encoder-decoder emitting quantile forecasts. Loads from the Hub (no --checkpoint). Records the
@@ -32444,7 +32601,7 @@ MODELS = {"hft_loss": run_hft_loss, "birefnet_loss": run_birefnet_loss, "qwen25v
           "segformer_loss": run_segformer_loss, "basic_pitch_targets": run_basic_pitch_targets, "gtcrn_loss": run_gtcrn_loss, "nemotron_asr_streaming_loss": run_nemotron_asr_streaming_loss, "yolo_training_setup": run_yolo_training_setup, "yolo_e2e_loss": run_yolo_e2e_loss, "rtdetr_loss": run_rtdetr_loss, "rtdetr_training_forward": run_rtdetr_training_forward, "rtdetr_training_setup": run_rtdetr_training_setup, "yolo_loss": run_yolo_loss, "convtasnet_loss": run_convtasnet_loss, "allin1_training": run_allin1_training, "vjepa2_probe": run_vjepa2_probe,
           "clip_text": run_clip_text, "sd_tokenizer": run_sd_tokenizer,
           "rope_scaling": run_rope_scaling, "silero_vad": run_silero_vad, "dac": run_dac,
-          "marigold_loss": run_marigold_loss, "sd_upscaler_loss": run_sd_upscaler_loss, "ip_adapter_loss": run_ip_adapter_loss, "sd_lora_loss": run_sd_lora_loss, "snac": run_snac, "siglip2_probe": run_siglip2_probe, "clip_probe": run_clip_probe, "siglip2": run_siglip2, "taesd": run_taesd, "ltx_vae": run_ltx_vae, "ltx_transformer": run_ltx_transformer, "sana_adapters": run_sana_adapters, "ltx_t5": run_ltx_t5, "z_image": run_z_image, "glue_rounding": run_glue_rounding, "gelu_rounding": run_gelu_rounding, "sana": run_sana, "sd3": run_sd3, "flux": run_flux, "sd3_controlnet": run_sd3_controlnet, "sd3_controlnet_single": run_sd3_controlnet_single, "flux_controlnet": run_flux_controlnet, "flux_controlnet_hint": run_flux_controlnet_hint, "wan": run_wan, "wan_animate": run_wan_animate, "sam2_video": run_sam2_video, "sam3_vision": run_sam3_vision, "sam3_text": run_sam3_text, "sam3_detector": run_sam3_detector, "sam2_loss": run_sam2_loss, "sam3_loss": run_sam3_loss, "flux_vae": run_flux_vae, "dc_ae": run_dc_ae, "wan_vae": run_wan_vae, "dpm_solver": run_dpm_solver, "unipc": run_unipc, "gemma2": run_gemma2, "gemma3_tiny": run_gemma3_tiny, "gemma3n_tiny": run_gemma3n_tiny, "gemma3n_audio": run_gemma3n_audio, "gemma3_bidirectional_tiny": run_gemma3_bidirectional_tiny, "umt5": run_umt5, "wan_vae_21": run_wan_vae_21, "dc_ae_real": run_dc_ae_real, "ip_adapter": run_ip_adapter, "rtdetr": run_rtdetr, "rtdetr_v2": run_rtdetr_v2, "rf_detr": run_rf_detr,
+          "rf_detr_loss": run_rf_detr_loss, "marigold_loss": run_marigold_loss, "sd_upscaler_loss": run_sd_upscaler_loss, "ip_adapter_loss": run_ip_adapter_loss, "sd_lora_loss": run_sd_lora_loss, "snac": run_snac, "siglip2_probe": run_siglip2_probe, "clip_probe": run_clip_probe, "siglip2": run_siglip2, "taesd": run_taesd, "ltx_vae": run_ltx_vae, "ltx_transformer": run_ltx_transformer, "sana_adapters": run_sana_adapters, "ltx_t5": run_ltx_t5, "z_image": run_z_image, "glue_rounding": run_glue_rounding, "gelu_rounding": run_gelu_rounding, "sana": run_sana, "sd3": run_sd3, "flux": run_flux, "sd3_controlnet": run_sd3_controlnet, "sd3_controlnet_single": run_sd3_controlnet_single, "flux_controlnet": run_flux_controlnet, "flux_controlnet_hint": run_flux_controlnet_hint, "wan": run_wan, "wan_animate": run_wan_animate, "sam2_video": run_sam2_video, "sam3_vision": run_sam3_vision, "sam3_text": run_sam3_text, "sam3_detector": run_sam3_detector, "sam2_loss": run_sam2_loss, "sam3_loss": run_sam3_loss, "flux_vae": run_flux_vae, "dc_ae": run_dc_ae, "wan_vae": run_wan_vae, "dpm_solver": run_dpm_solver, "unipc": run_unipc, "gemma2": run_gemma2, "gemma3_tiny": run_gemma3_tiny, "gemma3n_tiny": run_gemma3n_tiny, "gemma3n_audio": run_gemma3n_audio, "gemma3_bidirectional_tiny": run_gemma3_bidirectional_tiny, "umt5": run_umt5, "wan_vae_21": run_wan_vae_21, "dc_ae_real": run_dc_ae_real, "ip_adapter": run_ip_adapter, "rtdetr": run_rtdetr, "rtdetr_v2": run_rtdetr_v2, "rf_detr": run_rf_detr,
           "gemma4_shared_kv": run_gemma4_shared_kv}
 CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run_t5_layer_probe, "sa2va_probe": run_sa2va_probe, "sa2va_grounding_probe": run_sa2va_grounding_probe, "sa2va_qwen_probe": run_sa2va_qwen_probe, "clip_text_probe": run_clip_text_probe, "sd_vae_probe": run_sd_vae_probe, "gemma3n_audio_probe": run_gemma3n_audio_probe, "sd_unet_probe": run_sd_unet_probe, "z_image_release_probe": run_z_image_release_probe, "wan_release_probe": run_wan_release_probe, "sa2va_llava_probe": run_sa2va_llava_probe, "whisper_f16_probe": run_whisper_f16_probe, "t5_seq2seq_probe": run_t5_seq2seq_probe, "sa2va_sam3_probe": run_sa2va_sam3_probe, "gemma3_vision_probe": run_gemma3_vision_probe, "gemma4_vision_probe": run_gemma4_vision_probe, "gemma3n_vision_probe": run_gemma3n_vision_probe, "hf_bf16_spread": run_hf_bf16_spread, "flux2_prompt": run_flux2_prompt, "flux2_real": run_flux2_real, "flux3_real": run_flux3_real, "flux3_real_truncated": run_flux3_real_truncated, "flux3_real_packed": run_flux3_real_packed, "flux3_text_real": run_flux3_text_real, "flux3_pup_i2i": run_flux3_pup_i2i, "flux3_pup_tower": run_flux3_pup_tower, "flux2_real_f32": run_flux2_real_f32, "flux2_real_truncated": run_flux2_real_truncated, "flux2_kv_real": run_flux2_kv_real, "flux2_kv_real_truncated": run_flux2_kv_real_truncated, "flux2_vae_real": run_flux2_vae_real, "flux2_text_real": run_flux2_text_real, "flux2_text_real_bf16": run_flux2_text_real_bf16, "flux2_text_real_truncated": run_flux2_text_real_truncated, "laya": run_laya, "laya_loss": run_laya_loss, "laya_episode": run_laya_episode, "open_jev_deberta": run_open_jev_deberta, "open_jev_deberta_budget": run_open_jev_deberta_budget, "open_jev": run_open_jev, "open_jev_layerwise": run_open_jev_layerwise, "pplx_decider": run_pplx_decider, "pplx_decider_tiny": run_pplx_decider_tiny, "translategemma": run_translategemma, "translategemma_layerwise": run_translategemma_layerwise, "dense_layerwise": run_dense_layerwise, "pixtral_fused_layerwise": run_pixtral_fused_layerwise, "florence2": run_florence2, "florence2_generate": run_florence2_generate, "florence2_loss": run_florence2_loss, "trocr": run_trocr, "trocr_loss": run_trocr_loss, "marian": run_marian, "m2m100": run_m2m100, "small100": run_small100, "nllb": run_nllb, "madlad": run_madlad, "seedx": run_seedx, "hymt": run_hymt, "hymt_moe_tiny": run_hymt_moe_tiny, "hymt_beam": run_hymt_beam, "hymt_tokenizer": run_hymt_tokenizer, "madlad_layerwise": run_madlad_layerwise, "hft": run_hft, "qwenimage21_text": run_qwenimage21_text, "qwenimage21_pipeline": run_qwenimage21_pipeline, "qwenimage21_vae": run_qwenimage21_vae, "qwenimage21_scheduler": run_qwenimage21_scheduler, "qwenimage21_real": run_qwenimage21_real, "muscriptor_real": run_muscriptor_real, "basic_pitch": run_basic_pitch, "basic_pitch_training": run_basic_pitch_training, "chatterbox_mtl_tokens": run_chatterbox_mtl_tokens, "rf_detr_seg": run_rf_detr_seg, "chatterbox_mtl_t3": run_chatterbox_mtl_t3, "allin1": run_allin1, "sam_encoder": run_sam_encoder, "sam2_encoder": run_sam2_encoder, "sa2va_teacher": run_sa2va_teacher, "sa2va_loss": run_sa2va_loss, "sa2va_qwen": run_sa2va_qwen, "sa2va_qwen_generate": run_sa2va_qwen_generate, "sa2va_processor": run_sa2va_processor, "internvit_qknorm_tiny": run_internvit_qknorm_tiny, "internlm2_tiny": run_internlm2_tiny, "internlm2_tokenizer": run_internlm2_tokenizer, "sa2va_llava_teacher": run_sa2va_llava_teacher, "sam2_decoder": run_sam2_decoder, "sam2_memory": run_sam2_memory, "sam": run_sam, "sam_decoder": run_sam_decoder,
                      "swinir": run_swinir, "super_resolution_loss": run_super_resolution_loss,

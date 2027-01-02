@@ -7530,6 +7530,7 @@
       "rebuild": "/opt/homebrew/opt/python@3.12/bin/python3.12 -m venv ~/.inferkit-validation/rfdetrvenv && ~/.inferkit-validation/rfdetrvenv/bin/pip install 'transformers==5.16.1' torch safetensors Pillow",
       "modes": [
         "rf_detr",
+        "rf_detr_loss",
         "rf_detr_real"
       ]
     },
@@ -9144,6 +9145,12 @@
       "record": "reference/voxtral-loss.safetensors",
       "environment": "llm",
       "command": "IK_MISTRAL_COMMON=<a `pip install --target` directory of 'mistral-common[audio]>=1.8.5,<1.9'> voxtral_loss --checkpoint $IK_VAL_VOXTRAL"
+    },
+    {
+      "key": "IK_PARITY_RF_DETR_LOSS",
+      "record": "reference/rf-detr-loss.safetensors",
+      "environment": "rfdetr",
+      "command": "IK_RFDETR_SRC=<src of roboflow/rf-detr at 42e92b9> IK_RFDETR_DEPS=<a python3.12 site-packages directory with scipy and pydantic, such as nemovenv's> rf_detr_loss"
     },
     {
       "key": "IK_PARITY_CANARY_LOSS",

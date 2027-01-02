@@ -373,6 +373,14 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   under its own name; `NFKMLXRFDetrSegmentationBackend` emits the objects under `NFKOutputDetections`,
   each one's mask under `NFKMLXRFDetrSegmentationOutputKey.objectMasks`, and their union under
   `NFKOutputMask` ("The request image" below).
+  Customization of the detector and the segmenter: `NFKMLXRFDetr.fineTune` and `NFKMLXRFDetrSegmentation.fineTune`
+  (`NFKMLXRFDetrTraining.swift`), the `rfdetr` package's own step at roboflow/rf-detr 42e92b9. The network trains whole, or with
+  the DINOv2 backbone held (`.allButTheBackbone`), and its class head takes your own classes.
+  - `run_reference.py rf_detr_loss` (`IK_PARITY_RF_DETR_LOSS`) records the objective and the training pass of both at a tiny
+    random configuration.
+  - The network ends the run holding the package's moving average, `0.993 · (1 − e^(−updates / 100))`. The first updates count
+    almost whole, so a run of a few steps ends near its last weights.
+  - Twenty steps teach the released nano an object it does not know.
 - `NFKMLXTableTransformer` (`@objc`) — table-structure recognition (`TableTransformerForObjectDetection`,
   microsoft/table-transformer-structure-recognition, MIT), a vanilla DETR ported into `MLXNN`. A timm
   ResNet-18 backbone with frozen batch norm (a 7x7 stride-2 stem, a 3x3 max pool, four stages of two

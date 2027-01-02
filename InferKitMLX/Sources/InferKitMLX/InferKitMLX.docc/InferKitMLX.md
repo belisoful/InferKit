@@ -915,6 +915,15 @@ The figures have three limits:
 - ``NFKMLXGemma2TrainingExample``
 - ``NFKMLXGemma2FineTuning``
 - ``NFKMLXGemma2FineTuneOptions``
+- ``NFKMLXRFDetrBatch``
+- ``NFKMLXRFDetrTarget``
+- ``NFKMLXRFDetrPredictions``
+- ``NFKMLXRFDetrMaskFactors``
+- ``NFKMLXRFDetrTrainingOutputs``
+- ``NFKMLXRFDetrTrainable``
+- ``NFKMLXRFDetrObjective``
+- ``NFKMLXRFDetrFineTuning``
+- ``NFKMLXRFDetrFineTuneOptions``
 - ``NFKMLXCanaryExampleReader``
 - ``NFKMLXCanaryTrainingExample``
 - ``NFKMLXCanaryTrainable``
