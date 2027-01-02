@@ -1009,6 +1009,29 @@
 	XCTAssertNotNil(error);
 }
 
+// Docs/examples.md: Fine-tuning SANA on your own pictures. The settings and the entry; a run reads a release, which the Swift
+// tests cover.
+- (void)testSANAFineTuneReachesObjectiveC
+{
+	NFKMLXSANAFineTuneOptions *options = [[NFKMLXSANAFineTuneOptions alloc] init];
+	XCTAssertEqual(options.rank, 4);
+	XCTAssertEqual(options.resolution, 1024);
+	XCTAssertEqualWithAccuracy(options.learningRate, 1e-4f, 1e-10);
+	XCTAssertEqualWithAccuracy(options.weightDecay, 1e-4f, 1e-10);
+	XCTAssertEqual(options.accumulationSteps, 4);
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/sana"];
+	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	NSArray<NSURL *> *adapters = @[absent];
+	NSArray<NSNumber *> *strengths = @[@1];
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXSANAGenerator fineTuneWithDirectoryURL:absent images:@[] captions:@[] options:options outputURL:output
+	                                                     error:&error]);
+	XCTAssertNotNil(error);
+	XCTAssertNil([NFKMLXSANAGenerator backendWithDirectoryURL:absent residency:NFKMLXResidencyAutomatic adapterURLs:adapters
+	                                                strengths:strengths error:NULL]);
+}
+
 // Docs/examples.md: Teaching the FastSpeech2 voice your own recordings. The settings and the entry; a run reads a release,
 // which the Swift tests cover.
 - (void)testFastSpeech2FineTuneReachesObjectiveC

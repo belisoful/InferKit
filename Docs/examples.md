@@ -2406,6 +2406,46 @@ The caption is the release's Gemma 2 text encoder's last hidden state over the p
 comes back in −1…1. `init(transformer:vae:)` chains stages the caller built, such as a transformer loaded
 through `NFKMLXSANATransformerNet.loadWeights(into:fromDirectory:)`.
 
+### Fine-tuning SANA on your own pictures
+
+SANA learns a subject or a style from a few pictures and a sentence for each. The adapters are LoRA halves on the query, key,
+and value projections of both attentions, as NVlabs' trainer places them.
+
+```swift
+let examples = try NFKMLXSANAGenerator.trainingExamples(directoryURL: sanaRelease, images: myPictures,
+                                                        captions: myPictures.map { _ in "a photo of sks dog" })
+let net = try NFKMLXSANAGenerator.network(directoryURL: sanaRelease)
+try NFKMLXSANAGenerator.fineTune(net, examples: { [examples[$0 % examples.count]] }, steps: 500)
+try NFKMLXSANAGenerator.saveAdapters(of: net, to: adapterURL)
+let backend = try NFKMLXSANAGenerator.backend(directoryURL: sanaRelease, residency: .automatic,
+                                              adapterURLs: [adapterURL], strengths: [1])
+```
+
+From Objective-C, one call reads the pictures, trains, and writes the adapters:
+
+<!-- objc-check: given NSURL *sanaRelease; NSArray *pictures; NSArray<NSString *> *captions; NSURL *adapterURL; -->
+```objc
+NFKMLXSANAFineTuneOptions *options = [[NFKMLXSANAFineTuneOptions alloc] init];
+options.steps = 500;
+NSArray<NSNumber *> *losses = [NFKMLXSANAGenerator fineTuneWithDirectoryURL:sanaRelease
+                                                                     images:pictures
+                                                                   captions:captions
+                                                                    options:options
+                                                                  outputURL:adapterURL
+                                                                      error:&error];
+id<NFKInferenceBackend> tuned = [NFKMLXSANAGenerator backendWithDirectoryURL:sanaRelease
+                                                                   residency:NFKMLXResidencyAutomatic
+                                                                 adapterURLs:@[adapterURL]
+                                                                   strengths:@[@1]
+                                                                       error:&error];
+```
+
+- Each picture's shorter side is resized to 1024 pixels and its center square cut. `resolution: 512` suits the 512-pixel
+  releases and trains in less memory. `cropSeed:` cuts from a random place, and `mirrors: true` adds each mirror image.
+- The generator puts its complex human instruction before a prompt by default. The trainer does not;
+  `followsHumanInstruction: true` encodes the captions as the generator encodes a prompt.
+- The trainer draws noise levels at shift 1 while the release samples at 3. `shift: 3` trains on the levels it samples.
+
 ### Stable Diffusion 3 and 3.5 (`NFKMLXSD3Generator`)
 
 `NFKMLXSD3Generator` assembles SD3 Medium or SD3.5 Medium or Large from a diffusers release directory

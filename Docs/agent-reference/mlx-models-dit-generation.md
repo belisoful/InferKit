@@ -864,8 +864,24 @@ arithmetic as before.
   `NFKMLXSANAPipeline.pipeline(directoryURL:)` reads a diffusers release: the DiT from `transformer/`
   through `NFKMLXSANATransformerNet.configuration(fromHuggingFace:)` and `loadWeights(into:fromDirectory:)`
   (diffusers' own names, the patch convolution transposed), the DC-AE from `vae/` at `.sana`. The reader
-  refuses `guidance_embeds`, a `qk_norm`, and an `interpolation_scale`, which this DiT does not carry. No
-  SANA DiT release is in the store, so the loader is held by a round trip, not a released checkpoint.
+  refuses `guidance_embeds`, a `qk_norm`, and an `interpolation_scale`, which this DiT does not carry. The
+  released 600M transformer (`IK_VAL_SANA`) is held to diffusers by `run_reference.py sana_release`
+  (`IK_PARITY_SANA_RELEASE`), the loader included.
+  Customization of the DiT: `NFKMLXSANAGenerator.fineTune` (`NFKMLXSANATraining.swift`), the step of NVlabs'
+  `train_scripts/train_dreambooth_lora_sana.py` at `edd85c3`, whose step is diffusers' script's. LoRA rank 4, alpha 4,
+  Gaussian-initialized, on `to_q`, `to_k`, and `to_v` of both attentions; AdamW at 1e-4, decay 1e-4, norm clipped to 1.
+  - The trainer builds `FlowMatchEulerDiscreteScheduler` from the release's DPM-Solver settings. Their shift is under
+    `flow_shift`, which that scheduler does not read, so training runs at shift 1 and sampling at 3. The recipe keeps the
+    trainer's 1 and takes `shift:`.
+  - The trainer pads captions to 300 tokens under a mask. The DiT here reads one example at a time, so each caption keeps
+    its own length and a batch may mix sizes. The oracle runs the padded batch.
+  - The trainer encodes captions without the complex human instruction, which the pipeline and the generator add by default.
+  - Prior preservation is left out: it doubles each batch with class pictures the base model makes, which a caller can add
+    as examples of its own.
+  - `run_reference.py sana_lora_loss` (`IK_PARITY_SANA_LORA_LOSS`, `flux3` env, the trainer's path in `IK_SANA_TRAINER`)
+    records the table, the draws, the loss, every gradient, three clipped updates, and the saved file.
+  - The released 600M transformer at 1024 pixels takes 1.3 s a step on an M1 Max and peaks at 3.8 GB. Sixteen steps at
+    1e-3 on one picture bring its held-out loss from 0.691 to 0.553.
   Customization of the DC-AE: untrainable here. mit-han-lab/efficientvit trains the diffusion model over
   precomputed latents, and dc-ai-projects/DC-Gen's autoencoder trainer calls `forward_train`, which no
   published model implements. The ruling rests on that gap: a later DC-Gen commit that implements

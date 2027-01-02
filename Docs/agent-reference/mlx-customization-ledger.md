@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 111 |
-| `trainable`, no recipe yet | 15 |
+| `ships` | 112 |
+| `trainable`, no recipe yet | 14 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 22 |
@@ -88,7 +88,7 @@ The model entries become 191 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-One hundred eleven rows ship a recipe and 15 models are trainable with none written. That is the size of
+One hundred twelve rows ship a recipe and 14 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -252,12 +252,12 @@ Demucs, and HT Demucs.
 
 ## Transformer generation
 
-Every transformer in this class is offline on weights except SANA, and the pattern is uniform: the
-residual or the velocity objective is known, and the working set is what rules it out.
+A transformer in this class that ships a recipe trains LoRA adapters over a frozen base. For one that is
+offline, the residual or the velocity objective is known, and the working set is what rules it out.
 
 | Model | Outcome | Level | Reach | What decides it |
 | --- | --- | --- | --- | --- |
-| `NFKMLXSANATransformerNet` | trainable | LoRA | partial | The transformer's parity is measured at a tiny random configuration; the `Sana_600M` figure is the DC-AE's. A recipe measures a released transformer first. NVlabs publishes its LoRA script, which derives from diffusers' `train_dreambooth_lora_sana.py`. |
+| `NFKMLXSANATransformerNet` | ships | LoRA | public | NVlabs/Sana at edd85c3, `train_scripts/train_dreambooth_lora_sana.py`: LoRA on `to_q`/`to_k`/`to_v` of both attentions, uniform noise levels at shift 1, the velocity target, and AdamW with the norm clipped, over a tiny random network (`sana_lora_loss`). The released 600M transformer is held to diffusers by `sana_release`, whose table is the one the trainer reads. Each block is recomputed in the backward pass. |
 | `NFKMLXLTXTransformer` | ships | LoRA | public | Lightricks' LTX-Video-Trainer recipe (`ltxv_2b_lora.yaml`, `LTXV_2B_0.9.0`): LoRA rank 32 on `to_q`/`to_k`/`to_v`/`to_out.0` of both attentions, over the float32 release or a 4/8-bit base (QLoRA), the trainer's shifted logit-normal sampler, integer per-token timesteps, masked MSE, and AdamW at 2e-4. The objective, gradients, and saved file are held to the trainer's own code (`ltxv_loss`). On the released transformer, a 49-frame 512×320 step peaks at 9.92 GB at float32 and 3.58 GB at 4 bits, about 5 s a step, with each block recomputed in the backward pass. The release is at support level 3: this step skips by default, and `IK_TEST_RETIRED=1` runs it. |
 | `NFKMLXLTX2TransformerNet` | ships | LoRA | public | Lightricks' `ltx-trainer` recipe: LoRA on `to_q`/`to_k`/`to_v`/`to_out.0` of all six attentions, over a float or 4/8-bit base (QLoRA, `NFKMLXQuantizedLoRALinear`), the trainer's own sampler, objective, and AdamW. The objective is held to `ltx_core`'s model under peft (`ltx2_loss`). On the released `transformer_full/` at 4 bits a 32 GB machine trains it: build 11.3 GB, step peak 17.5 GB, 36–61 s a step for a 49-frame 512×320 clip, with each block recomputed in the backward pass as the trainer's recipes do. LTX-2.3's distilled 1.1 transformer builds from its single file through `network(directoryURL:variant:quantizationBits:quantizationGroupSize:)` (`.ltx23Distilled11`), whole or packed, for the same recipe; the trainer fine-tunes the checkpoint it is pointed at. |
 | `NFKMLXLTX2ConnectorsNet` | offline | — | public | 3.2B; the trainer holds it frozen and trains only through the transformer it conditions. |

@@ -665,6 +665,24 @@ final class MLXCustomizationExamples: XCTestCase {
                                                       steps: 1))
     }
 
+    // Docs/examples.md: Fine-tuning SANA on your own pictures
+    func testExampleFineTuningSANAOnOwnPictures() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A real run makes its examples with trainingExamples(directoryURL:images:captions:) and builds with
+        // network(directoryURL:); the tiny geometry keeps this free of downloads.
+        let net = NFKMLXSANATransformerNet(.tiny)
+        let example = NFKMLXSANATrainingExample(latent: MLXRandom.normal([8, 4, 4]), caption: MLXRandom.normal([5, 12]))
+        let history = try NFKMLXSANAGenerator.fineTune(net, examples: { _ in [example] }, steps: 2)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertTrue(history.allSatisfy(\.isFinite))
+
+        let adapters = FileManager.default.temporaryDirectory.appendingPathComponent("sana-lora-\(UUID().uuidString).safetensors")
+        defer { try? FileManager.default.removeItem(at: adapters) }
+        try NFKMLXSANAGenerator.saveAdapters(of: net, to: adapters)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: adapters.path))
+    }
+
     // Docs/examples.md: Fine-tuning Wan on your own clips
     func testExampleFineTuningWanOnOwnClips() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

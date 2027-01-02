@@ -403,6 +403,7 @@ transfer, AdaIN) lists nothing for it.
 | StoRM | sp-uhh/storm 257e963 `StochasticRegenerationModel`: SGMSE+'s Adam and average over both networks (`trainsPredictor: false` holds the first) | the batch of 8, as above; `centered` stays on, where the repository's command line leaves it off |
 | IS-Net and U²-Net | xuebinqin/DIS b6764e2 and U-2-Net ac7e1c8: `torch.optim.Adam` 1e-3, betas 0.9 / 0.999, no decay, no clip, a constant rate | the batches of 8 and 12, where the recipe steps on the batch `examples` returns; DIS's intermediate supervision, off in its script |
 | MODNet | ZHKKKe/MODNet 28165a4 `src/trainer.py`: SGD 0.01, momentum 0.9, a tenth of the rate after each quarter of the run; the adaptation takes Adam 1e-5, betas 0.9 / 0.99, a constant rate | the batch of 16; the unpublished loader and augmentation |
+| SANA | NVlabs/Sana edd85c3 `train_scripts/train_dreambooth_lora_sana.py`: `torch.optim.AdamW` at 1e-4, betas 0.9 / 0.999, decay 1e-4, clip 1, a constant rate; rank 4 | prior preservation, whose class pictures the caller adds as examples; the batch of 4, where the recipe steps on the batch `examples` returns |
 | DeepFilterNet3 | Rikorose/DeepFilterNet 7b14b89 `df/train.py` under the release's `config.ini`: `AdamW(amsgrad=True)`, betas 0.9 / 0.999, clip 1; the rate warms from 1e-4 to 1e-3 over a fortieth of the run, then follows a cosine to 1e-6; the weight decay rises on a cosine from 1e-12 to 0.01 | the equalizer the release switches off, and the room responses, which the caller brings; the recipe steps on the batch `examples` returns |
 | Laya | the release publishes no optimizer; a bias-corrected Adam with the global gradient norm clipped at 1, both this package's choice | none for dropout: the decision head's 0.1 (its two `TransformerEncoderLayer`s, `rl_common.py`) is off by default; `NFKMLXLayaNet.headDropout` applies it. The release's bfloat16 autocast (`amp_dtype`) is `precision: .bfloat16`, off by default |
 | DeepLabV3 | torchvision 0.23.0 `references/segmentation/train.py` with the README's `deeplabv3_resnet50` command: SGD 0.02, momentum 0.9, decay 1e-4 on every parameter, the auxiliary head ×10, no clip; `PolynomialLR` at 0.9, no warm-up | the batch of 32 (4 on each of 8 GPUs) with `SyncBatchNorm`, where the recipe takes batches of two or more; every weight training, where the recipe's default `.head` freezes the backbone and leaves out the auxiliary term that only the backbone would feel |
@@ -446,8 +447,8 @@ counts below are the ledger's, over its 191 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 111 |
-| `trainable`, no recipe yet | 15 |
+| `ships` | 112 |
+| `trainable`, no recipe yet | 14 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 22 |

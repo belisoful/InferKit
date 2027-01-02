@@ -437,7 +437,7 @@ enum NFKSDRecipe {
             }
             // A second run on one network goes on from its adapters.
             if !held {
-                NFKMLXFlux3.initializeGaussian(unet, rank: rank, key: MLXRandom.key(seed &+ 1))
+                NFKTransformerAdapters.initializeGaussian(unet, rank: rank, key: MLXRandom.key(seed &+ 1))
             }
         }
     }

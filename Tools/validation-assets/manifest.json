@@ -7839,6 +7839,8 @@
       "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/flux3venv && ~/.inferkit-validation/flux3venv/bin/pip install torch==2.15.0 torchvision==0.29.2 diffusers==0.42.1 transformers==5.22.1 peft==0.21.2 accelerate==1.16.0 safetensors pillow",
       "modes": [
         "flux3_lora",
+        "sana_lora_loss",
+        "sana_release",
         "flux3_real",
         "flux3_base_real",
         "flux3_real_truncated",
@@ -9496,6 +9498,8 @@
     {"key": "IK_PARITY_STORM_LOSS", "record": "records/storm-loss.safetensors", "environment": "llm", "command": "storm_loss (IK_STORM_SRC at sp-uhh/storm 257e963 and IK_SGMSE_SRC for the native FIR op: StochasticRegenerationModel._step over two tiny networks, both terms, every gradient, three Adam updates, and its data set's examples)"},
     {"key": "IK_PARITY_SUPER_RESOLUTION_LOSS", "record": "records/super-resolution-loss.safetensors", "environment": "llm", "command": "super_resolution_loss --checkpoint $IK_VAL_SWINIR_X2 (IK_SR_SRC a directory with cszn/KAIR at fc1732f as swinir and XPixelGroup/HAT at 1638a9a as hat, IK_SR_HAT=$IK_VAL_HAT_L: both training steps with recorded stochastic-depth factors, every gradient norm, the drop rates, and the bicubic reduction)"},
     {"key": "IK_PARITY_BASICVSR_LOSS", "record": "records/basicvsr-loss.safetensors", "environment": "llm", "command": "basicvsr_loss --checkpoint $IK_VAL_VIDEOSR (IK_BASICVSR_SRC a checkout of open-mmlab/mmagic at 0a560bb: two four-frame clips through BasicVSRNet and CharbonnierLoss, every gradient norm, and the gradients of at most 5,000 values)"},
-    {"key": "IK_PARITY_MODNET_LOSS", "record": "records/modnet-loss.safetensors", "environment": "llm", "command": "modnet_loss --checkpoint $IK_RAW_MODNET (IK_MODNET_SRC at ZHKKKe/MODNet 28165a4, IK_MODNET_PORTRAIT inputs/face960.jpg: the supervised and the label-free training steps on the released weights, the blur's kernel, and SciPy's dilation and erosion squares)"}
+    {"key": "IK_PARITY_MODNET_LOSS", "record": "records/modnet-loss.safetensors", "environment": "llm", "command": "modnet_loss --checkpoint $IK_RAW_MODNET (IK_MODNET_SRC at ZHKKKe/MODNet 28165a4, IK_MODNET_PORTRAIT inputs/face960.jpg: the supervised and the label-free training steps on the released weights, the blur's kernel, and SciPy's dilation and erosion squares)"},
+    {"key": "IK_PARITY_SANA_LORA_LOSS", "record": "records/sana-lora-loss.safetensors", "environment": "flux3", "command": "sana_lora_loss (IK_SANA_TRAINER at NVlabs/Sana train_scripts/train_dreambooth_lora_sana.py, commit edd85c3: a tiny SanaTransformer2DModel under the trainer's LoraConfig at rank 2 with non-zero up projections, its scheduler over the DPM-Solver settings, padded captions of 4 and 7 tokens, the loss, the gradients, three clipped AdamW updates, the saved file, sampler.* 64 draws)"},
+    {"key": "IK_PARITY_SANA_RELEASE", "record": "records/sana-release.safetensors", "environment": "flux3", "command": "sana_release --checkpoint $IK_VAL_SANA (the released 600M transformer in float32 at a 32x32 latent and 40 caption tokens, block seams, the float64 forward, and the trainer's sigma table)"}
   ]
 }

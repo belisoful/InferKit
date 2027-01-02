@@ -30763,6 +30763,153 @@ def run_bisenetv2_loss(image, checkpoint):
     return loss.reshape(1)
 
 
+def run_sana_lora_loss(image):
+    """The step of NVlabs' SANA LoRA trainer (`train_scripts/train_dreambooth_lora_sana.py` in NVlabs/Sana at edd85c3, its path in
+    IK_SANA_TRAINER) on `run_sana`'s tiny random DiT, under the `flux3` oracle env (diffusers 0.42.1, peft 0.21.2).
+
+    The trainer's `LoraConfig` at rank 2 with its default targets, the up projections then drawn non-zero; its scheduler, which
+    reads the release's DPM-Solver settings and ignores their `flow_shift`; the draw, the noised latent, the padded and masked
+    captions of two lengths, the velocity target, and the loss; each adapter's gradient; the clipped norm and the adapters after
+    three AdamW updates; and the file `SanaPipeline.save_lora_weights` writes. `sampler.*` holds 64 draws and the table. `image`
+    unused.
+    """
+    import importlib.util
+    import tempfile
+    from diffusers import DPMSolverMultistepScheduler
+    from safetensors import safe_open
+
+    spec = importlib.util.spec_from_file_location("sana_trainer", os.environ["IK_SANA_TRAINER"])
+    trainer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(trainer)
+
+    model = trainer.SanaTransformer2DModel(
+        in_channels=8, out_channels=8, num_attention_heads=2, attention_head_dim=8, num_layers=2,
+        num_cross_attention_heads=2, cross_attention_head_dim=8, cross_attention_dim=16,
+        caption_channels=12, mlp_ratio=2.0, patch_size=1, attention_bias=False,
+        norm_elementwise_affine=False, norm_eps=1e-6, qk_norm=None, guidance_embeds=False,
+        timestep_scale=1.0, sample_size=8)
+    model = _randomized(model, seed=23).train()
+    extra = {f"w::{key}": value.float().contiguous() for key, value in model.state_dict().items()}
+    model.requires_grad_(False)
+    model.add_adapter(trainer.LoraConfig(r=2, lora_alpha=2, init_lora_weights="gaussian", target_modules=["to_k", "to_q", "to_v"]))
+    generator = torch.Generator().manual_seed(71)
+    for name, parameter in model.named_parameters():
+        if "lora_" in name:
+            parameter.data = torch.randn(parameter.shape, generator=generator) * (0.1 if "lora_B" in name else 0.5)
+
+    released = DPMSolverMultistepScheduler(prediction_type="flow_prediction", use_flow_sigmas=True, flow_shift=3.0)
+    scheduler = trainer.FlowMatchEulerDiscreteScheduler.from_config(released.config)
+
+    def get_sigmas(timesteps, n_dim=4):
+        step_indices = [(scheduler.timesteps == t).nonzero().item() for t in timesteps]
+        sigma = scheduler.sigmas.to(dtype=torch.float32)[step_indices].flatten()
+        while len(sigma.shape) < n_dim:
+            sigma = sigma.unsqueeze(-1)
+        return sigma
+
+    def draw(count, seed):
+        torch.manual_seed(seed)
+        u = trainer.compute_density_for_timestep_sampling(weighting_scheme="none", batch_size=count, logit_mean=0.0,
+                                                          logit_std=1.0, mode_scale=1.29)
+        return u, scheduler.timesteps[(u * scheduler.config.num_train_timesteps).long()]
+
+    u, timesteps = draw(64, 72)
+    extra.update({"sampler.u": u.float().contiguous(), "sampler.sigma": get_sigmas(timesteps, n_dim=1).contiguous(),
+                  "sampler.table": scheduler.sigmas[:1000].float().contiguous()})
+
+    # Two captions of 4 and 7 tokens, padded to 9 as the pipeline pads them, with garbage behind the mask.
+    lengths, batch = [4, 7], 2
+    captions = torch.randn(batch, 9, 12, generator=generator)
+    mask = torch.tensor([[1] * length + [0] * (9 - length) for length in lengths])
+    model_input = torch.randn(batch, 8, 4, 6, generator=generator)
+    noise = torch.randn(model_input.shape, generator=generator)
+    u, timesteps = draw(batch, 73)
+    sigmas = get_sigmas(timesteps, n_dim=model_input.ndim)
+    noisy = (1.0 - sigmas) * model_input + sigmas * noise
+
+    def step():
+        prediction = model(hidden_states=noisy, encoder_hidden_states=captions, encoder_attention_mask=mask,
+                           timestep=timesteps, return_dict=False)[0]
+        weighting = trainer.compute_loss_weighting_for_sd3(weighting_scheme="none", sigmas=sigmas)
+        target = noise - model_input
+        loss = torch.mean((weighting.float() * (prediction.float() - target.float()) ** 2).reshape(target.shape[0], -1), 1)
+        loss = loss.mean()
+        loss.backward()
+        return prediction, loss
+
+    def adapters(gradients):
+        found = {}
+        for name, module in model.named_modules():
+            if hasattr(module, "lora_A") and "default" in getattr(module, "lora_A", {}):
+                a, b = module.lora_A["default"].weight, module.lora_B["default"].weight
+                found[name] = (a, b, a.grad if gradients else None, b.grad if gradients else None)
+        return found
+
+    prediction, loss = step()
+    _wan_lora_record(extra, adapters(True), 1.0)
+    extra.update({"u": u.float().contiguous(), "sigma": sigmas.reshape(batch).contiguous(),
+                  "timesteps": timesteps.float().contiguous(), "latents": model_input.contiguous(), "noise": noise.contiguous(),
+                  "captions": captions.contiguous(), "lengths": torch.tensor(lengths, dtype=torch.int32),
+                  "prediction": prediction.detach().contiguous(), "loss": loss.detach().reshape(1)})
+    with tempfile.TemporaryDirectory() as directory:
+        trainer.SanaPipeline.save_lora_weights(directory, transformer_lora_layers=trainer.get_peft_model_state_dict(model))
+        with safe_open(os.path.join(directory, "pytorch_lora_weights.safetensors"), framework="pt") as saved:
+            for key in saved.keys():
+                extra[f"file::{key}"] = saved.get_tensor(key).float().contiguous()
+
+    trained = [parameter for parameter in model.parameters() if parameter.requires_grad]
+    optimizer = torch.optim.AdamW([{"params": trained, "lr": 1e-2}], betas=(0.9, 0.999), weight_decay=1e-4, eps=1e-8)
+    norms = []
+    for index in range(3):
+        if index > 0:
+            step()
+        norms.append(torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0))
+        optimizer.step()
+        optimizer.zero_grad()
+    updated = {}
+    _wan_lora_record(updated, adapters(False), 1.0)
+    extra.update({f"updated::{key[len('lora::'):]}": value for key, value in updated.items() if key.startswith("lora::")})
+    extra["norms"] = torch.stack(norms).float().contiguous()
+    print(f"sana lora loss: {loss.item():.6f} over {len(trained)} adapter tensors, norms {[round(n.item(), 4) for n in norms]}, "
+          f"shift {scheduler.config.shift}")
+    globals()["_extra"] = {key: value.clone() for key, value in extra.items()}
+    return extra["prediction"].clone()
+
+
+def run_sana_release(image, checkpoint):
+    """The released SANA transformer (`transformer/` of a diffusers release directory, `--checkpoint`) in float32 on the CPU at a
+    1024-pixel image's 32×32 latent grid and 40 caption tokens, with the seams of its embeddings and blocks, the same forward in
+    float64 as the floor, and the sigma table the LoRA trainer's scheduler reads from the release. Under the `flux3` oracle env.
+    """
+    from diffusers import FlowMatchEulerDiscreteScheduler, SanaTransformer2DModel
+
+    generator = torch.Generator().manual_seed(74)
+    latent = torch.randn(1, 32, 32, 32, generator=generator)
+    caption = torch.randn(1, 40, 2304, generator=generator)
+    timestep = torch.tensor([637.0])
+    model = SanaTransformer2DModel.from_pretrained(checkpoint, subfolder="transformer", torch_dtype=torch.float32).eval()
+    extra, seams = {}, {}
+    hooks = [model.patch_embed.register_forward_hook(lambda m, i, o: seams.__setitem__("patch", o.detach()))]
+    for index in (0, len(model.transformer_blocks) // 2, len(model.transformer_blocks) - 1):
+        hooks.append(model.transformer_blocks[index].register_forward_hook(
+            lambda m, i, o, index=index: seams.__setitem__(f"block.{index}", o.detach())))
+    with torch.no_grad():
+        output = model(hidden_states=latent, encoder_hidden_states=caption, timestep=timestep, return_dict=False)[0][0]
+        extra.update({name: value[0].float().clone().contiguous() for name, value in seams.items()})
+        model = model.double()
+        # The sinusoidal projection stays float32 inside, as the model computes it.
+        precise = model(hidden_states=latent.double(), encoder_hidden_states=caption.double(), timestep=timestep,
+                        return_dict=False)[0][0]
+    floor = torch.nn.functional.cosine_similarity(output.double().flatten(), precise.flatten(), dim=0).item()
+    scheduler = FlowMatchEulerDiscreteScheduler.from_pretrained(checkpoint, subfolder="scheduler")
+    extra.update({"latent": latent[0].contiguous(), "cap_feats": caption[0].contiguous(), "timestep": timestep,
+                  "output_f64": precise.float().contiguous(), "trainer.table": scheduler.sigmas[:1000].float().contiguous()})
+    print(f"sana release: {len(model.transformer_blocks)} blocks, float32 against float64 cosine {floor:.15f}, "
+          f"trainer shift {scheduler.config.shift}")
+    globals()["_extra"] = extra
+    return output.contiguous()
+
+
 def run_super_resolution_loss(image, checkpoint):
     """SwinIR's and HAT's training steps on released weights, from cszn/KAIR at fc1732f and XPixelGroup/HAT at 1638a9a.
 
@@ -31338,7 +31485,7 @@ def run_sd_upscaler_loss(image):
 
 MODELS = {"birefnet_loss": run_birefnet_loss, "qwen25vl_vision_tiny": run_qwen25vl_vision_tiny, "llava_tiny": run_llava_tiny, "flux2_scheduler": run_flux2_scheduler, "flux2_text": run_flux2_text,
           "flux2_inpaint": run_flux2_inpaint, "flux2_kv": run_flux2_kv,
-          "flux2_text_mistral": run_flux2_text_mistral, "flux2_vae": run_flux2_vae, "ltx2": run_ltx2, "ltx2_video_vae": run_ltx2_video_vae, "ltx2_audio_vae": run_ltx2_audio_vae, "ltx2_vocoder": run_ltx2_vocoder, "ltx2_connectors": run_ltx2_connectors, "ltx2_guidance": run_ltx2_guidance, "ltx2_pipeline": run_ltx2_pipeline, "flux2": run_flux2, "flux3": run_flux3, "flux3_text": run_flux3_text, "flux3_scheduler": run_flux3_scheduler, "flux3_lora": run_flux3_lora, "muscriptor": run_muscriptor, "qwenimage21": run_qwenimage21, "qwen3vl_retrieval_loss": run_qwen3vl_retrieval_loss, "storm": run_storm, "sgmse_loss": run_sgmse_loss, "storm_loss": run_storm_loss, "qwen4_exp": run_qwen4_exp, "deepseek_v4_release_decode": run_deepseek_v4_release_decode, "deepseek_v4_release_decode_bf16": run_deepseek_v4_release_decode_bf16, "deepseek_v4_pro_release_decode": run_deepseek_v4_pro_release_decode, "deepseek_v4_pro_release_decode_bf16": run_deepseek_v4_pro_release_decode_bf16, "deepseek_v4_pro_dspark": run_deepseek_v4_pro_dspark, "deepseek_v4_pro_dspark_bf16": run_deepseek_v4_pro_dspark_bf16, "deepseek_v4_release": run_deepseek_v4_release, "deepseek_v4_release_bf16": run_deepseek_v4_release_bf16, "deepseek_v4_pro_release": run_deepseek_v4_pro_release, "deepseek_v4_pro_release_bf16": run_deepseek_v4_pro_release_bf16, "deepseek_v41": run_deepseek_v41, "deepseek_v41_quantized": run_deepseek_v41_quantized, "deepseek_v41_bf16": run_deepseek_v41_bf16, "deepseek_v41_bf16_plain": run_deepseek_v41_bf16_plain, "deepseek_v41_decode": run_deepseek_v41_decode, "deepseek_v41_decode_bf16": run_deepseek_v41_decode_bf16, "deepseek_v41_dspark_bf16": run_deepseek_v41_dspark_bf16, "deepseek_v41_vision_bf16": run_deepseek_v41_vision_bf16, "deepseek_v41_vl_router": run_deepseek_v41_vl_router, "deepseek_v41_vl_router_bf16": run_deepseek_v41_vl_router_bf16, "deepseek_v41_vision": run_deepseek_v41_vision, "deepseek_v41_image": run_deepseek_v41_image, "deepseek_v41_dspark": run_deepseek_v41_dspark, "deepseek_v41_dspark_quantized": run_deepseek_v41_dspark_quantized, "sd_scheduler": run_sd_scheduler, "clip": run_clip, "segformer": run_segformer, "zero_dce_losses": run_zero_dce_losses,
+          "sana_lora_loss": run_sana_lora_loss, "flux2_text_mistral": run_flux2_text_mistral, "flux2_vae": run_flux2_vae, "ltx2": run_ltx2, "ltx2_video_vae": run_ltx2_video_vae, "ltx2_audio_vae": run_ltx2_audio_vae, "ltx2_vocoder": run_ltx2_vocoder, "ltx2_connectors": run_ltx2_connectors, "ltx2_guidance": run_ltx2_guidance, "ltx2_pipeline": run_ltx2_pipeline, "flux2": run_flux2, "flux3": run_flux3, "flux3_text": run_flux3_text, "flux3_scheduler": run_flux3_scheduler, "flux3_lora": run_flux3_lora, "muscriptor": run_muscriptor, "qwenimage21": run_qwenimage21, "qwen3vl_retrieval_loss": run_qwen3vl_retrieval_loss, "storm": run_storm, "sgmse_loss": run_sgmse_loss, "storm_loss": run_storm_loss, "qwen4_exp": run_qwen4_exp, "deepseek_v4_release_decode": run_deepseek_v4_release_decode, "deepseek_v4_release_decode_bf16": run_deepseek_v4_release_decode_bf16, "deepseek_v4_pro_release_decode": run_deepseek_v4_pro_release_decode, "deepseek_v4_pro_release_decode_bf16": run_deepseek_v4_pro_release_decode_bf16, "deepseek_v4_pro_dspark": run_deepseek_v4_pro_dspark, "deepseek_v4_pro_dspark_bf16": run_deepseek_v4_pro_dspark_bf16, "deepseek_v4_release": run_deepseek_v4_release, "deepseek_v4_release_bf16": run_deepseek_v4_release_bf16, "deepseek_v4_pro_release": run_deepseek_v4_pro_release, "deepseek_v4_pro_release_bf16": run_deepseek_v4_pro_release_bf16, "deepseek_v41": run_deepseek_v41, "deepseek_v41_quantized": run_deepseek_v41_quantized, "deepseek_v41_bf16": run_deepseek_v41_bf16, "deepseek_v41_bf16_plain": run_deepseek_v41_bf16_plain, "deepseek_v41_decode": run_deepseek_v41_decode, "deepseek_v41_decode_bf16": run_deepseek_v41_decode_bf16, "deepseek_v41_dspark_bf16": run_deepseek_v41_dspark_bf16, "deepseek_v41_vision_bf16": run_deepseek_v41_vision_bf16, "deepseek_v41_vl_router": run_deepseek_v41_vl_router, "deepseek_v41_vl_router_bf16": run_deepseek_v41_vl_router_bf16, "deepseek_v41_vision": run_deepseek_v41_vision, "deepseek_v41_image": run_deepseek_v41_image, "deepseek_v41_dspark": run_deepseek_v41_dspark, "deepseek_v41_dspark_quantized": run_deepseek_v41_dspark_quantized, "sd_scheduler": run_sd_scheduler, "clip": run_clip, "segformer": run_segformer, "zero_dce_losses": run_zero_dce_losses,
           "mimi": run_mimi, "chronos": run_chronos,
           "dcn": run_dcn,
           "segformer_loss": run_segformer_loss, "basic_pitch_targets": run_basic_pitch_targets, "gtcrn_loss": run_gtcrn_loss, "nemotron_asr_streaming_loss": run_nemotron_asr_streaming_loss, "yolo_training_setup": run_yolo_training_setup, "yolo_e2e_loss": run_yolo_e2e_loss, "rtdetr_loss": run_rtdetr_loss, "rtdetr_training_forward": run_rtdetr_training_forward, "rtdetr_training_setup": run_rtdetr_training_setup, "yolo_loss": run_yolo_loss, "convtasnet_loss": run_convtasnet_loss, "allin1_training": run_allin1_training, "vjepa2_probe": run_vjepa2_probe,
@@ -46389,6 +46536,7 @@ def run_grounding_dino_loss(image, checkpoint):
 
 
 CHECKPOINT_MODELS["grounding_dino_loss"] = run_grounding_dino_loss
+CHECKPOINT_MODELS["sana_release"] = run_sana_release
 
 
 

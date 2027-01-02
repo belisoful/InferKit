@@ -690,6 +690,15 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### SANA fine-tunes on your own pictures
+
+- `NFKMLXSANAGenerator.fineTune` trains LoRA adapters on a SANA release at the objective of NVlabs' own trainer: uniform
+  noise levels at shift 1, the velocity target, and AdamW with the gradient norm clipped.
+- `trainingExamples(directoryURL:images:captions:)` makes the examples from pictures and captions, and `saveAdapters` writes
+  the file diffusers' trainer writes, which `backend(directoryURL:residency:adapterURLs:strengths:)` holds.
+- Each block's activations are recomputed in the backward pass, so a step holds one block's at a time.
+- Objective-C runs the whole fine-tune with one call.
+
 #### BasicVSR learns your own clips
 
 - `NFKMLXVideoSR.fineTune` trains the clip upscaler at its authors' objective: the Charbonnier loss over every frame, Adam, the

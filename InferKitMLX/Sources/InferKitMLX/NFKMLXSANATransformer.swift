@@ -260,6 +260,9 @@ public final class NFKMLXSANATransformerNet: Module {
 
     let config: NFKMLXSANAConfiguration
     let normOut: LayerNorm
+    /// Whether each block's activations are recomputed in the backward pass instead of held from the forward pass (gradient
+    /// checkpointing), so a training step holds one block's activations at a time. Introduced in InferKit 0.4.0.
+    public var recomputesBlocksInBackward = false
 
     public init(_ config: NFKMLXSANAConfiguration) {
         self.config = config
@@ -287,9 +290,12 @@ public final class NFKMLXSANATransformerNet: Module {
         let context = captionNorm(captionProjection(capFeats))            // [Lc, inner]
 
         for block in blocks {
-            hidden = block(hidden, context: context, temb: modulation[0], height: ph, width: pw)
+            let body: ([MLXArray]) -> [MLXArray] = { inputs in
+                [block(inputs[0], context: inputs[1], temb: inputs[2], height: ph, width: pw)]
+            }
+            let inputs = [hidden, context, modulation[0]]
+            hidden = (recomputesBlocksInBackward ? NFKMLXCustomFunction.recomputed(block, body)(inputs) : body(inputs))[0]
         }
-        _ = context
 
         // Output modulation from the shared embedded timestep and the top-level scale_shift_table.
         let outMod = scaleShiftTable + embedded[0].reshaped([1, inner])    // [2, inner] + [1, inner]

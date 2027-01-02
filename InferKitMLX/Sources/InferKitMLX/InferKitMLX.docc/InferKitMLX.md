@@ -682,6 +682,10 @@ The figures have three limits:
 - ``NFKMLXZImageTransformerNet``
 - ``NFKMLXSANAPipeline``
 - ``NFKMLXSANATransformerNet``
+- ``NFKMLXSANAObjective``
+- ``NFKMLXSANATrainable``
+- ``NFKMLXSANATrainingExample``
+- ``NFKMLXSANAFineTuneOptions``
 - ``NFKMLXDCAutoencoderNet``
 - ``NFKMLXIPAdapterImageProjection``
 - ``NFKMLXIPAdapterAttention``
