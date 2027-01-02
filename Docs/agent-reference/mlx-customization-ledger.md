@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 118 |
-| `trainable`, no recipe yet | 8 |
+| `ships` | 119 |
+| `trainable`, no recipe yet | 7 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 22 |
@@ -88,7 +88,7 @@ The model entries become 191 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-One hundred eighteen rows ship a recipe and 8 models are trainable with none written. That is the size of
+One hundred nineteen rows ship a recipe and 7 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -293,7 +293,7 @@ largest size this machine holds at float32.
 | `NFKMLXNemotronH` | ships | LoRA | public | Matches within 1e-3. The recipe serves both releases, the 9B at ~17.8 GB bfloat16 and Nemotron 3 Nano 4B at ~7.9 GB, and takes no `precision:` argument. |
 | `NFKMLXLanguage` (dense) | ships to 4B, offline above | LoRA | public | The `labels=` loss of `Qwen3ForCausalLM` within 1e-5, prompt masked and not, and through the forward on the reference's weights. LoRA on `q_proj` and `v_proj`, PEFT's default. A 4B release is ~16 GB at float32. |
 | `NFKMLXHybridLanguage` | ships at 2B and 4B, offline at 27B | LoRA | public | The `labels=` loss of `Qwen3_5ForCausalLM` within 1e-5. LoRA on Open-Jev's released target set, attention and recurrence projections. Qwen3.8-27B is ~54 GB. |
-| `NFKMLXGemma2Net` | trainable at 2B, offline at 9B and 27B | LoRA | public | The 2B release runs at float32 in the entry's own layer probe. The network returns hidden states: it has no logits, no text backend, and no Objective-C class, so a recipe adds those first. |
+| `NFKMLXGemma2Net` | ships at 2B, offline at 9B and 27B | LoRA | public | The Gemma cookbook's `[Gemma_2]Finetune_with_LORA.ipynb` at 51a01b8: LoRA on the attention projections under transformers' own loss, over float32 or bfloat16 weights where the notebook holds them in 4-bit NF4. `NFKMLXGemma2` runs and trains the release; `NFKMLXGemma2Net` stays the caption encoder. |
 | `NFKMLXLanguage` (mixture of experts) | offline | — | public | LoRA adapts `Linear` only and never the expert switch layers. gpt-oss's experts stay MXFP4-packed at load. |
 | `NFKMLXEagle3Draft` (EAGLE-3 and P-EAGLE drafts) | ships | full | public | speculators 0.10.0's three-step `kl_div` objective against a frozen target (loss 1.5056667 vs 1.5056664, gradients within relative 1.62e-6); its P-EAGLE objective over conditional-on-distribution rows (loss 1.4653606 vs 1.4653603, gradients within relative 1.46e-6), `mask_hidden` trained; `torch.optim.Muon` within relative 1.43e-6. The embedding and `lm_head` stay frozen; `save(to:)` writes a release the draft factories read. The target is an `NFKMLXLanguageNet`; a Gemma 4 target has no public builder (`NFKMLXGemmaLanguage` row). |
 | `NFKMLXQwen4Exp` | offline | — | public | The smallest release is 180B. Its n-gram table alone is 51 billion parameters. |

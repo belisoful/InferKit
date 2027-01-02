@@ -594,11 +594,17 @@ public final class NFKMLXGemma3: NSObject {
     public static func backend(directoryURL directory: URL, precision: NFKMLXWeightPrecision = .float32,
                                residency: NFKMLXResidency = .automatic,
                                adapters: [(url: URL, strength: Float)] = []) throws -> any NFKInferenceBackend {
-        let loaded = try model(directoryURL: directory, precision: precision, residency: residency)
-        return NFKMLXGemma3Backend(model: loaded, identifier: modelName,
-                                   contextLength: NFKMLXModelDescription.contextLength(inDirectory: directory),
-                                   releaseSampling: NFKMLXReleaseSampling(directoryURL: directory),
-                                   adapterStrengths: try holdAdapters(adapters, in: loaded))
+        try backend(model: try model(directoryURL: directory, precision: precision, residency: residency),
+                    identifier: modelName, directoryURL: directory, adapters: adapters)
+    }
+
+    /// The backend over `model`, loaded from the release at `directory`, reporting `identifier`.
+    static func backend(model: NFKMLXGemma3Model, identifier: String, directoryURL directory: URL,
+                        adapters: [(url: URL, strength: Float)] = []) throws -> NFKMLXGemma3Backend {
+        NFKMLXGemma3Backend(model: model, identifier: identifier,
+                            contextLength: NFKMLXModelDescription.contextLength(inDirectory: directory),
+                            releaseSampling: NFKMLXReleaseSampling(directoryURL: directory),
+                            adapterStrengths: try holdAdapters(adapters, in: model))
     }
 
     /// Holds released LoRA adapters beside `model`'s decoder layers, unmerged, and returns their strengths in
@@ -667,10 +673,9 @@ public final class NFKMLXGemma3: NSObject {
     @objc(backendWithDirectoryURL:draftDirectoryURL:precision:residency:error:)
     public static func backend(directoryURL directory: URL, draftDirectoryURL: URL, precision: NFKMLXWeightPrecision,
                                residency: NFKMLXResidency) throws -> any NFKInferenceBackend {
-        NFKMLXGemma3Backend(model: try model(directoryURL: directory, draftDirectoryURL: draftDirectoryURL,
-                                             precision: precision, residency: residency),
-                            identifier: modelName, contextLength: NFKMLXModelDescription.contextLength(inDirectory: directory),
-                            releaseSampling: NFKMLXReleaseSampling(directoryURL: directory))
+        try backend(model: try model(directoryURL: directory, draftDirectoryURL: draftDirectoryURL,
+                                     precision: precision, residency: residency),
+                    identifier: modelName, directoryURL: directory)
     }
 
     /// The model for a release with the draft release's decoder, quantized to `draftBits`, set as its
@@ -806,7 +811,7 @@ public final class NFKMLXGemma3: NSObject {
         }
         let textConfiguration = try NFKMLXGemma3Language.configuration(fromJSON: json, wrappers: wrappers)
         guard let tokenizer = NFKMLXGemmaTokenizer(directoryURL: directory) else {
-            throw NFKMLXError.unsupportedConfiguration("the Gemma 3 release has no readable tokenizer.json")
+            throw NFKMLXError.unsupportedConfiguration("the Gemma release has no readable tokenizer.json")
         }
         let streamed = wantsDecoder
             ? try streamedLayers(directory: directory, precision: precision,

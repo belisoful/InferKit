@@ -15165,6 +15165,602 @@
     },
     {
       "adapterBases" : [
+        "google/gemma-2-2b-it",
+        "google/gemma-2-2b"
+      ],
+      "displayName" : "Gemma 2 2B IT",
+      "engine" : "mlx",
+      "family" : "gemma2",
+      "id" : "gemma-2-2b-it",
+      "inputModalities" : [
+        "text",
+        "messages"
+      ],
+      "inputs" : [
+        {
+          "help" : "The text the model answers. A request carries it or a conversation.",
+          "key" : "prompt",
+          "required" : false,
+          "title" : "Prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "A conversation in the OpenAI message shape, rendered through the release's chat template.",
+          "key" : "messages",
+          "required" : false,
+          "title" : "Conversation",
+          "valueType" : "messages"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : true,
+        "name" : "Gemma Terms of Use",
+        "note" : "Gated: accept the Gemma terms on Hugging Face before the download. Use follows the Gemma Prohibited Use Policy.",
+        "restrictsCommercialUse" : false,
+        "url" : "https://ai.google.dev/gemma/terms"
+      },
+      "memoryModel" : {
+        "adapters" : "adapters",
+        "precision" : "precision",
+        "residency" : "residency"
+      },
+      "modelTypes" : [
+        "gemma2"
+      ],
+      "options" : [
+        {
+          "default" : 0,
+          "help" : "0 decodes greedily. A higher value divides the logits before sampling.",
+          "key" : "temperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Temperature"
+        },
+        {
+          "default" : 1,
+          "help" : "Samples from the smallest set of tokens whose probability passes this. Ignored at temperature 0.",
+          "key" : "topP",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0.01,
+          "stage" : "request",
+          "title" : "Top P"
+        },
+        {
+          "default" : 0,
+          "help" : "Samples from this many of the most probable tokens. 0 keeps every token. Ignored at temperature 0.",
+          "key" : "topK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
+          "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
+          "key" : "maxTokens",
+          "kind" : "integer",
+          "maximum" : 8192,
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Maximum tokens"
+        },
+        {
+          "help" : "The seed of a sampled run. The same seed repeats the run.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "help" : "A JSON Schema the reply conforms to, enforced while sampling.",
+          "key" : "jsonSchema",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "JSON Schema"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "JSON",
+              "value" : "json"
+            },
+            {
+              "title" : "JSON object",
+              "value" : "json-object"
+            },
+            {
+              "title" : "JSON array",
+              "value" : "json-array"
+            }
+          ],
+          "help" : "Constrains the reply to well-formed JSON, a JSON object, or a JSON array.",
+          "key" : "outputFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Output format"
+        },
+        {
+          "help" : "The strings the reply must be exactly one of.",
+          "key" : "choices",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Choices"
+        },
+        {
+          "group" : "Cache",
+          "help" : "The most cached positions kept; the oldest are dropped past it. Without it every position is kept.",
+          "key" : "NFKMLXParameterContextWindow",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Context window"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "group" : "Cache",
+          "help" : "Stores the key-value cache quantized to this bit width. Without it the cache stays in full precision.",
+          "key" : "NFKMLXParameterCacheQuantizationBits",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Cache bits"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "32",
+              "value" : 32
+            },
+            {
+              "title" : "64",
+              "value" : 64
+            },
+            {
+              "title" : "128",
+              "value" : 128
+            }
+          ],
+          "default" : 64,
+          "group" : "Cache",
+          "help" : "The quantized cache's group size, which divides the head dimension.",
+          "key" : "NFKMLXParameterCacheQuantizationGroupSize",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Cache group size"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Groups each key channel along the sequence in the quantized cache.",
+          "key" : "NFKMLXParameterCacheQuantizationPerChannelKeys",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Per-channel keys"
+        },
+        {
+          "help" : "The most prompt tokens one prefill pass runs, which bounds the peak memory of a long prompt.",
+          "key" : "NFKMLXParameterPrefillChunkSize",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Prefill chunk"
+        },
+        {
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
+          "key" : "NFKMLXParameterChatTemplate",
+          "kind" : "text",
+          "stage" : "request",
+          "title" : "Chat template"
+        },
+        {
+          "default" : 4,
+          "help" : "The tokens a draft model proposes per round. 0 decodes without the draft.",
+          "key" : "NFKMLXParameterDraftTokens",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Draft tokens"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "JSON",
+              "value" : "json"
+            },
+            {
+              "title" : "JSON object",
+              "value" : "json-object"
+            },
+            {
+              "title" : "JSON array",
+              "value" : "json-array"
+            }
+          ],
+          "help" : "The output shape under the package's own key: well-formed JSON, a JSON object, or a JSON array.",
+          "key" : "NFKMLXParameterOutputFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Output format (MLX)"
+        },
+        {
+          "help" : "The strings the reply must be one of, under the package's own key.",
+          "key" : "NFKMLXParameterChoices",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Choices (MLX)"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "hermes",
+              "value" : "hermes"
+            },
+            {
+              "title" : "qwen-xml",
+              "value" : "qwen-xml"
+            },
+            {
+              "title" : "gemma",
+              "value" : "gemma"
+            },
+            {
+              "title" : "harmony",
+              "value" : "harmony"
+            },
+            {
+              "title" : "deepseek",
+              "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
+              "title" : "mistral",
+              "value" : "mistral"
+            },
+            {
+              "title" : "granite",
+              "value" : "granite"
+            },
+            {
+              "title" : "llama",
+              "value" : "llama"
+            },
+            {
+              "title" : "nemotron",
+              "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
+              "title" : "function-gemma",
+              "value" : "function-gemma"
+            },
+            {
+              "title" : "pythonic",
+              "value" : "pythonic"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The syntax the model writes a tool call in. Without it the format comes from the release's chat template.",
+          "key" : "NFKMLXParameterToolCallFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Tool-call format"
+        },
+        {
+          "help" : "A name for the conversation, whose prompt cache a later request of the same name continues from.",
+          "key" : "conversationKey",
+          "kind" : "text",
+          "stage" : "request",
+          "title" : "Conversation key"
+        },
+        {
+          "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
+          "key" : "tools",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "Tools"
+        },
+        {
+          "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
+          "key" : "adapterStrengths",
+          "kind" : "number-list",
+          "maximum" : 2,
+          "minimum" : -2,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Adapter strengths"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 5228683776,
+                "residentBytes" : 5228683776
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1491116544,
+                "residentBytes" : 1491116544
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 5228683776,
+                "residentBytes" : 5228683776
+              },
+              "title" : "As published",
+              "value" : "checkpoint"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 10457367552,
+                "residentBytes" : 10457367552
+              },
+              "title" : "Float32",
+              "value" : "float32"
+            }
+          ],
+          "default" : "checkpoint",
+          "group" : "Loading",
+          "help" : "The precision the weights load at. As published keeps the release's own weights; another choice converts them as they load.",
+          "key" : "precision",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Precision"
+        },
+        {
+          "group" : "Loading",
+          "help" : "LoRA adapters held beside the weights, in order: an array of {path, strength}, each path a safetensors file and strength 1 as trained. The adapters stack, and a request changes their strengths through adapterStrengths without a reload.",
+          "key" : "adapters",
+          "kind" : "json",
+          "stage" : "load",
+          "title" : "Adapters"
+        }
+      ],
+      "outputModalities" : [
+        "text",
+        "tool-calls",
+        "json"
+      ],
+      "outputs" : [
+        {
+          "help" : "The model's reply.",
+          "key" : "text",
+          "required" : true,
+          "title" : "Reply",
+          "valueType" : "text"
+        },
+        {
+          "help" : "The tools the model called, where a request offers tools.",
+          "key" : "toolCalls",
+          "required" : false,
+          "title" : "Tool calls",
+          "valueType" : "tool-calls"
+        },
+        {
+          "help" : "The assistant turn carrying the tool calls, ready to append to the conversation.",
+          "key" : "assistantMessage",
+          "required" : false,
+          "title" : "Assistant turn",
+          "valueType" : "json"
+        },
+        {
+          "help" : "The prompt and reply token counts.",
+          "key" : "usage",
+          "required" : true,
+          "title" : "Usage",
+          "valueType" : "json"
+        },
+        {
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
+          "key" : "finishReason",
+          "required" : false,
+          "title" : "Finish reason",
+          "valueType" : "text"
+        }
+      ],
+      "presets" : [
+        {
+          "help" : "Loads the weights at float32, the precision the parity records were measured at.",
+          "id" : "precise",
+          "loadOptions" : {
+            "precision" : "float32"
+          },
+          "suggested" : true,
+          "title" : "Precise"
+        }
+      ],
+      "registryName" : "gemma-2-2b-it",
+      "requirements" : {
+        "minimumMemoryBytes" : 11204295379,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "streamed"
+      ],
+      "standIn" : false,
+      "summary" : "Gemma 2 2B IT, a text decoder with a sliding window on every other layer.",
+      "tasks" : [
+        "text-generation"
+      ],
+      "variants" : [
+        {
+          "displayName" : "Gemma 2 2B IT",
+          "downloadBytes" : 5246314902,
+          "id" : "gemma-2-2b-it",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 5228683776,
+                  "checkpoint" : 5228683776,
+                  "float32" : 10457367552
+                },
+                "id" : "decoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 155731968,
+                  "checkpoint" : 155731968,
+                  "float32" : 311463936
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 4049031168,
+                  "checkpoint" : 4049031168,
+                  "float32" : 8098062336
+                },
+                "layerCount" : 26,
+                "title" : "decoder"
+              }
+            ],
+            "vocabularySize" : 256000
+          },
+          "minimumMemoryBytes" : 11204295379,
+          "parameterCount" : 2614341888,
+          "peakBytes" : 5228683776,
+          "precision" : "bfloat16",
+          "registryName" : "gemma-2-2b-it",
+          "residentBytes" : 5228683776,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 838,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 17525357,
+                "optional" : false,
+                "path" : "tokenizer.json",
+                "role" : "tokenizer",
+                "sha256" : "3f289bc05132635a8bc7aca7aa21255efd5e18f3710f43e3cdb96bcd41be4922"
+              },
+              {
+                "optional" : true,
+                "path" : "chat_template.jinja",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 46996,
+                "optional" : true,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 24223,
+                "optional" : true,
+                "path" : "model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "optional" : true,
+                "path" : "model.safetensors",
+                "role" : "weights"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "measuredRevision" : "299a8560bedf22ed1c72a8a11e7dce4a7f9f51f8",
+            "repository" : "google/gemma-2-2b-it",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
+      "adapterBases" : [
         "google/gemma-3-12b-it"
       ],
       "displayName" : "Gemma 3 12B IT",

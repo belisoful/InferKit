@@ -224,6 +224,7 @@ The judgment is a shared core and one judge per family:
 | `nemotronASR` | `…Audio.swift` | Nemotron ASR Streaming | `nemotron_asr_streaming` |
 | `qwen3TTS` | `…Audio.swift` | the five Qwen3-TTS 12 Hz releases, each repository on its own variant's entry by `tts_model_type` and `tts_model_size` | `qwen3_tts` with a `qwen3_tts_tokenizer_12hz` speech tokenizer |
 | `timesFM` | `…Forecasting.swift` | TimesFM 2.5 | `timesfm`, `timesfm2_5` |
+| `gemma2` | `…Gemma.swift` | Gemma 2 | `gemma2` |
 | `gemma3` | `…Gemma.swift` | Gemma 3 | `gemma3_text` on the text sizes, `gemma3` on the multimodal ones |
 | `shieldGemma2` | `…Gemma.swift` | ShieldGemma 2 | `shieldgemma2` around a `gemma3` with a SigLIP tower |
 | `t5Gemma2` | `…Gemma.swift` | T5Gemma 2 | `t5gemma2` |

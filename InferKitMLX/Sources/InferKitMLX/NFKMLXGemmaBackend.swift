@@ -752,7 +752,13 @@ public extension NFKMLXGemmaLanguage {
         let configURL = directoryURL.appendingPathComponent("config.json")
         // A Gemma 3 release (`gemma3` / `gemma3_text`) has its own decoder and a cached generation loop.
         if NFKMLXGemma3.isGemma3(configURL: configURL) {
-            return try NFKMLXGemma3.backend(directoryURL: directoryURL, precision: precision, adapters: adapters)
+            return try NFKMLXGemma3.backend(directoryURL: directoryURL, precision: precision, residency: residency,
+                                            adapters: adapters)
+        }
+        // Gemma 2 runs on that decoder too.
+        if NFKMLXGemma2.isGemma2(configURL: configURL) {
+            return try NFKMLXGemma2.backend(directoryURL: directoryURL, precision: precision, residency: residency,
+                                            adapters: adapters)
         }
         guard let tokenizer = NFKMLXGemmaTokenizer(directoryURL: directoryURL) else {
             throw NFKMLXError.unsupportedConfiguration("the Gemma release has no readable tokenizer.json")
@@ -813,6 +819,9 @@ public extension NFKMLXGemmaLanguage {
         guard !NFKMLXGemma3.isGemma3(configURL: configURL),
               !NFKMLXGemma3.isGemma3(configURL: draftDirectoryURL.appendingPathComponent("config.json")) else {
             throw NFKMLXError.unsupportedConfiguration("a Gemma 3 release drafts through NFKMLXGemma3's backend")
+        }
+        guard !NFKMLXGemma2.isGemma2(configURL: configURL) else {
+            throw NFKMLXError.unsupportedConfiguration("a Gemma 2 release drafts through NFKMLXGemma2's backend")
         }
         guard let tokenizer = NFKMLXGemmaTokenizer(directoryURL: directoryURL) else {
             throw NFKMLXError.unsupportedConfiguration("the Gemma release has no readable tokenizer.json")

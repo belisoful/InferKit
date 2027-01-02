@@ -42,6 +42,13 @@ final class NFKMLXRepositoryMatchingGemmaTests: XCTestCase {
         return configuration
     }
 
+    private static var gemma2: [String: Any] {
+        var configuration = text
+        configuration["model_type"] = "gemma2"
+        configuration["architectures"] = ["Gemma2ForCausalLM"]
+        return configuration
+    }
+
     private static var gemma4: [String: Any] {
         var decoder = text
         decoder["model_type"] = "gemma4_text"
@@ -82,6 +89,19 @@ final class NFKMLXRepositoryMatchingGemmaTests: XCTestCase {
         let descriptor = try descriptor(try repository(Self.gemma3Text), template: "gemma-3-270m-it")
         XCTAssertEqual(descriptor.family, "gemma3")
         XCTAssertEqual(descriptor.registryName, "gemma-3-270m-it")
+    }
+
+    func testAGemma2RepositoryIsRead() throws {
+        let descriptor = try descriptor(try repository(Self.gemma2), template: "gemma-2-2b-it")
+        XCTAssertEqual(descriptor.family, "gemma2")
+        XCTAssertEqual(descriptor.registryName, "gemma-2-2b-it")
+        for (key, value) in [("layer_types", ["full_attention", "sliding_attention"]), ("hidden_activation", "silu"),
+                             ("rope_scaling", ["rope_type": "linear", "factor": 8.0]),
+                             ("tie_word_embeddings", false)] as [(String, Any)] {
+            var other = Self.gemma2
+            other[key] = value
+            try NFKMLXRepositoryFixture.assertRefusal(.unsupportedConfiguration, try repository(other), template: "gemma-2-2b-it")
+        }
     }
 
     func testAGemma4RepositoryIsReadAndAMixtureTakesTheMixtureRelease() throws {

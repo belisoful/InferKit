@@ -414,11 +414,12 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
 
     // MARK: Gemma 3
 
-    private func gemma3(_ name: String, directoryKey: String) throws {
+    private func gemma3(_ name: String, directoryKey: String, records: (bf16: String, f32: String)? = nil) throws {
         try requireMLXRuntime()
         let directory = URL(fileURLWithPath: try existing(config[directoryKey], directoryKey))
-        let bf16 = try record("gemma3_\(name)_bf16.safetensors")
-        let f32 = try record("gemma3_\(name)_f32eager.safetensors")
+        let label = records == nil ? "gemma3-\(name)" : name
+        let bf16 = try record("\(records?.bf16 ?? "gemma3_\(name)_bf16").safetensors")
+        let f32 = try record("\(records?.f32 ?? "gemma3_\(name)_f32eager").safetensors")
         let tokens = try XCTUnwrap(bf16["tokens"]).asArray(Int32.self)
 
         let geometry = try NFKMLXGemma3Language.configuration(
@@ -434,7 +435,7 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
             + [("logits", logits)]
         let keys = states.indices.map { "hidden.\($0)" } + ["output"]
         let rows = try seams(labelled, bf16: bf16, f32: f32, keys: keys)
-        report("gemma3-\(name)", rows)
+        report(label, rows)
 
         // Each block on the reference's own bf16 input, so a layer's count is its own and not what the
         // layers before it passed on.
@@ -451,8 +452,8 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
         eval(isolated.map(\.1))
         let isolatedRows = try seams(isolated, bf16: bf16, f32: f32,
                                      keys: isolated.indices.map { "hidden.\($0 + 1)" })
-        report("gemma3-\(name) isolated", isolatedRows)
-        assertRoundingPlacement("gemma3-\(name)", endToEnd: rows, isolated: isolatedRows)
+        report("\(label) isolated", isolatedRows)
+        assertRoundingPlacement(label, endToEnd: rows, isolated: isolatedRows)
     }
 
     /// The two checks the file header states, over a report's rows.
@@ -5653,6 +5654,11 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
                    f32: record("gemma2_2b_f32.safetensors"))
     }
 
+    // The same release and records on the cached decoder a Gemma 2 language model runs on, its logits included.
+    func testGemma2_2BLanguageModelMatchesTheReferenceInBFloat16() throws {
+        try gemma3("gemma2-2b", directoryKey: "IK_VAL_GEMMA2_2B", records: ("gemma2_2b_bf16_probe", "gemma2_2b_f32"))
+    }
+
     // Gemma 2 27B cut to its first four layers (`IK_VAL_GEMMA2_27B_CUT4`): the one released size whose
     // query scale, `144^-0.5`, is not exact in bf16, so the scale must multiply in float32.
     func testGemma2_27BPrefixMatchesTheReferenceAtBothPrecisions() throws {
@@ -6066,8 +6072,8 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
                                        ("v_proj", attention.valueProjection)] {
                 lines.append(try piece(name, projection(input(p + "self_attn.\(name).in")), probe, p + "self_attn.\(name).out"))
             }
-            lines.append(try piece("q_norm", attention.queryNorm(input(p + "self_attn.q_norm.in")), probe, p + "self_attn.q_norm.out"))
-            lines.append(try piece("k_norm", attention.keyNorm(input(p + "self_attn.k_norm.in")), probe, p + "self_attn.k_norm.out"))
+            lines.append(try piece("q_norm", attention.queryNorm!(input(p + "self_attn.q_norm.in")), probe, p + "self_attn.q_norm.out"))
+            lines.append(try piece("k_norm", attention.keyNorm!(input(p + "self_attn.k_norm.in")), probe, p + "self_attn.k_norm.out"))
             // transformers transposes the heads ahead of the norms, so these are `[heads, length, width]`.
             let q = try input(p + "self_attn.q_norm.out")
             let k = try input(p + "self_attn.k_norm.out")

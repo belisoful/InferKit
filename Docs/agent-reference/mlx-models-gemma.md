@@ -1042,6 +1042,26 @@ quarter of the floor.
   isolated layer reads 0.074 of the floor (layer 0) and its block floors read median 0.0091, worst 0.077. The
   router's own choice differs on 2 of 5 tokens at layer 3. The end-to-end logits read 4.733e-04 from float32
   against the reference's 4.600e-04.
+- `NFKMLXGemma2` (`NFKMLXGemma2Backend.swift`, `NFKMLXGemma2Training.swift`) — a Gemma 2 release as a language
+  model, on `NFKMLXGemma3Net` at the geometry `NFKMLXGemma2Configuration.decoder` states: no query or key norm
+  (`normalizesQueryAndKey`), attention and final soft caps, one rotary base, a window on every even layer. The
+  backend is `NFKMLXGemma3Backend` under the identifier `gemma2`, so conversations, streamed layers, a draft
+  model, and held adapters come with the decoder. `testTheCachedDecoderIsTheCaptionEncodersForward` holds every
+  state of a tiny release equal to `NFKMLXGemma2Net`'s at both precisions.
+  - The chat template raises on a system role. `NFKMLXGemma3Model.chatTokens` then writes the turns itself, the
+    system text opening the first user turn.
+  - The release's `generation_config.json` sets no sampling, so a request without a temperature decodes greedily.
+  - The recipe is the Gemma cookbook's `.archive/Gemma/[Gemma_2]Finetune_with_LORA.ipynb` at 51a01b8 (Apache-2.0,
+    a community author's): LoRA r 8, alpha 16, dropout 0.2 on `q/k/v/o_proj`, AdamW 2e-4, decay 0.001, norm 0.3,
+    cosine with the warmup commented out, batch 1, bf16. The notebook also defines a rate of 1e-4 that nothing reads.
+    It holds the base in NF4 at 4 bits, which this recipe does not. Its trainer scores every token of a text
+    column; `NFKMLXGemma2ExampleReader` also builds chat examples with the reply scored alone.
+  - `run_reference.py gemma2_loss` records the step on transformers' `Gemma2ForCausalLM` with PEFT's adapters. It
+    sets the caps near the scores (4 and 3) and stops if removing a cap or the window leaves the loss in place.
+  - The released 2B, its weights in bfloat16, takes 0.64 s a step on an M1 Max over 23 tokens and peaks at 5.6 GB. Twenty steps
+    at 5e-4 teach it a reply of its own, and the release with the saved adapters held beside it gives it.
+  - At bfloat16 the decoder gives `NFKMLXGemma2Net`'s figures at every state of the released 2B. Layer 9 sits 2.2 times the
+    floor from float32 on both, inside a chain whose layers each stay within 0.018 of it on the reference's own input.
 - `NFKMLXGemma2Net` — the Gemma-2 text decoder (`Gemma2Model`), SANA's text encoder (its DiT
   cross-attends to Gemma-2's last hidden state). Gemma 2 is a distinct architecture from the Gemma 3 /
   Gemma 4 text models here: it keeps the `(1 + w)` RMS normalization and the sandwich block (a norm

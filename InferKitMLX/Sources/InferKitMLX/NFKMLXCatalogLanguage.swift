@@ -30,7 +30,7 @@ enum NFKMLXCatalogLanguage {
     static var entries: [NFKMLXCatalogEntry] {
         languageReleases.map(languageEntry) + [ggufEntry]
             + hybridSizes.map(hybridEntry) + [qwen4ExpEntry] + graniteEntries + [nemotronEntry, nemotron3NanoEntry, mambaEntry]
-            + gemma3Releases.map(gemma3Entry) + [shieldGemma2Entry] + NFKMLXT5Gemma2.releases.map(t5Gemma2Entry) + gemma3nReleases.map(gemma3nEntry) + (gemma4Releases + medGemma2Releases).map(gemma4Entry)
+            + [gemma2Entry] + gemma3Releases.map(gemma3Entry) + [shieldGemma2Entry] + NFKMLXT5Gemma2.releases.map(t5Gemma2Entry) + gemma3nReleases.map(gemma3nEntry) + (gemma4Releases + medGemma2Releases).map(gemma4Entry)
             + [gemma4MultimodalEntry]
             + deepSeekReleases.map(deepSeekEntry)
             + ([.medium] + SmolVLMSize.added).map(smolVLMEntry) + qwen3VLReleases.map(qwen3VLEntry)
@@ -59,6 +59,7 @@ enum NFKMLXCatalogLanguage {
             }
             return try NFKMLXLanguage.backend(ggufURL: url, options: NFKMLXGenerationOptions())
         }
+        NFKMLXGenerationBackend.registerDirectoryModel(gemma2Release.name) { try NFKMLXGemma2.backend(directoryURL: $0) }
         for release in gemma3Releases {
             NFKMLXGenerationBackend.registerDirectoryModel(release.name) {
                 try NFKMLXGemma3.backend(directoryURL: $0, precision: .float32, residency: .automatic)
@@ -215,6 +216,13 @@ extension NFKMLXCatalogLanguage {
     fileprivate static var ggufRelease: NFKMLXLanguageRelease {
         NFKMLXLanguageRelease(name: "smollm2-135m-instruct-gguf", displayName: "SmolLM2 135M Instruct (Q4_K_M GGUF)",
                               repository: "unsloth/SmolLM2-135M-Instruct-GGUF", family: "smollm2", callsTools: false)
+    }
+
+    /// The Gemma 2 release measured on its weights. The 9B and 27B run through the same loader.
+    fileprivate static var gemma2Release: NFKMLXLanguageRelease {
+        NFKMLXLanguageRelease(name: "gemma-2-2b-it", displayName: "Gemma 2 2B IT", repository: NFKMLXGemma2.repository,
+                              family: "gemma2", modelTypes: [NFKMLXGemma2Configuration.modelType],
+                              storedPrecision: NFKModelPrecisionBFloat16)
     }
 
     /// The Gemma 3 releases, by size.
@@ -451,7 +459,7 @@ extension NFKMLXCatalogLanguage {
         "https://huggingface.co/\(repository)"
     }
 
-    /// The Gemma Terms of Use, which the Gemma 3 family is released under.
+    /// The Gemma Terms of Use, which the Gemma 2 and Gemma 3 families are released under.
     fileprivate static var gemmaTerms: NFKModelLicense {
         .license(nil, name: "Gemma Terms of Use", url: "https://ai.google.dev/gemma/terms", gated: true,
                  note: "Gated: accept the Gemma terms on Hugging Face before the download. Use follows the Gemma Prohibited Use Policy.")
@@ -518,7 +526,7 @@ extension NFKMLXCatalogLanguage {
         if repository.hasPrefix("google/medgemma-") {
             return healthAIDeveloperFoundationsTerms
         }
-        if repository.hasPrefix("google/gemma-3") || repository.hasPrefix("google/translategemma")
+        if repository.hasPrefix("google/gemma-2-") || repository.hasPrefix("google/gemma-3") || repository.hasPrefix("google/translategemma")
             || repository == "google/embeddinggemma-300m" || repository.hasPrefix("google/functiongemma")
             || repository.hasPrefix("google/shieldgemma") || repository.hasPrefix("google/t5gemma-2") {
             return gemmaTerms
@@ -1012,6 +1020,22 @@ extension NFKMLXCatalogLanguage {
 
 extension NFKMLXCatalogLanguage {
 
+    fileprivate static var gemma2Entry: NFKMLXCatalogEntry {
+        let release = gemma2Release
+        var entry = NFKMLXCatalogEntry(
+            identifier: release.name, displayName: release.displayName, family: release.family,
+            summary: "\(release.displayName), a text decoder with a sliding window on every other layer.",
+            registryName: release.name, tasks: [NFKModelTaskTextGeneration], inputs: [promptInput, messagesInput],
+            outputs: toolCallingOutputs + [usageOutput, finishReasonOutput],
+            parameters: gemma3Options(readsImages: false, sampling: release.sampling),
+            variants: [variant(release, files: releaseFiles(required: NFKMLXGemma3.requiredFiles,
+                                                            optional: NFKMLXGemma3.optionalFiles,
+                                                            weights: NFKMLXGemma3.weightFiles))],
+            license: license(release.repository), residencies: streamedResidencies, modelTypes: release.modelTypes)
+        entry.takesAdapters(trainedOn: [release.repository, "google/gemma-2-2b"])
+        return entry
+    }
+
     /// The images a multimodal Gemma 3 reads: one under `NFKInputImage`, more under `NFKInputImages`.
     fileprivate static var gemma3ImageInputs: [NFKModelPort] {
         [imageInput(help: "An image the reply is about."),
@@ -1021,10 +1045,11 @@ extension NFKMLXCatalogLanguage {
     }
 
     /// The options ``NFKMLXGemma3Backend`` reads, the loop keys aside: the catalog lists no loop option until a
-    /// Gemma 3 release has a measured core of its own. Gemma 3 has no reasoning, so its keys are left out.
-    fileprivate static func gemma3Options(readsImages: Bool) -> [NFKModelOption] {
+    /// Gemma 3 release has a measured core of its own. Neither Gemma 3 nor Gemma 2, which the same backend runs,
+    /// has reasoning, so its keys are left out.
+    fileprivate static func gemma3Options(readsImages: Bool, sampling: NFKMLXReleaseSampling? = gemmaSampling) -> [NFKModelOption] {
         let reasoningKeys: Set<String> = [NFKParameterReasoningEffort, NFKMLXGenerationParameterKey.reasoningFormat]
-        let decoder = languageOptions(sampling: gemmaSampling, callsTools: true).filter { !reasoningKeys.contains($0.key) }
+        let decoder = languageOptions(sampling: sampling, callsTools: true).filter { !reasoningKeys.contains($0.key) }
         guard readsImages else { return decoder }
         return decoder + [.option(NFKMLXGenerationParameterKey.panAndScan, kind: NFKModelOptionKindBoolean,
                                   title: "Pan and scan",

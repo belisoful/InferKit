@@ -406,6 +406,7 @@ The figures have three limits:
 - ``NFKMLXGraniteBackend``
 - ``NFKMLXNemotronH``
 - ``NFKMLXNemotronBackend``
+- ``NFKMLXGemma2``
 - ``NFKMLXGemma2Net``
 - ``NFKMLXT5Encoder``
 - ``NFKMLXRoPEScaling``
@@ -910,6 +911,10 @@ The figures have three limits:
 - ``NFKMLXGraniteSpeechTrainable``
 - ``NFKMLXGraniteSpeechFineTuning``
 - ``NFKMLXGraniteSpeechFineTuneOptions``
+- ``NFKMLXGemma2ExampleReader``
+- ``NFKMLXGemma2TrainingExample``
+- ``NFKMLXGemma2FineTuning``
+- ``NFKMLXGemma2FineTuneOptions``
 - ``NFKMLXCanaryExampleReader``
 - ``NFKMLXCanaryTrainingExample``
 - ``NFKMLXCanaryTrainable``

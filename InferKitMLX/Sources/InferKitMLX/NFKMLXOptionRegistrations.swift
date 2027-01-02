@@ -148,24 +148,24 @@ enum NFKMLXOptionRegistrations {
         }
     }
 
-    /// Gemma 3, Gemma 3n, and the Gemma 4 text decoders.
-    private static func registerGemma() {
-        let gemma3 = registryNames(families: ["gemma3"], where: lists(NFKModelTaskTextGeneration))
-        registerDirectoryModels(gemma3, consumes: draftKeys.union([NFKModelLoadOptionResidency, NFKModelLoadOptionPrecision,
-                                                                    NFKModelLoadOptionAdapters])) {
-            url, _, options in
+    /// The text releases of `family` that run on the Gemma 3 decoder.
+    private static func registerGemma3Decoders(family: String, identifier: String) {
+        let names = registryNames(families: [family], where: lists(NFKModelTaskTextGeneration))
+        registerDirectoryModels(names, consumes: draftKeys.union([NFKModelLoadOptionResidency, NFKModelLoadOptionPrecision,
+                                                                   NFKModelLoadOptionAdapters])) { url, _, options in
             let precision = options.precision ?? .checkpoint
-            guard let draftURL = options.draftURL else {
-                return try NFKMLXGemma3.backend(directoryURL: url, precision: precision, residency: options.residency,
-                                                adapters: options.adapters())
-            }
-            let model = try NFKMLXGemma3.model(directoryURL: url, draftDirectoryURL: draftURL, precision: precision,
-                                               residency: options.residency, draftBits: options.draftBits(orDefault: 4))
-            return NFKMLXGemma3Backend(model: model, identifier: NFKMLXGemma3.modelName,
-                                       contextLength: NFKMLXModelDescription.contextLength(inDirectory: url),
-                                       releaseSampling: NFKMLXReleaseSampling(directoryURL: url),
-                                       adapterStrengths: try NFKMLXGemma3.holdAdapters(options.adapters(), in: model))
+            let model = try options.draftURL.map {
+                try NFKMLXGemma3.model(directoryURL: url, draftDirectoryURL: $0, precision: precision,
+                                       residency: options.residency, draftBits: options.draftBits(orDefault: 4))
+            } ?? NFKMLXGemma3.model(directoryURL: url, precision: precision, residency: options.residency)
+            return try NFKMLXGemma3.backend(model: model, identifier: identifier, directoryURL: url, adapters: options.adapters())
         }
+    }
+
+    /// Gemma 2 and Gemma 3, which share a decoder, Gemma 3n, and the Gemma 4 text decoders.
+    private static func registerGemma() {
+        registerGemma3Decoders(family: "gemma3", identifier: NFKMLXGemma3.modelName)
+        registerGemma3Decoders(family: "gemma2", identifier: NFKMLXGemma2.modelName)
         registerDirectoryModels(registryNames(families: ["gemma3n"]),
                                 consumes: [NFKModelLoadOptionPrecision, NFKModelLoadOptionAdapters]) { url, _, options in
             try NFKMLXGemma3n.backend(directoryURL: url, precision: options.precision ?? .checkpoint,

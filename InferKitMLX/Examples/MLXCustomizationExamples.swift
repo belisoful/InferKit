@@ -295,6 +295,23 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertTrue(history.allSatisfy(\.isFinite))
     }
 
+    // Docs/examples.md: Teaching Gemma 2 your own text
+    func testExampleTeachingGemma2OwnText() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A tiny decoder stands in for a release; an example is a sequence's ids and the ones to score.
+        let tiny = NFKMLXGemma3Net(NFKMLXGemma2Configuration.tiny.decoder)
+        let example = NFKMLXGemma2TrainingExample(inputIds: [2, 17, 42, 9, 7, 61, 1], labels: [-100, -100, -100, 9, 7, 61, 1])
+        let history = try NFKMLXGemma2.fineTune(tiny, examples: { _ in example }, rank: 2, steps: 2)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertTrue(history.allSatisfy(\.isFinite))
+
+        let tuned = FileManager.default.temporaryDirectory.appendingPathComponent("gemma2-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+        try NFKMLXGemma2.saveAdapters(of: tiny, toDirectoryURL: tuned, baseModel: NFKMLXGemma2.repository)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tuned.appendingPathComponent("adapter_model.safetensors").path))
+    }
+
     // Docs/examples.md: Teaching Canary your own recordings
     func testExampleTeachingCanaryOwnRecordings() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

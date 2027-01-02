@@ -10694,12 +10694,27 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         try gemma3Parity(name: "gemma3-4b", recordKey: "IK_PARITY_GEMMA3_4B", directoryKey: "IK_VAL_GEMMA3_4B")
     }
 
+    // The released Gemma 2 2B on the same decoder, at its own geometry: no query or key norm, both soft caps,
+    // one rotary base, and a window on every other layer.
+    func testGemma2_2BLanguageModelMatchesTheReference() throws {
+        try gemma3Parity(name: "gemma2-2b", recordKey: "IK_PARITY_GEMMA2_2B", directoryKey: "IK_VAL_GEMMA2_2B")
+    }
+
+    func testGemma3TokenizerAndChatTemplateMatchTheReference() throws {
+        try assertGemmaTokenizer(recordKey: "IK_PARITY_GEMMA3_270M", directoryKey: "IK_VAL_GEMMA3_270M")
+    }
+
+    // Gemma 2's vocabulary has no image markers, so the last probe's are plain text.
+    func testGemma2TokenizerAndChatTemplateMatchTheReference() throws {
+        try assertGemmaTokenizer(recordKey: "IK_PARITY_GEMMA2_2B", directoryKey: "IK_VAL_GEMMA2_2B")
+    }
+
     // Token-for-token agreement with the reference tokenizer on the probe strings (runs of spaces,
     // multi-byte text, newlines beside a marker, a chat turn with its markers, an image sequence),
     // and the chat template rendered and tokenized to the reference's ids.
-    func testGemma3TokenizerAndChatTemplateMatchTheReference() throws {
-        guard let path = config["IK_PARITY_GEMMA3_270M"], let directory = config["IK_VAL_GEMMA3_270M"] else {
-            throw XCTSkip("set IK_PARITY_GEMMA3_270M and IK_VAL_GEMMA3_270M")
+    private func assertGemmaTokenizer(recordKey: String, directoryKey: String) throws {
+        guard let path = config[recordKey], let directory = config[directoryKey] else {
+            throw XCTSkip("set \(recordKey) and \(directoryKey)")
         }
         let arrays = try loadArrays(url: URL(fileURLWithPath: path))
         let release = URL(fileURLWithPath: directory)

@@ -398,6 +398,7 @@ transfer, AdaIN) lists nothing for it.
 | Qwen3-VL retrieval and the text-embedder adapter | sentence-transformers' trainer default: AdamW with no decay, a bias-corrected Adam, clip 1 | the rate (1e-3 here, 5e-5 there), and the schedule: the trainer's default (`lr_scheduler_type` `linear`) decays to zero, where the recipe holds the rate |
 | SmolVLM2 | huggingface/smollm `vision/finetuning/Smol_VLM_FT.ipynb`: transformers' `Trainer` with AdamW 1e-4, decay 0.01, clip 1, a 50-update warm-up and a linear fall to zero; LoRA at rank 8 | the 16 examples an update averages, which `accumulationSteps` sets |
 | Qwen3-VL | QwenLM/Qwen3-VL 96588727 `qwen-vl-finetune` (`train_qwen.py`, `scripts/sft_qwen3_4b.sh`): AdamW 1e-5, no decay, clip 1, a warm-up over 3% of the run and a cosine to zero; LoRA at rank 8, alpha 16, dropout 0.05 | the 16 examples an update averages, which `accumulationSteps` sets |
+| Gemma 2 | google-gemini/gemma-cookbook 51a01b8 `[Gemma_2]Finetune_with_LORA.ipynb`: AdamW 2e-4, decay 0.001, clip 0.3, a cosine over the run; LoRA at rank 8, alpha 16, dropout 0.2 | the 4-bit NF4 base, held in float32 or bfloat16 here |
 | CLIP and SigLIP 2 probes (`NFKMLXEmbeddingProbe`) | CLIP's own probe is an L-BFGS logistic regression; AdamW 1e-3 with decay 0.01 is this package's | — |
 | ModernBERT reranker | sentence-transformers b202eac `training_gooaq_bce.py`: AdamW 2e-5 with no decay, clip 1; a warm-up over a tenth of the run, then a linear decay to zero; `pos_weight` the irrelevant pairs per relevant one | the script's batch of 64 (8 here) |
 | NeuralG2P | no reference; torch's Adam 1e-3, clip 1, a warm-up over a tenth of the run, then a linear decay to zero, all this package's choice | none |
@@ -453,8 +454,8 @@ counts below are the ledger's, over its 191 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 118 |
-| `trainable`, no recipe yet | 8 |
+| `ships` | 119 |
+| `trainable`, no recipe yet | 7 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 22 |

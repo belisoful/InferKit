@@ -2699,6 +2699,28 @@
 	XCTAssertTrue([NFKMLXGraniteSpeech respondsToSelector:@selector(graniteSpeechBackendWithDirectoryURL:error:)]);
 }
 
+// Docs/examples.md: Teaching Gemma 2 your own text. The fine-tune's settings, its entry, and the factories that load
+// the adapter or the release it writes; a run reads a release, which the Swift tests cover.
+- (void)testGemma2FineTuneReachesObjectiveC
+{
+	NFKMLXGemma2FineTuneOptions *options = [[NFKMLXGemma2FineTuneOptions alloc] init];
+	XCTAssertEqual(options.rank, 8);
+	XCTAssertEqualWithAccuracy(options.alpha, 16.0f, 1e-6);
+	XCTAssertEqualWithAccuracy(options.dropout, NFKMLXGemma2.referenceDropout, 1e-6);
+	XCTAssertEqualWithAccuracy(options.learningRate, NFKMLXGemma2.referenceLearningRate, 1e-12);
+	XCTAssertEqualWithAccuracy(options.clipGradientNorm, NFKMLXGemma2.referenceGradientNorm, 1e-6);
+	XCTAssertFalse(options.mergesAdapters);
+	XCTAssertEqualObjects(NFKMLXGemma2.repository, @"google/gemma-2-2b-it");
+	XCTAssertTrue([NFKMLXGemma2FineTuning respondsToSelector:
+	               @selector(fineTuneWithDirectoryURL:prompts:texts:options:outputDirectoryURL:error:)]);
+	XCTAssertTrue([NFKMLXGemma2 respondsToSelector:@selector(backendWithDirectoryURL:error:)]);
+	XCTAssertTrue([NFKMLXGemma2 respondsToSelector:@selector(backendWithDirectoryURL:precision:residency:error:)]);
+	XCTAssertTrue([NFKMLXGemma2 respondsToSelector:
+	               @selector(backendWithDirectoryURL:draftDirectoryURL:precision:residency:error:)]);
+	XCTAssertTrue([NFKMLXGemma2 respondsToSelector:@selector(backendWithRepo:revision:cacheDirectoryURL:completionHandler:)]);
+	XCTAssertNil([NFKMLXGemma2 backendWithDirectoryURL:[NSURL fileURLWithPath:@"/nonexistent/gemma2"] error:NULL]);
+}
+
 // Docs/examples.md: Teaching Canary your own recordings. The fine-tune's settings, its entry, and the factory that
 // loads the adapter it writes; a run reads a release, which the Swift tests cover.
 - (void)testCanaryFineTuneReachesObjectiveC

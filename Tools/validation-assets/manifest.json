@@ -6230,9 +6230,10 @@
         "generation_config.json"
       ],
       "config": {
-        "IK_VAL_GEMMA2_2B": ""
+        "IK_VAL_GEMMA2_2B": "",
+        "IK_PARITY_GEMMA2_2B": "records/gemma2_2b.safetensors"
       },
-      "note": "Gemma 2 2B (5.2 GB bf16), an ungated re-export of Google's gated gemma-2-2b-it and the size SANA's caption encoder runs. Records, gemma venv: `IK_PROBE_LAYERS=0 run_reference.py hf_layer_probe records/gemma2_2b_f32.safetensors --checkpoint <dir>` (float32) and `IK_PROBE_DTYPE=bfloat16 IK_PROBE_LAYERS=0,1,13 ... records/gemma2_2b_bf16_probe.safetensors` (bf16, eager, every submodule of the probed layers). NFKMLXBFloat16ParityTests reads both from <validation root>/records."
+      "note": "Gemma 2 2B (5.2 GB bf16), an ungated re-export of Google's gated gemma-2-2b-it and the size SANA's caption encoder runs. Records, gemma venv: `run_reference.py gemma3 records/gemma2_2b.safetensors --checkpoint <dir>` (float32 logits, a greedy continuation, and the tokenizer probes), `IK_PROBE_LAYERS=0 run_reference.py hf_layer_probe records/gemma2_2b_f32.safetensors --checkpoint <dir>` (float32) and `IK_PROBE_DTYPE=bfloat16 IK_PROBE_LAYERS=0,1,13 ... records/gemma2_2b_bf16_probe.safetensors` (bf16, eager, every submodule of the probed layers). NFKMLXBFloat16ParityTests reads both from <validation root>/records."
     },
     {
       "key": "WAV2VEC2_BASE_960H",
@@ -7192,6 +7193,7 @@
         "mixtral",
         "smolvlm",
         "smolvlm_loss",
+        "gemma2_loss",
         "qwen3vl_loss",
         "gguf",
         "qwen3_vl",
@@ -9118,6 +9120,12 @@
       "record": "reference/smolvlm-loss.safetensors",
       "environment": "llm",
       "command": "smolvlm_loss --checkpoint $IK_VAL_SMOLVLM2_256M"
+    },
+    {
+      "key": "IK_PARITY_GEMMA2_LOSS",
+      "record": "reference/gemma2-loss.safetensors",
+      "environment": "llm",
+      "command": "gemma2_loss --checkpoint $IK_VAL_GEMMA2_2B"
     },
     {
       "key": "IK_PARITY_QWEN3_VL_LOSS",

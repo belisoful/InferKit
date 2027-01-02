@@ -221,6 +221,11 @@ struct NFKMLXLoadProfile {
                              defaultPrecision: NFKModelPrecisionCheckpoint, contextLength: nil, keyValue: nil,
                              tasks: [NFKModelTaskTranslation]),
         ],
+        "gemma2": [
+            .streamedDecoder(precisions: [NFKModelPrecisionCheckpoint, NFKModelPrecisionFloat32],
+                             defaultPrecision: NFKModelPrecisionCheckpoint, contextLength: nil, keyValue: nil,
+                             tasks: [NFKModelTaskTextGeneration]),
+        ],
         // Seed-X's decoder takes the language family's runtime quantization; the translation backend reads
         // no cache parameter, and no smaller release shares its vocabulary to draft.
         "seed-x": [

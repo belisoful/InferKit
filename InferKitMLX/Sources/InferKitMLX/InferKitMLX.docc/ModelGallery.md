@@ -179,8 +179,9 @@ and JSON, JSON-Schema, or fixed-choice constrained decoding — each also settab
 | ``NFKMLXNemotronH`` | `nemotron-nano-2`, `nemotron-3-nano-4b`; `backend(directoryURL:)` | Nemotron Nano 2 and Nemotron 3 Nano: a hybrid Mamba/MLP/attention decoder reusing the Mamba-2 mixer, with on-device LoRA fine-tuning and the 4B drafting for the 9B (tiny logit cosine 1.0; Nemotron-Nano-9B-v2 streamed at float32 logits 0.99999999997890; Nemotron 3 Nano 4B float32 logits 0.99999999999437) |
 | ``NFKMLXGemma3`` | `backend(directoryURL:)` | Gemma 3 (270M to 27B: instruction-tuned, pretrained, quantization-aware; FunctionGemma 270M), tools, constrained output: sliding/full attention, a hybrid key-value cache, the release's chat template, through ``NFKMLXGemma3Backend`` |
 | ``NFKMLXGemma3n`` | `backend(directoryURL:)` | Gemma 3n (E2B, E4B): AltUp's four residual copies, LAuReL, per-layer embeddings, activation sparsity, key-value sharing, through ``NFKMLXGemma3nBackend`` |
-| ``NFKMLXGemmaLanguage`` | `backend(directoryURL:)` | Gemma 4 (E-series, 26B-A4B mixture, 12B unified) through ``NFKMLXGemmaBackend``; a Gemma 3 release is routed to ``NFKMLXGemma3`` |
+| ``NFKMLXGemmaLanguage`` | `backend(directoryURL:)` | Gemma 4 (E-series, 26B-A4B mixture, 12B unified) through ``NFKMLXGemmaBackend``; a Gemma 3 release is routed to ``NFKMLXGemma3``, a Gemma 2 one to ``NFKMLXGemma2`` |
 | ``NFKMLXDeepSeek`` | ``NFKMLXDeepSeekBackend`` | DeepSeek V4 and V4.1: multi-head latent attention over a mixture of experts, with V4.1's shared compressed cache, n-gram memory, image tower and ``NFKMLXDeepSeekDraftStack``. Generation is incremental through ``NFKMLXDeepSeekCache`` (the arithmetic is measured; the released weights exceed a workstation) |
+| ``NFKMLXGemma2`` | `gemma-2-2b-it`; `backend(directoryURL:)` | Gemma 2 on the Gemma 3 decoder at its own geometry, through ``NFKMLXGemma3Backend``, with on-device LoRA fine-tuning |
 | ``NFKMLXGemma2Net`` | — | Gemma 2, the SANA text encoder |
 | ``NFKMLXT5Encoder`` | `encoder(configuration:directory:)` | T5 v1.1 and umT5 encoders, the LTX and Wan text conditioning |
 

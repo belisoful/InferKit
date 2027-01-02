@@ -690,6 +690,24 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Gemma 2 generates text and fine-tunes on your own text
+
+- `NFKMLXGemma2` runs a Gemma 2 release as a language model, `gemma-2-2b-it` in the registry and the catalog. It
+  is an `NFKMLXGemma3Backend`: Gemma 2 runs on the cached Gemma 3 decoder at its own geometry, with that decoder's
+  conversations, streamed layers, drafting, and held adapters. The 9B and 27B load through the same factories.
+  `NFKMLXGemmaLanguage` routes a Gemma 2 release there, and the universal runner reads `gemma2` repositories.
+- `NFKMLXGemma2.fineTune` trains LoRA on the attention by the Gemma cookbook's notebook: rank 8, alpha 16, dropout
+  0.2, AdamW at 2e-4 with weight decay 0.001, a gradient norm of 0.3, and a cosine schedule.
+- `NFKMLXGemma2ExampleReader` builds an example from plain text, every token scored, or from a conversation, its last
+  reply scored.
+- `saveAdapters(of:toDirectoryURL:baseModel:)` writes PEFT's two files, which `backend(directoryURL:precision:residency:adapters:)`
+  and the `adapters` load option hold. `save(_:toDirectoryURL:release:)` writes merged weights as a release.
+- Objective-C runs the whole sequence through `NFKMLXGemma2FineTuning` and `NFKMLXGemma2FineTuneOptions`.
+- `NFKMLXGemma3Configuration` takes `normalizesQueryAndKey`, and `NFKMLXGemma2Configuration` takes `finalLogitSoftcap`
+  and gives its `decoder` geometry.
+- `NFKMLXGemma2Configuration.configuration(fromHuggingFace:)` refuses a scaled rotary and `layer_types` other than
+  sliding and full attention in turn, and reads `rope_parameters`. It ignored all three before.
+
 #### Canary fine-tunes on your own recordings and holds LoRA adapters
 
 - `NFKMLXCanary.fineTune` trains Canary-1B-v2 on clips and their transcripts or translations with NeMo's loss,

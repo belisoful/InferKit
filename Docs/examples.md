@@ -7751,6 +7751,53 @@ model trained on the released latents needs; `.everything` trains the whole netw
 post-training does. The optimizer defaults to the reference's AdamW (1e-4, betas 0.5 and 0.999, weight
 decay 0.01) and its 5,000-step linear warm-up; pass `learningRateSchedule: .constant` to hold the rate.
 
+### Teaching Gemma 2 your own text
+
+Gemma 2 trains LoRA adapters on the attention of its decoder, by the Gemma cookbook's notebook. An example is a
+prompt and its reply, a conversation that ends in a reply, or plain text.
+
+```swift
+let net = try NFKMLXGemma2.network(directoryURL: gemma2Release, precision: .checkpoint)
+let reader = try NFKMLXGemma2ExampleReader(net: net, directoryURL: gemma2Release)
+let examples = try mySet.map { try reader.example(prompt: $0.question, reply: $0.answer) }
+
+try NFKMLXGemma2.fineTune(net, examples: { examples[$0 % examples.count] }, steps: 500, precision: .bfloat16)
+try NFKMLXGemma2.saveAdapters(of: net, toDirectoryURL: tuned, baseModel: NFKMLXGemma2.repository)
+let adapter = tuned.appendingPathComponent("adapter_model.safetensors")
+let assistant = try NFKMLXGemma2.backend(directoryURL: gemma2Release, precision: .checkpoint,
+                                         adapters: [(url: adapter, strength: 1)])
+```
+
+From Objective-C, one call loads the release, trains, and writes the adapter, which the registry loads beside the
+release:
+
+<!-- objc-check: given NSArray<NSString *> *questions; NSArray<NSString *> *answers; NSURL *tunedDirectory; -->
+```objc
+NFKMLXGemma2FineTuneOptions *options = [[NFKMLXGemma2FineTuneOptions alloc] init];
+options.steps = 500;
+options.trainsInHalfPrecision = YES;
+options.baseModel = NFKMLXGemma2.repository;
+NSArray<NSNumber *> *losses = [NFKMLXGemma2FineTuning fineTuneWithDirectoryURL:releaseDirectory
+                                                                      prompts:questions
+                                                                        texts:answers
+                                                                      options:options
+                                                           outputDirectoryURL:tunedDirectory
+                                                                        error:&error];
+NSString *adapter = [tunedDirectory URLByAppendingPathComponent:@"adapter_model.safetensors"].path;
+id<NFKInferenceBackend> tuned = [NFKMLXModelRegistry backendNamed:@"gemma-2-2b-it"
+                                                      weightsURL:releaseDirectory
+                                                         options:@{ NFKModelLoadOptionAdapters:
+                                                                        @[ @{ NFKModelAdapterPath: adapter } ] }
+                                                           error:&error];
+```
+
+- `reader.example(text:)`, or nil `prompts` in Objective-C, learns plain text with every token scored, as the
+  notebook does. `NFKInputPrompt` asks the result for a continuation. A reply is scored alone, its prompt unscored.
+- `.checkpoint` weights and `.bfloat16` passes hold the 2B in 5.2 GB, where float32 takes 10.5. The adapters keep a
+  float32 copy.
+- `NFKMLXLoRA.merge(into:)`, then `NFKMLXGemma2.save(_:toDirectoryURL:release:)` (`mergesAdapters` in Objective-C),
+  writes a release directory instead of an adapter.
+
 ### Teaching SmolVLM2 your own images and questions
 
 SmolVLM2 fine-tunes by the notebook its authors publish: LoRA at rank 8 on every projection of the decoder and

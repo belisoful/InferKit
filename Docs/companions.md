@@ -152,7 +152,7 @@ weights:
   E-series, the 26B-A4B mixture, and the 12B unified decoder. Generation runs through a key-value cache,
   which a request continues from the conversation its key names or its prompt extends; the tokenizer is
   Gemma's byte-fallback BPE, and a message list is rendered into Gemma's turn format. Measured end to end on the released E2B. A Gemma 3
-  release handed to the same factory is routed to `NFKMLXGemma3`. MedGemma 2 (E4B and 26B-A4B), Gemma 4
+  release handed to the same factory is routed to `NFKMLXGemma3`, and a Gemma 2 one to `NFKMLXGemma2`. MedGemma 2 (E4B and 26B-A4B), Gemma 4
   post-trained on medical text, images, and audio, runs through the same backends; the E4B answers a
   picture, a question, and a clip at reference parity against the release's own processor and
   `Gemma4ForConditionalGeneration`.
@@ -1304,7 +1304,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred eighteen models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred nineteen models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

@@ -14,6 +14,9 @@
 //  which the larger sizes stretch by a linear rotary scaling factor. The multimodal releases pair this
 //  decoder with a SigLIP vision tower (`NFKMLXGemma3Vision.swift`).
 //
+//  Gemma 2 runs on this decoder too, at the geometry `NFKMLXGemma2Configuration.decoder` states: no query
+//  or key norm, both soft caps, one rotary base, and a window on every other layer.
+//
 //  Introduced in InferKit 0.3.1.
 //
 
@@ -46,13 +49,17 @@ public struct NFKMLXGemma3Configuration: Sendable {
     /// The queries are scaled by `queryPreAttnScalar ** -0.5` before attention.
     public var queryPreAttnScalar: Float
     public var rmsEpsilon: Float
-    /// The logits are squashed through `tanh` at this scale; 0 disables it (every Gemma 3 release).
+    /// The logits are squashed through `tanh` at this scale; 0 disables it (every Gemma 3 release;
+    /// Gemma 2 sets it).
     public var finalLogitSoftcap: Float
     /// The attention scores are squashed through `tanh` at this scale; 0 disables it (every Gemma 3
     /// release; Gemma 2 sets it).
     public var attentionLogitSoftcap: Float
     /// Whether every layer attends in both directions (EmbeddingGemma) rather than causally.
     public var isBidirectional: Bool
+    /// Whether each head normalizes its queries and keys before the rotary, as Gemma 3 does and Gemma 2 does not.
+    /// Introduced in InferKit 0.4.0.
+    public var normalizesQueryAndKey: Bool
 
     public init(hiddenSize: Int = 640, layerCount: Int = 18, headCount: Int = 4,
                 keyValueHeadCount: Int = 1, headDimensions: Int = 256, intermediateSize: Int = 2048,
@@ -61,7 +68,7 @@ public struct NFKMLXGemma3Configuration: Sendable {
                 layerTypes: [NFKMLXGemmaAttentionKind]? = nil, slidingWindowPattern: Int = 6,
                 queryPreAttnScalar: Float = 256, rmsEpsilon: Float = 1e-6,
                 finalLogitSoftcap: Float = 0, attentionLogitSoftcap: Float = 0,
-                isBidirectional: Bool = false) {
+                isBidirectional: Bool = false, normalizesQueryAndKey: Bool = true) {
         self.hiddenSize = hiddenSize
         self.layerCount = layerCount
         self.headCount = headCount
@@ -79,6 +86,7 @@ public struct NFKMLXGemma3Configuration: Sendable {
         self.finalLogitSoftcap = finalLogitSoftcap
         self.attentionLogitSoftcap = attentionLogitSoftcap
         self.isBidirectional = isBidirectional
+        self.normalizesQueryAndKey = normalizesQueryAndKey
     }
 
     /// The layer kinds a `sliding_window_pattern` derives: every `pattern`th layer (counting from 1) is
@@ -157,8 +165,8 @@ final class NFKGemma3Attention: Module {
     @ModuleInfo(key: "k_proj") var keyProjection: Linear
     @ModuleInfo(key: "v_proj") var valueProjection: Linear
     @ModuleInfo(key: "o_proj") var outputProjection: Linear
-    @ModuleInfo(key: "q_norm") var queryNorm: NFKGemma3Norm
-    @ModuleInfo(key: "k_norm") var keyNorm: NFKGemma3Norm
+    @ModuleInfo(key: "q_norm") var queryNorm: NFKGemma3Norm?
+    @ModuleInfo(key: "k_norm") var keyNorm: NFKGemma3Norm?
 
     let heads: Int
     let keyValueHeads: Int
@@ -182,8 +190,8 @@ final class NFKGemma3Attention: Module {
         _keyProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions, bias: false)
         _valueProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions, bias: false)
         _outputProjection.wrappedValue = NFKTrainingLinear(c.headCount * c.headDimensions, c.hiddenSize, bias: false)
-        _queryNorm.wrappedValue = NFKGemma3Norm(dimensions: c.headDimensions, eps: c.rmsEpsilon)
-        _keyNorm.wrappedValue = NFKGemma3Norm(dimensions: c.headDimensions, eps: c.rmsEpsilon)
+        _queryNorm.wrappedValue = c.normalizesQueryAndKey ? NFKGemma3Norm(dimensions: c.headDimensions, eps: c.rmsEpsilon) : nil
+        _keyNorm.wrappedValue = c.normalizesQueryAndKey ? NFKGemma3Norm(dimensions: c.headDimensions, eps: c.rmsEpsilon) : nil
         super.init()
     }
 
@@ -200,8 +208,8 @@ final class NFKGemma3Attention: Module {
         var values = valueProjection(x).reshaped([batch, length, keyValueHeads, headDimensions])
 
         // Gemma 3 normalizes each head BEFORE the rotary, over the head width.
-        queries = queryNorm(queries)
-        keys = keyNorm(keys)
+        queries = queryNorm?(queries) ?? queries
+        keys = keyNorm?(keys) ?? keys
 
         queries = queries.transposed(0, 2, 1, 3)
         keys = keys.transposed(0, 2, 1, 3)
@@ -661,7 +669,8 @@ public final class NFKMLXGemma3Language: NSObject {
     /// Reads a released `config.json`, whose decoder sits under `text_config` in a multimodal release.
     ///
     /// @discussion Accepts `gemma3_text` (a text-only release, and the multimodal releases' inner
-    /// decoder) and `gemma3` (the multimodal wrapper). `gemma3n` and `gemma4` share a name and nothing
+    /// decoder), `gemma3` (the multimodal wrapper), and `gemma2`, read by
+    /// ``NFKMLXGemma2Configuration/configuration(fromHuggingFace:)``. `gemma3n` and `gemma4` share a name and nothing
     /// else, so they are refused rather than loaded into this stack; `NFKMLXGemma3n` and
     /// `NFKMLXGemmaLanguage` are the readers that take them. The rotary scaling is read only
     /// in its `linear` kind, the one the family ships; another kind is refused because loading its
@@ -681,6 +690,9 @@ public final class NFKMLXGemma3Language: NSObject {
         let text = (json["text_config"] as? [String: Any]) ?? json
         let outer = (json["model_type"] as? String) ?? ""
         let kind = (text["model_type"] as? String) ?? outer
+        if outer == NFKMLXGemma2Configuration.modelType {
+            return try NFKMLXGemma2Configuration.configuration(fromJSON: json).decoder
+        }
         guard kind == "gemma3_text" || (kind == "gemma3" && json["text_config"] == nil) else {
             throw NFKMLXError.unsupportedConfiguration(
                 "this reads a gemma3 text decoder, not \(kind)" + Self.elsewhere(kind))

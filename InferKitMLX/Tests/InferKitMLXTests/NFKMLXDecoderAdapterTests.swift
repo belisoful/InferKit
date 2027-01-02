@@ -243,10 +243,11 @@ final class NFKMLXDecoderAdapterTests: XCTestCase {
         XCTAssertTrue(net.model.layers[0].attention.queryProjection is NFKMLXAdaptedLinear)
     }
 
-    func testGemma3AndTheTranslatorsTakeAdaptersTrainedOnTheirRepositories() throws {
+    func testGemmaAndTheTranslatorsTakeAdaptersTrainedOnTheirRepositories() throws {
         NFKMLXReferenceModels.registerAll()
         let descriptors = Dictionary(uniqueKeysWithValues: NFKMLXModelDescriptors.modelDescriptors().map { ($0.identifier, $0) })
         let expected: [String: [String]] = [
+            "gemma-2-2b-it": ["google/gemma-2-2b-it", "google/gemma-2-2b"],
             "gemma-3-1b-it": ["google/gemma-3-1b-it"],
             "translategemma": ["google/translategemma-4b-it", "google/translategemma-12b-it", "google/translategemma-27b-it"],
             "madlad400-3b-mt": ["google/madlad400-3b-mt"],

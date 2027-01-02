@@ -953,7 +953,7 @@ InferKitMLX also judges these families' repositories, each by its own loader's r
 |---|---|
 | Wav2Vec2, HuBERT, W2V-BERT 2.0 | `wav2vec2`, `hubert`, `wav2vec2-bert` |
 | TimesFM 2.5 | `timesfm`, `timesfm2_5` |
-| Gemma 3, Gemma 3n, Gemma 4 | `gemma3_text`, `gemma3`, `gemma3n`, `gemma4` |
+| Gemma 2, Gemma 3, Gemma 3n, Gemma 4 | `gemma2`, `gemma3_text`, `gemma3`, `gemma3n`, `gemma4` |
 | Qwen3-VL | `qwen3_vl`, `qwen3_vl_moe` |
 | SmolVLM2 | `smolvlm` |
 | TrOCR | `vision-encoder-decoder` with a ViT or DeiT encoder and a TrOCR decoder |

@@ -445,6 +445,12 @@
       "24" : "resident 536196352 fits",
       "32" : "resident 536196352 fits"
     },
+    "gemma-2-2b-it/gemma-2-2b-it" : {
+      "8" : "streamed 2425508352 fits",
+      "16" : "resident 5228683776 fits",
+      "24" : "resident 5228683776 fits",
+      "32" : "resident 5228683776 fits"
+    },
     "gemma-3-1b-it-qat/gemma-3-1b-it-qat-q4_0-unquantized" : {
       "8" : "resident 1999771904 fits",
       "16" : "resident 1999771904 fits",

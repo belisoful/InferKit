@@ -15,6 +15,9 @@ import MLXNN
 // SOFT-CAPS the attention logits (`tanh(logit/cap)·cap`), it uses a single rotary base with sliding-window
 // attention on alternating layers, and it scales the query by `query_pre_attn_scalar^-0.5`. The
 // attention is computed explicitly (not through the fused SDPA) because of the soft-cap.
+//
+// A Gemma 2 language model is NFKMLXGemma2, which runs a release on the cached Gemma 3 decoder at this
+// file's `NFKMLXGemma2Configuration.decoder`.
 
 /// Gemma 2 geometry. Defaults are the released 2B text encoder.
 public struct NFKMLXGemma2Configuration: Sendable {
@@ -27,6 +30,9 @@ public struct NFKMLXGemma2Configuration: Sendable {
     public var vocabularySize: Int
     public var queryPreAttnScalar: Float
     public var attnLogitSoftcap: Float
+    /// The logits are squashed through `tanh` at this scale; 0 disables it. The text encoder forms no logits.
+    /// Introduced in InferKit 0.4.0.
+    public var finalLogitSoftcap: Float
     public var slidingWindow: Int
     public var ropeTheta: Float
     public var rmsEps: Float
@@ -34,7 +40,7 @@ public struct NFKMLXGemma2Configuration: Sendable {
     public init(hiddenSize: Int = 2304, layerCount: Int = 26, headCount: Int = 8, kvHeadCount: Int = 4,
                 headDim: Int = 256, intermediateSize: Int = 9216, vocabularySize: Int = 256000,
                 queryPreAttnScalar: Float = 256, attnLogitSoftcap: Float = 50, slidingWindow: Int = 4096,
-                ropeTheta: Float = 10000, rmsEps: Float = 1e-6) {
+                ropeTheta: Float = 10000, rmsEps: Float = 1e-6, finalLogitSoftcap: Float = 30) {
         self.hiddenSize = hiddenSize
         self.layerCount = layerCount
         self.headCount = headCount
@@ -47,6 +53,7 @@ public struct NFKMLXGemma2Configuration: Sendable {
         self.slidingWindow = slidingWindow
         self.ropeTheta = ropeTheta
         self.rmsEps = rmsEps
+        self.finalLogitSoftcap = finalLogitSoftcap
     }
 
     public static let gemma2_2B = NFKMLXGemma2Configuration()
@@ -70,15 +77,33 @@ public struct NFKMLXGemma2Configuration: Sendable {
     /// Gemma 2 alternates sliding-window and full attention, the even layers sliding.
     func isSliding(_ layer: Int) -> Bool { layer % 2 == 0 }
 
+    static let modelType = "gemma2"
+
+    /// This geometry for the cached decoder a Gemma 2 language model runs on (``NFKMLXGemma2``). Introduced in
+    /// InferKit 0.4.0.
+    public var decoder: NFKMLXGemma3Configuration {
+        NFKMLXGemma3Configuration(
+            hiddenSize: hiddenSize, layerCount: layerCount, headCount: headCount, keyValueHeadCount: kvHeadCount,
+            headDimensions: headDim, intermediateSize: intermediateSize, vocabularySize: vocabularySize,
+            ropeTheta: ropeTheta, ropeLocalTheta: ropeTheta, slidingWindow: slidingWindow,
+            layerTypes: (0 ..< layerCount).map { isSliding($0) ? .sliding : .full },
+            queryPreAttnScalar: queryPreAttnScalar, rmsEpsilon: rmsEps, finalLogitSoftcap: finalLogitSoftcap,
+            attentionLogitSoftcap: attnLogitSoftcap, normalizesQueryAndKey: false)
+    }
+
     /// Reads a Gemma 2 geometry from a release's `config.json`. Rejects a config whose `model_type` is
-    /// not `gemma2`.
+    /// not `gemma2`, and one whose rotary or layer kinds this decoder does not build.
     public static func configuration(fromHuggingFace url: URL) throws -> NFKMLXGemma2Configuration {
         guard let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else {
             throw NFKMLXError.unsupportedConfiguration("\(url.lastPathComponent) is not a JSON object")
         }
-        let modelType = json["model_type"] as? String
-        guard modelType == "gemma2" else {
-            throw NFKMLXError.unsupportedConfiguration("expected model_type gemma2, found \(modelType ?? "nil")")
+        return try configuration(fromJSON: json)
+    }
+
+    static func configuration(fromJSON json: [String: Any]) throws -> NFKMLXGemma2Configuration {
+        let stated = json["model_type"] as? String
+        guard stated == modelType else {
+            throw NFKMLXError.unsupportedConfiguration("expected model_type gemma2, found \(stated ?? "nil")")
         }
         func int(_ key: String) throws -> Int {
             guard let value = (json[key] as? NSNumber)?.intValue else {
@@ -89,16 +114,33 @@ public struct NFKMLXGemma2Configuration: Sendable {
         func float(_ key: String, _ fallback: Float) -> Float {
             (json[key] as? NSNumber)?.floatValue ?? fallback
         }
+        /// A soft cap: transformers' default where the key is missing, none where it is null.
+        func cap(_ key: String, _ fallback: Float) -> Float {
+            json[key] is NSNull ? 0 : float(key, fallback)
+        }
+        let rotary = json["rope_parameters"] as? [String: Any] ?? [:]
+        let kind = (rotary["rope_type"] as? String) ?? "default"
+        guard kind == "default", json["rope_scaling"].map({ $0 is NSNull }) ?? true else {
+            throw NFKMLXError.unsupportedConfiguration("Gemma 2 with a scaled rotary is not implemented")
+        }
         let defaults = NFKMLXGemma2Configuration()
-        return NFKMLXGemma2Configuration(
+        let configuration = NFKMLXGemma2Configuration(
             hiddenSize: try int("hidden_size"), layerCount: try int("num_hidden_layers"),
             headCount: try int("num_attention_heads"), kvHeadCount: try int("num_key_value_heads"),
             headDim: try int("head_dim"), intermediateSize: try int("intermediate_size"),
             vocabularySize: try int("vocab_size"),
             queryPreAttnScalar: float("query_pre_attn_scalar", defaults.queryPreAttnScalar),
-            attnLogitSoftcap: float("attn_logit_softcapping", defaults.attnLogitSoftcap),
+            attnLogitSoftcap: cap("attn_logit_softcapping", defaults.attnLogitSoftcap),
             slidingWindow: (json["sliding_window"] as? NSNumber)?.intValue ?? defaults.slidingWindow,
-            ropeTheta: float("rope_theta", defaults.ropeTheta), rmsEps: float("rms_norm_eps", defaults.rmsEps))
+            ropeTheta: (rotary["rope_theta"] as? NSNumber)?.floatValue ?? float("rope_theta", defaults.ropeTheta),
+            rmsEps: float("rms_norm_eps", defaults.rmsEps),
+            finalLogitSoftcap: cap("final_logit_softcapping", defaults.finalLogitSoftcap))
+        if let kinds = json["layer_types"] as? [String],
+           kinds != configuration.decoder.layerTypes.map(\.rawValue) {
+            throw NFKMLXError.unsupportedConfiguration(
+                "Gemma 2 with layer_types other than sliding and full attention in turn is not implemented")
+        }
+        return configuration
     }
 }
 

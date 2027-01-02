@@ -2,7 +2,7 @@
 //  NFKMLXRepositoryMatchingGemma.swift
 //  InferKitMLX
 //
-//  The Gemma decoders' judgments of another repository: Gemma 3, Gemma 3n, and Gemma 4, each read by its
+//  The Gemma decoders' judgments of another repository: Gemma 2, Gemma 3, Gemma 3n, and Gemma 4, each read by its
 //  generation's configuration reader, and the tokenizer every generation ships, held to the form
 //  `NFKMLXGemmaTokenizer` reproduces.
 //
@@ -13,6 +13,18 @@ import Foundation
 import InferKit
 
 extension NFKMLXFamilyJudge {
+
+    /// Gemma 2 (`gemma2`), read by `NFKMLXGemma2Configuration.configuration(fromJSON:)`.
+    static let gemma2: NFKMLXFamilyJudge = NFKMLXFamilyJudge(
+        reads: { $0.family == "gemma2" && !$0.modelTypes.isEmpty },
+        verify: { repository, template in
+            let configuration = repository.configuration
+            try verifyGemmaRepository(repository)
+            _ = try NFKMLXRepositoryJudgment.reading(repository, template: template) {
+                try NFKMLXGemma2Configuration.configuration(fromJSON: configuration)
+            }
+            return Reading()
+        })
 
     /// Gemma 3 (`gemma3_text`, and `gemma3` with a SigLIP vision tower), read by
     /// `NFKMLXGemma3Language.configuration(fromJSON:)`.
@@ -172,7 +184,7 @@ extension NFKMLXFamilyJudge {
     ]
 
     /// Refuses a tokenizer outside the form `NFKMLXGemmaTokenizer` reproduces. The reader takes any BPE
-    /// vocabulary and merges, so a Gemma 2 or a byte-level tokenizer would encode to valid ids of the
+    /// vocabulary and merges, so a byte-level tokenizer would encode to valid ids of the
     /// wrong pieces.
     static func verifyGemmaTokenizer(of repository: NFKModelRepository) throws {
         let name = repository.repository
