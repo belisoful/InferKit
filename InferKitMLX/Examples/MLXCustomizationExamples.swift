@@ -665,6 +665,30 @@ final class MLXCustomizationExamples: XCTestCase {
                                                       steps: 1))
     }
 
+    // Docs/examples.md: Teaching piano transcription your own piano
+    func testExampleTeachingPianoTranscriptionOwnPiano() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A real run builds with network(weightsURL:); the small geometry keeps this free of downloads.
+        let small = NFKMLXHFTTransformerConfiguration(melBins: 16, marginBefore: 4, marginAfter: 4, segmentFrames: 8, hidden: 16,
+                                                      heads: 2, feedForward: 24, layers: 2, cnnChannels: 2, cnnKernel: 3)
+        let net = NFKMLXHFTTransformer.makeNet(small)
+        let played = NFKMIDISequence(notes: [NFKMIDINote(pitch: 60, startSeconds: 0.1, endSeconds: 0.5, velocity: 80, program: 0,
+                                                         percussion: false, pitchBend: nil)])
+        let notes = try NFKMLXHFTTransformer.soundingNotes(standardMIDIFileData: played.standardMIDIFileData())
+        let recording = (0 ..< 9600).map { sin(Float($0) * 0.1) }
+        let segments = try NFKMLXHFTTransformer.trainingExamples(net, samples: recording, sampleRate: 16000, notes: notes)
+        let sampler = NFKMLXBatchSampler(count: segments.count, seed: 7)
+        let history = try NFKMLXHFTTransformer.fineTune(net, examples: { sampler.indices(forStep: $0).map { segments[$0] } },
+                                                        steps: 2, accumulationSteps: 2)
+        XCTAssertEqual(history.count, 2)
+
+        let tuned = FileManager.default.temporaryDirectory.appendingPathComponent("hft-\(UUID().uuidString).safetensors")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+        try NFKMLXWeights.save(net, to: tuned)
+        try NFKMLXHFTTransformer.loadWeights(into: NFKMLXHFTTransformer.makeNet(small), from: tuned)
+    }
+
     // Docs/examples.md: Fine-tuning SANA on your own pictures
     func testExampleFineTuningSANAOnOwnPictures() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

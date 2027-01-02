@@ -126,6 +126,11 @@ final class NFKHFTFrontEnd: Module {
     }
 }
 
+/// The dropout rate every layer of one network reads while it trains.
+final class NFKHFTDropoutRate {
+    var value: Float = 0
+}
+
 /// Multi-head attention with separate projections, as the reference's seq2seq base writes it.
 final class NFKHFTAttention: Module {
     @ModuleInfo(key: "fc_q") var query: Linear
@@ -135,8 +140,10 @@ final class NFKHFTAttention: Module {
 
     let heads: Int
     let headDimension: Int
+    let rate: NFKHFTDropoutRate
 
-    init(hidden: Int, heads: Int) {
+    init(hidden: Int, heads: Int, rate: NFKHFTDropoutRate) {
+        self.rate = rate
         self.heads = heads
         headDimension = hidden / heads
         _query.wrappedValue = NFKTrainingLinear(hidden, hidden)
@@ -159,7 +166,7 @@ final class NFKHFTAttention: Module {
 
         let energy = q.matmul(k.transposed(0, 1, 3, 2)) / sqrt(Float(headDimension))
         let attention = softmax(energy, axis: -1)
-        let context = attention.matmul(v).transposed(0, 2, 1, 3)
+        let context = NFKDropout.apply(attention, rate: rate.value, active: training).matmul(v).transposed(0, 2, 1, 3)
         return (output(context.reshaped([batch, -1, heads * headDimension])), attention)
     }
 }
@@ -168,13 +175,17 @@ final class NFKHFTAttention: Module {
 final class NFKHFTFeedForward: Module {
     @ModuleInfo(key: "fc_1") var expand: Linear
     @ModuleInfo(key: "fc_2") var project: Linear
+    let rate: NFKHFTDropoutRate
 
-    init(hidden: Int, feedForward: Int) {
+    init(hidden: Int, feedForward: Int, rate: NFKHFTDropoutRate) {
+        self.rate = rate
         _expand.wrappedValue = NFKTrainingLinear(hidden, feedForward)
         _project.wrappedValue = NFKTrainingLinear(feedForward, hidden)
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray { project(relu(expand(x))) }
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        project(NFKDropout.apply(relu(expand(x)), rate: rate.value, active: training))
+    }
 }
 
 /// A post-norm self-attention block. The single `layer_norm` is applied after both residuals, which
@@ -183,17 +194,20 @@ final class NFKHFTEncoderLayer: Module {
     @ModuleInfo(key: "layer_norm") var norm: LayerNorm
     @ModuleInfo(key: "self_attention") var attention: NFKHFTAttention
     @ModuleInfo(key: "positionwise_feedforward") var feedForward: NFKHFTFeedForward
+    let rate: NFKHFTDropoutRate
 
-    init(_ configuration: NFKMLXHFTTransformerConfiguration) {
+    init(_ configuration: NFKMLXHFTTransformerConfiguration, rate: NFKHFTDropoutRate) {
+        self.rate = rate
         _norm.wrappedValue = LayerNorm(dimensions: configuration.hidden)
-        _attention.wrappedValue = NFKHFTAttention(hidden: configuration.hidden, heads: configuration.heads)
+        _attention.wrappedValue = NFKHFTAttention(hidden: configuration.hidden, heads: configuration.heads, rate: rate)
         _feedForward.wrappedValue = NFKHFTFeedForward(hidden: configuration.hidden,
-                                                      feedForward: configuration.feedForward)
+                                                      feedForward: configuration.feedForward, rate: rate)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        var h = norm(x + attention(x, x, x).output)
-        h = norm(h + feedForward(h))
+        func dropped(_ x: MLXArray) -> MLXArray { NFKDropout.apply(x, rate: rate.value, active: training) }
+        var h = norm(x + dropped(attention(x, x, x).output))
+        h = norm(h + dropped(feedForward(h)))
         return h
     }
 }
@@ -203,18 +217,21 @@ final class NFKHFTDecoderZeroLayer: Module {
     @ModuleInfo(key: "layer_norm") var norm: LayerNorm
     @ModuleInfo(key: "encoder_attention") var attention: NFKHFTAttention
     @ModuleInfo(key: "positionwise_feedforward") var feedForward: NFKHFTFeedForward
+    let rate: NFKHFTDropoutRate
 
-    init(_ configuration: NFKMLXHFTTransformerConfiguration) {
+    init(_ configuration: NFKMLXHFTTransformerConfiguration, rate: NFKHFTDropoutRate) {
+        self.rate = rate
         _norm.wrappedValue = LayerNorm(dimensions: configuration.hidden)
-        _attention.wrappedValue = NFKHFTAttention(hidden: configuration.hidden, heads: configuration.heads)
+        _attention.wrappedValue = NFKHFTAttention(hidden: configuration.hidden, heads: configuration.heads, rate: rate)
         _feedForward.wrappedValue = NFKHFTFeedForward(hidden: configuration.hidden,
-                                                      feedForward: configuration.feedForward)
+                                                      feedForward: configuration.feedForward, rate: rate)
     }
 
     func callAsFunction(_ encoded: MLXArray, _ notes: MLXArray) -> (MLXArray, MLXArray) {
+        func dropped(_ x: MLXArray) -> MLXArray { NFKDropout.apply(x, rate: rate.value, active: training) }
         let (attended, attention) = self.attention(notes, encoded, encoded)
-        var h = norm(notes + attended)
-        h = norm(h + feedForward(h))
+        var h = norm(notes + dropped(attended))
+        h = norm(h + dropped(feedForward(h)))
         return (h, attention)
     }
 }
@@ -225,20 +242,23 @@ final class NFKHFTDecoderLayer: Module {
     @ModuleInfo(key: "self_attention") var selfAttention: NFKHFTAttention
     @ModuleInfo(key: "encoder_attention") var encoderAttention: NFKHFTAttention
     @ModuleInfo(key: "positionwise_feedforward") var feedForward: NFKHFTFeedForward
+    let rate: NFKHFTDropoutRate
 
-    init(_ configuration: NFKMLXHFTTransformerConfiguration) {
+    init(_ configuration: NFKMLXHFTTransformerConfiguration, rate: NFKHFTDropoutRate) {
+        self.rate = rate
         _norm.wrappedValue = LayerNorm(dimensions: configuration.hidden)
-        _selfAttention.wrappedValue = NFKHFTAttention(hidden: configuration.hidden, heads: configuration.heads)
-        _encoderAttention.wrappedValue = NFKHFTAttention(hidden: configuration.hidden, heads: configuration.heads)
+        _selfAttention.wrappedValue = NFKHFTAttention(hidden: configuration.hidden, heads: configuration.heads, rate: rate)
+        _encoderAttention.wrappedValue = NFKHFTAttention(hidden: configuration.hidden, heads: configuration.heads, rate: rate)
         _feedForward.wrappedValue = NFKHFTFeedForward(hidden: configuration.hidden,
-                                                      feedForward: configuration.feedForward)
+                                                      feedForward: configuration.feedForward, rate: rate)
     }
 
     func callAsFunction(_ encoded: MLXArray, _ notes: MLXArray) -> (MLXArray, MLXArray) {
-        var h = norm(notes + selfAttention(notes, notes, notes).output)
+        func dropped(_ x: MLXArray) -> MLXArray { NFKDropout.apply(x, rate: rate.value, active: training) }
+        var h = norm(notes + dropped(selfAttention(notes, notes, notes).output))
         let (attended, attention) = encoderAttention(h, encoded, encoded)
-        h = norm(h + attended)
-        h = norm(h + feedForward(h))
+        h = norm(h + dropped(attended))
+        h = norm(h + dropped(feedForward(h)))
         return (h, attention)
     }
 }
@@ -252,15 +272,17 @@ final class NFKHFTEncoder: Module {
     @ModuleInfo(key: "layers_freq") var layers: [NFKHFTEncoderLayer]
 
     let configuration: NFKMLXHFTTransformerConfiguration
+    let rate: NFKHFTDropoutRate
 
-    init(_ configuration: NFKMLXHFTTransformerConfiguration) {
+    init(_ configuration: NFKMLXHFTTransformerConfiguration, rate: NFKHFTDropoutRate) {
         self.configuration = configuration
+        self.rate = rate
         _conv.wrappedValue = Conv2d(inputChannels: 1, outputChannels: configuration.cnnChannels,
                                     kernelSize: [1, configuration.cnnKernel])
         _tokenEmbedding.wrappedValue = NFKTrainingLinear(configuration.cnnDimension, configuration.hidden)
         _positionEmbedding.wrappedValue = Embedding(embeddingCount: configuration.melBins,
                                                     dimensions: configuration.hidden)
-        _layers.wrappedValue = (0 ..< configuration.layers).map { _ in NFKHFTEncoderLayer(configuration) }
+        _layers.wrappedValue = (0 ..< configuration.layers).map { _ in NFKHFTEncoderLayer(configuration, rate: rate) }
     }
 
     /// `[bins, marginBefore + segmentFrames + marginAfter]` → `[segmentFrames, bins, hidden]`.
@@ -286,7 +308,8 @@ final class NFKHFTEncoder: Module {
             .reshaped([frames, bins, configuration.cnnDimension])
 
         let positions = positionEmbedding(MLXArray(Array(0 ..< bins).map { Int32($0) }))
-        var h = tokenEmbedding(stem) * sqrt(Float(configuration.hidden)) + positions
+        var h = NFKDropout.apply(tokenEmbedding(stem) * sqrt(Float(configuration.hidden)) + positions,
+                                 rate: rate.value, active: training)
         for layer in layers { h = layer(h) }
         return h                                                          // [frames, bins, hidden]
     }
@@ -326,19 +349,21 @@ final class NFKHFTDecoder: Module {
     @ModuleInfo(key: "fc_velocity_time") var velocityTime: Linear
 
     let configuration: NFKMLXHFTTransformerConfiguration
+    let rate: NFKHFTDropoutRate
 
-    init(_ configuration: NFKMLXHFTTransformerConfiguration) {
+    init(_ configuration: NFKMLXHFTTransformerConfiguration, rate: NFKHFTDropoutRate) {
         self.configuration = configuration
+        self.rate = rate
         let hidden = configuration.hidden
         _notePositions.wrappedValue = Embedding(embeddingCount: configuration.notes, dimensions: hidden)
-        _firstLayer.wrappedValue = NFKHFTDecoderZeroLayer(configuration)
-        _frequencyLayers.wrappedValue = (0 ..< (configuration.layers - 1)).map { _ in NFKHFTDecoderLayer(configuration) }
+        _firstLayer.wrappedValue = NFKHFTDecoderZeroLayer(configuration, rate: rate)
+        _frequencyLayers.wrappedValue = (0 ..< (configuration.layers - 1)).map { _ in NFKHFTDecoderLayer(configuration, rate: rate) }
         _onsetFrequency.wrappedValue = NFKTrainingLinear(hidden, 1)
         _offsetFrequency.wrappedValue = NFKTrainingLinear(hidden, 1)
         _mpeFrequency.wrappedValue = NFKTrainingLinear(hidden, 1)
         _velocityFrequency.wrappedValue = NFKTrainingLinear(hidden, configuration.velocities)
         _timePositions.wrappedValue = Embedding(embeddingCount: configuration.segmentFrames, dimensions: hidden)
-        _timeLayers.wrappedValue = (0 ..< configuration.layers).map { _ in NFKHFTEncoderLayer(configuration) }
+        _timeLayers.wrappedValue = (0 ..< configuration.layers).map { _ in NFKHFTEncoderLayer(configuration, rate: rate) }
         _onsetTime.wrappedValue = NFKTrainingLinear(hidden, 1)
         _offsetTime.wrappedValue = NFKTrainingLinear(hidden, 1)
         _mpeTime.wrappedValue = NFKTrainingLinear(hidden, 1)
@@ -371,7 +396,7 @@ final class NFKHFTDecoder: Module {
         // Each note's own track of frames, read as a sequence.
         var time = h.transposed(1, 0, 2)                                  // [notes, frames, hidden]
         let positions = timePositions(MLXArray(Array(0 ..< frames).map { Int32($0) }))
-        time = time * sqrt(Float(hidden)) + positions
+        time = NFKDropout.apply(time * sqrt(Float(hidden)) + positions, rate: rate.value, active: training)
         for layer in timeLayers { time = layer(time) }
 
         let onsetOut = sigmoid(onsetTime(time).reshaped([notes, frames])).transposed(1, 0)
@@ -395,12 +420,21 @@ public final class NFKMLXHFTTransformerNet: Module {
     @ModuleInfo(key: "decoder") var decoder: NFKHFTDecoder
 
     public let configuration: NFKMLXHFTTransformerConfiguration
+    private let rate: NFKHFTDropoutRate
+
+    /// The dropout the network applies while it trains; 0 by default. The release trained at 0.1. Introduced in InferKit 0.4.0.
+    public var dropout: Float {
+        get { rate.value }
+        set { rate.value = newValue }
+    }
 
     public init(_ configuration: NFKMLXHFTTransformerConfiguration = .maestro) {
+        let rate = NFKHFTDropoutRate()
         self.configuration = configuration
+        self.rate = rate
         _frontEnd.wrappedValue = NFKHFTFrontEnd(configuration)
-        _encoder.wrappedValue = NFKHFTEncoder(configuration)
-        _decoder.wrappedValue = NFKHFTDecoder(configuration)
+        _encoder.wrappedValue = NFKHFTEncoder(configuration, rate: rate)
+        _decoder.wrappedValue = NFKHFTDecoder(configuration, rate: rate)
     }
 
     /// One segment: `[bins, marginBefore + segmentFrames + marginAfter]` in, both levels out.
@@ -757,6 +791,6 @@ public final class NFKMLXHFTTransformer: NSObject {
         for (key, value) in checkpoint.arrays {
             mapped.append((key, checkpoint.needsConvTranspose && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value))
         }
-        try NFKMLXWeights.apply(mapped, to: net)
+        try NFKMLXWeights.apply(mapped, to: net, verifyShapes: true)
     }
 }

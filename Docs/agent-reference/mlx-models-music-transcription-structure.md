@@ -345,8 +345,25 @@ already carries under `NFKOutputSegments`.
     made both sides run different audio and read as a front-end divergence of 1e-5, which propagated
     to a one-frame difference in a single note's offset. The record now carries what the reference
     actually read.
-  - Customization: not shipped. The training code is released, but it expects the MAESTRO corpus
-    prepared through the repository's own pipeline, which is outside what this toolkit builds.
+  - Customization: `fineTune` (`NFKMLXHFTTransformerTraining.swift`), every weight or the decoder alone, at the step of Sony's
+    `training/` (226992b): binary cross-entropy on the onsets, offsets, and sounding notes and cross-entropy on the velocities,
+    at both levels, unweighted; Adam at 1e-4, no decay, dropout 0.1, batches of 8.
+    - The trainer parses `-clip` and never passes it on, so the reference clips nothing.
+    - It divides the rate by ten when the validation loss stalls for ten epochs. The recipe's schedule is constant.
+    - The MAESTRO preparation is ported in part: `conv_midi2note.py` (the pedal folded into the note ends),
+      `conv_note2label.py` (targets that fall to 0 over three frames either side of an event, no offset where the key is struck
+      again), and `make_dataset.py` with `dataset.py` (a 128-frame segment every 16 frames, padded with silence). The reference
+      reads the tempo from the first track and the notes from the last; the reader here merges every track, the same for
+      MAESTRO's two.
+    - The reference resamples with torchaudio and the recipe with `NFKMLXAudioRate`, as inference here does.
+    - `run_reference.py hft_loss` (`IK_PARITY_HFT_LOSS`, `hft` env, the repository in `IK_HFT_TRAIN_SRC`) runs those scripts and
+      `train.train` on a made performance.
+    - A key bias has no gradient, because a softmax takes away what it adds to every score. The oracle reruns the reference's
+      step with every sum in the fixed summation orders (`_idle_bias_orders`), and ours stays within the farthest run.
+    - The release takes 0.5 s a step on one 128-frame segment on an M1 Max and peaks at 6.2 GB. Twelve steps on three segments of a
+      made performance bring the loss of a fourth from 0.105 to 0.027.
+    - `loadWeights` transposed the stem of a file `NFKMLXWeights.save` wrote a second time. It now reads the file's layout and
+      verifies shapes.
 
 ## Build order
 

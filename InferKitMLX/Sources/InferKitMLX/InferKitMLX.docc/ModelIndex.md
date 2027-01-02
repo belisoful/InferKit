@@ -901,7 +901,7 @@ let backend = NFKMLXVideoBackend(identifier: "my-clip-model") { frames in frames
 | Basic Pitch | ``NFKMLXBasicPitch`` | `NFKMLXBasicPitchNet` | ``NFKMLXBasicPitchConfiguration`` `.icassp2022`, `.icassp2022Trainable` | `basic-pitch` | ``NFKMLXBasicPitchBackend`` (``NFKMLXTranscriptionParameterKey``) |
 | All-In-One | ``NFKMLXAllInOne`` | `NFKMLXAllInOneNet` + ``NFKMLXBarTracker`` | ``NFKMLXAllInOneConfiguration`` `.harmonix` | `allin1` | ``NFKMLXAllInOneBackend``; per request with a separator: `NFKMLXDemucsParameterKey.shifts` (0) |
 | MuScriptor | ``NFKMLXMuScriptor`` | `NFKMLXMuScriptorNet` | ``NFKMLXMuScriptorConfiguration`` `.small` / `.medium` / `.large` | `muscriptor` | ``NFKMLXMuScriptorBackend`` |
-| hFT-Transformer | ``NFKMLXHFTTransformer`` | `NFKMLXHFTTransformerNet` | ``NFKMLXHFTTransformerConfiguration`` `.maestro` | `hft-transformer` | ``NFKMLXHFTTransformerBackend`` |
+| hFT-Transformer | ``NFKMLXHFTTransformer`` | `NFKMLXHFTTransformerNet` | ``NFKMLXHFTTransformerConfiguration`` `.maestro` | `hft-transformer`; fine-tune: `fineTune(_:examples:)` | ``NFKMLXHFTTransformerBackend`` |
 
 ```swift
 // Whisper

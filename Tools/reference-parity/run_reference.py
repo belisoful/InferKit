@@ -31483,7 +31483,142 @@ def run_sd_upscaler_loss(image):
     return extra["target"].clone()
 
 
-MODELS = {"birefnet_loss": run_birefnet_loss, "qwen25vl_vision_tiny": run_qwen25vl_vision_tiny, "llava_tiny": run_llava_tiny, "flux2_scheduler": run_flux2_scheduler, "flux2_text": run_flux2_text,
+def run_hft_loss(image):
+    """hFT-Transformer's own data preparation and training step (sony/hFT-Transformer at 226992b, its `corpus/`, `training/`, and
+    `model/` in the directory IK_HFT_TRAIN_SRC names), under the `hft` oracle env.
+
+    A made performance with a sustain pedal, a tempo change, and struck-again keys goes through `midi2note`, `note2label`, and
+    `make_dataset`, beside a random feature shorter than its labels, and `MyDataset` cuts it. A tiny model at dropout 0 then takes
+    three steps of `train.train` on two of the segments under Adam: the eight terms, the loss, every gradient of the first step, and
+    the parameters after the third. `idle::` holds the largest value float32 leaves in each key bias's gradient, which is zero:
+    in the step itself, then in each order of `_idle_bias_orders`. `image` unused.
+    """
+    import contextlib
+    import importlib
+    import io
+    import json
+    import pickle
+    import tempfile
+    import mido
+
+    source = os.environ["IK_HFT_TRAIN_SRC"]
+    sys.path[:0] = [source, f"{source}/training", f"{source}/corpus"]
+    midi2note, note2label, make_dataset, trainer, dataset, entry = (
+        importlib.import_module(name) for name in
+        ("conv_midi2note", "conv_note2label", "make_dataset", "train", "dataset", "m_training"))
+
+    with open(f"{source}/corpus/config.json", encoding="utf-8") as file:
+        config = json.load(file)
+    config["feature"].update({"mel_bins": 16, "n_bins": 16})
+    config["input"].update({"margin_b": 4, "margin_f": 4, "num_frame": 8, "max_value": 0.0})
+
+    def message(kind, time, **fields):
+        return mido.Message(kind, time=time, **fields)
+
+    performance = mido.MidiFile(ticks_per_beat=384)
+    tempo, notes = mido.MidiTrack(), mido.MidiTrack()
+    performance.tracks.extend([tempo, notes])
+    tempo.extend([mido.MetaMessage("set_tempo", tempo=500000, time=0), mido.MetaMessage("set_tempo", tempo=430000, time=1000)])
+    notes.extend([
+        message("note_on", 40, note=60, velocity=70), message("note_on", 5, note=64, velocity=33),
+        message("control_change", 60, control=64, value=100), message("note_off", 70, note=60, velocity=0),
+        message("note_on", 90, note=67, velocity=101), message("note_on", 30, note=67, velocity=0),
+        message("note_on", 110, note=60, velocity=88), message("note_on", 60, note=60, velocity=0),
+        message("control_change", 150, control=64, value=20), message("note_off", 45, note=64, velocity=10),
+        message("note_on", 75, note=21, velocity=127), message("note_on", 0, note=108, velocity=1),
+        message("note_off", 13, note=108, velocity=0), message("note_on", 25, note=108, velocity=55),
+        message("note_off", 300, note=108, velocity=0), message("note_off", 20, note=21, velocity=0),
+        message("note_on", 90, note=72, velocity=64), message("control_change", 15, control=64, value=64),
+        message("note_off", 200, note=72, velocity=0), message("note_on", 140, note=75, velocity=90),
+        mido.MetaMessage("end_of_track", time=260)])
+
+    extra = {}
+    with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+        for name in ("features", "labels", "set"):
+            os.makedirs(f"{folder}/{name}")
+        for name in ("idx", "feature", "label_mpe", "label_onset", "label_offset", "label_velocity"):
+            os.makedirs(f"{folder}/set/{name}")
+        performance.save(f"{folder}/piece.mid")
+        with open(f"{folder}/piece.mid", "rb") as file:
+            extra["midi"] = torch.tensor(list(file.read()), dtype=torch.uint8)
+        found = midi2note.midi2note(config, f"{folder}/piece.mid")
+        with open(f"{folder}/piece.json", "w", encoding="utf-8") as file:
+            json.dump(found, file)
+        label = note2label.note2label(config, f"{folder}/piece.json", False)
+        frames = len(label["mpe"])
+        feature = np.random.default_rng(81).normal(-6, 3, (frames - 9, 16)).astype(np.float32)
+        for name, value in (("features", feature), ("labels", label)):
+            with open(f"{folder}/{name}/piece.pkl", "wb") as file:
+                pickle.dump(value, file)
+        with open(f"{folder}/train.list", "w", encoding="utf-8") as file:
+            file.write("piece\n")
+        make_dataset.make_dataset(f"{folder}/train.list", "train", f"{folder}/features", f"{folder}/labels", f"{folder}/set",
+                                  config, 1)
+        parts = [f"{folder}/set/{name}/train.pkl"
+                 for name in ("feature", "label_onset", "label_offset", "label_mpe", "label_velocity", "idx")]
+        segments = list(dataset.MyDataset(*parts, config, 16))
+
+    extra["feature"] = torch.from_numpy(feature)
+    extra["notes"] = torch.tensor([[n["onset"], n["offset"], n["pitch"], n["velocity"]] for n in found], dtype=torch.float32)
+    for name in ("onset", "offset", "mpe"):
+        extra[f"label.{name}"] = torch.tensor(label[name], dtype=torch.float32)
+    extra["label.velocity"] = torch.tensor(label["velocity"], dtype=torch.int32)
+    names = ("spectrogram", "onset", "offset", "mpe", "velocity")
+    for position, name in enumerate(names):
+        stacked = torch.stack([torch.as_tensor(np.array(segment[position])) for segment in segments])
+        extra[f"segments.{name}"] = (stacked.to(torch.int32) if name == "velocity" else stacked.float()).contiguous()
+
+    torch.manual_seed(82)
+    model = entry.Model_SPEC2MIDI(
+        entry.Encoder_SPEC2MIDI(4, 8, 16, 2, 3, 16, 2, 2, 24, 0.0, "cpu"),
+        entry.Decoder_SPEC2MIDI(8, 16, 88, 128, 16, 2, 2, 24, 0.0, "cpu"))
+    model.apply(entry.initialize_weights)
+
+    def short(name):
+        return name.replace("encoder_spec2midi.", "encoder.").replace("decoder_spec2midi.", "decoder.")
+
+    extra.update({f"w::{short(name)}": value.detach().clone() for name, value in model.state_dict().items()})
+    sounding = [index for index, segment in enumerate(segments) if float(segment[4].max()) > 0]
+    chosen = [sounding[0], sounding[len(sounding) // 2]]
+    batch = [torch.stack([torch.as_tensor(np.array(segments[index][position])) for index in chosen]) for position in range(5)]
+    extra["chosen"] = torch.tensor(chosen, dtype=torch.int32)
+    binary, category = torch.nn.BCELoss(), torch.nn.CrossEntropyLoss()
+
+    def step_terms(network, kind=torch.float32):
+        spectrogram, onset, offset, mpe = [value.to(kind) for value in batch[:4]]
+        output = network(spectrogram)
+        return torch.stack([term for level in (output[:4], output[5:]) for term in
+                            (binary(level[0], onset), binary(level[1], offset), binary(level[2], mpe),
+                             category(level[3].reshape(-1, 128), batch[4].reshape(-1)))])
+
+    with torch.no_grad():
+        extra["terms"] = step_terms(model).float()
+    keys = [name for name, _ in model.named_parameters() if name.endswith("fc_k.bias")]
+    orders = _idle_bias_orders(model.train(), keys, lambda network, kind: step_terms(network, kind).sum())
+
+    optimizer = torch.optim.Adam(model.parameters(), lr=1e-2)
+    losses = []
+    for step in range(3):
+        losses.append(trainer.train(model, [batch], optimizer, binary, binary, binary, category, binary, binary, binary, category,
+                                    1.0, 1.0, "cpu", False))
+        if step == 0:
+            extra.update({f"grad::{short(name)}": value.grad.detach().clone() for name, value in model.named_parameters()})
+    for key in keys:
+        values = {"torch": extra[f"grad::{short(key)}"].abs().max().item()}
+        values |= {name: run[key].abs().max().item() for name, run in orders.items()}
+        widest = max(values, key=values.get)
+        extra[f"idle::{short(key)}"] = torch.tensor(list(values.values()), dtype=torch.float32)
+        print(f"  idle {short(key)}: torch {values['torch']:.4e}, {min(values.values()):.4e} to {values[widest]:.4e} ({widest}) "
+              f"over {len(values)} orders")
+    extra.update({f"updated::{short(name)}": value.detach().clone() for name, value in model.named_parameters()})
+    extra["losses"] = torch.tensor(losses, dtype=torch.float32)
+    print(f"hft loss: {losses[0]:.6f} over {len(list(model.parameters()))} tensors, then {losses[1]:.6f} and {losses[2]:.6f}; "
+          f"{len(found)} notes, {frames} frames, {len(segments)} segments")
+    globals()["_extra"] = {key: value.contiguous() for key, value in extra.items()}
+    return extra["losses"].clone()
+
+
+MODELS = {"hft_loss": run_hft_loss, "birefnet_loss": run_birefnet_loss, "qwen25vl_vision_tiny": run_qwen25vl_vision_tiny, "llava_tiny": run_llava_tiny, "flux2_scheduler": run_flux2_scheduler, "flux2_text": run_flux2_text,
           "flux2_inpaint": run_flux2_inpaint, "flux2_kv": run_flux2_kv,
           "sana_lora_loss": run_sana_lora_loss, "flux2_text_mistral": run_flux2_text_mistral, "flux2_vae": run_flux2_vae, "ltx2": run_ltx2, "ltx2_video_vae": run_ltx2_video_vae, "ltx2_audio_vae": run_ltx2_audio_vae, "ltx2_vocoder": run_ltx2_vocoder, "ltx2_connectors": run_ltx2_connectors, "ltx2_guidance": run_ltx2_guidance, "ltx2_pipeline": run_ltx2_pipeline, "flux2": run_flux2, "flux3": run_flux3, "flux3_text": run_flux3_text, "flux3_scheduler": run_flux3_scheduler, "flux3_lora": run_flux3_lora, "muscriptor": run_muscriptor, "qwenimage21": run_qwenimage21, "qwen3vl_retrieval_loss": run_qwen3vl_retrieval_loss, "storm": run_storm, "sgmse_loss": run_sgmse_loss, "storm_loss": run_storm_loss, "qwen4_exp": run_qwen4_exp, "deepseek_v4_release_decode": run_deepseek_v4_release_decode, "deepseek_v4_release_decode_bf16": run_deepseek_v4_release_decode_bf16, "deepseek_v4_pro_release_decode": run_deepseek_v4_pro_release_decode, "deepseek_v4_pro_release_decode_bf16": run_deepseek_v4_pro_release_decode_bf16, "deepseek_v4_pro_dspark": run_deepseek_v4_pro_dspark, "deepseek_v4_pro_dspark_bf16": run_deepseek_v4_pro_dspark_bf16, "deepseek_v4_release": run_deepseek_v4_release, "deepseek_v4_release_bf16": run_deepseek_v4_release_bf16, "deepseek_v4_pro_release": run_deepseek_v4_pro_release, "deepseek_v4_pro_release_bf16": run_deepseek_v4_pro_release_bf16, "deepseek_v41": run_deepseek_v41, "deepseek_v41_quantized": run_deepseek_v41_quantized, "deepseek_v41_bf16": run_deepseek_v41_bf16, "deepseek_v41_bf16_plain": run_deepseek_v41_bf16_plain, "deepseek_v41_decode": run_deepseek_v41_decode, "deepseek_v41_decode_bf16": run_deepseek_v41_decode_bf16, "deepseek_v41_dspark_bf16": run_deepseek_v41_dspark_bf16, "deepseek_v41_vision_bf16": run_deepseek_v41_vision_bf16, "deepseek_v41_vl_router": run_deepseek_v41_vl_router, "deepseek_v41_vl_router_bf16": run_deepseek_v41_vl_router_bf16, "deepseek_v41_vision": run_deepseek_v41_vision, "deepseek_v41_image": run_deepseek_v41_image, "deepseek_v41_dspark": run_deepseek_v41_dspark, "deepseek_v41_dspark_quantized": run_deepseek_v41_dspark_quantized, "sd_scheduler": run_sd_scheduler, "clip": run_clip, "segformer": run_segformer, "zero_dce_losses": run_zero_dce_losses,
           "mimi": run_mimi, "chronos": run_chronos,
@@ -39654,6 +39789,104 @@ def _set_training_orders(model, spec):
 
 
 _TORCH_ATTENTION = []
+
+
+class _OrderedMatmul(torch.autograd.Function):
+    """A float32 `a @ b` whose product and both gradients sum in the linear order `order` (`_ordered_mm`)."""
+
+    @staticmethod
+    def forward(ctx, a, b, order):
+        ctx.save_for_backward(a, b)
+        ctx.order = order
+        return _ordered_mm(a.contiguous(), b.contiguous(), order)
+
+    @staticmethod
+    def backward(ctx, grad):
+        a, b = ctx.saved_tensors
+        grad = grad.contiguous()
+        return (_ordered_mm(grad, b.transpose(-1, -2).contiguous(), ctx.order),
+                _ordered_mm(a.transpose(-1, -2).contiguous(), grad, ctx.order), None)
+
+
+class _OrderedSoftmax(torch.autograd.Function):
+    """A float32 softmax over the last axis, `exp(x − max) / Σ`, and its gradient `p · (dy − Σ dy·p)`, with both sums in
+    the moment order `order`."""
+
+    @staticmethod
+    def forward(ctx, x, order):
+        weights = torch.exp(x - x.amax(-1, keepdim=True))
+        weights = weights / _row_sum(weights, order)[..., None]
+        ctx.save_for_backward(weights)
+        ctx.order = order
+        return weights
+
+    @staticmethod
+    def backward(ctx, grad):
+        weights, = ctx.saved_tensors
+        return weights * (grad - _row_sum(grad * weights, ctx.order)[..., None]), None
+
+
+@contextlib.contextmanager
+def _written_out_attention(spec):
+    """A context in which `torch.matmul` and `torch.softmax` over the last axis sum as the rerun `spec` of
+    `_TRIPOSG_TRAINING_RERUNS` does, for a model that computes its attention with the two."""
+    products, moments, _ = spec
+    matmul, softmax = torch.matmul, torch.softmax
+    if products is not None:
+        torch.matmul = lambda a, b: _OrderedMatmul.apply(a, b, products)
+    if moments is not None:
+        def ordered(x, dim):
+            if dim not in (-1, x.ndim - 1):
+                raise ValueError("the ordered softmax sums over the last axis only")
+            return _OrderedSoftmax.apply(x, moments)
+        torch.softmax = ordered
+    try:
+        yield
+    finally:
+        torch.matmul, torch.softmax = matmul, softmax
+
+
+def _idle_bias_orders(model, biases, loss):
+    """What float32 leaves in gradients that are zero. A key bias of an attention adds the same to every score of a
+    softmax, which takes it away, so both sides of a comparison hold rounding there.
+
+    `biases` names parameters of `nn.Linear` modules, and `loss(model, kind)` returns the scalar loss over inputs of the
+    type `kind`. A copy of `model` reruns the step in every order of `_TRIPOSG_TRAINING_RERUNS`, each reduction and the
+    sum over the tokens in that order, and once in float64, which must leave less than a millionth of float32's. Returns
+    each rerun's gradients by name: `{order: {bias: gradient}}`."""
+    import copy
+    model = copy.deepcopy(model)
+    model.zero_grad(set_to_none=True)
+    for name, value in model.named_parameters():
+        value.requires_grad_(name in biases)
+    captured = {}
+    for name, module in model.named_modules():
+        if name + ".bias" in biases:
+            module.register_full_backward_hook(
+                lambda _, __, grads, key=name + ".bias": captured.__setitem__(key, grads[0].reshape(-1, grads[0].shape[-1])))
+
+    def gradients(moments, kind):
+        captured.clear()
+        loss(model, kind).backward()
+        assert set(captured) == set(biases), set(biases) ^ set(captured)
+        return {key: (grad.sum(0) if moments is None else _row_sum(grad.T.contiguous(), moments)).detach()
+                for key, grad in captured.items()}
+
+    _check_compiled_product()
+    runs = {}
+    try:
+        for name, spec in _TRIPOSG_TRAINING_RERUNS:
+            _set_training_orders(model, spec)
+            with _written_out_attention(spec):
+                runs[name] = gradients(spec[1], torch.float32)
+    finally:
+        _set_training_orders(model, None)
+    model.double()
+    exact = gradients(None, torch.float64)
+    for key in biases:
+        farthest = max(run[key].abs().max().item() for run in runs.values())
+        assert exact[key].abs().max().item() < 1e-6 * farthest, (key, exact[key].abs().max().item(), farthest)
+    return runs
 
 
 def run_triposg_floor_orders(image, checkpoint):

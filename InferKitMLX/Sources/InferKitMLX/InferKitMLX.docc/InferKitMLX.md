@@ -590,6 +590,10 @@ The figures have three limits:
 - ``NFKMLXHFTTransformer``
 - ``NFKMLXHFTTransformerBackend``
 - ``NFKMLXHFTTransformerNet``
+- ``NFKMLXHFTTransformerExample``
+- ``NFKMLXHFTTransformerObjective``
+- ``NFKMLXHFTTransformerTrainable``
+- ``NFKMLXHFTTransformerFineTuneOptions``
 
 ### Audio → text & labels
 

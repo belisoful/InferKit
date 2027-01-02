@@ -1178,7 +1178,8 @@ models.
   Basic Pitch. A convolutional stem, a transformer attending across frequency that turns mel bins into
   88 note queries, and a second attending across time. Onset, offset, multi-pitch, and velocity at two
   levels; 5.5M parameters, at reference parity on the released MAESTRO weights. The code is MIT and the
-  weights are CC BY-NC-SA 4.0, for non-commercial use.
+  weights are CC BY-NC-SA 4.0, for non-commercial use. `fineTune` trains it on your own recordings and
+  their MIDI files at its authors' objective.
 - **`NFKMLXMuScriptor`** — multi-instrument transcription (`muscriptor`): a mixture in, one MIDI track
   per instrument out. Five seconds of mel spectrogram condition a causal decoder that writes an MT3
   event stream, which becomes notes with their programs. Three released sizes, at reference parity on
@@ -1299,7 +1300,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred twelve models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred thirteen models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

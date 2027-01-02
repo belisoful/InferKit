@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 112 |
-| `trainable`, no recipe yet | 14 |
+| `ships` | 113 |
+| `trainable`, no recipe yet | 13 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 22 |
@@ -88,7 +88,7 @@ The model entries become 191 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-One hundred twelve rows ship a recipe and 14 models are trainable with none written. That is the size of
+One hundred thirteen rows ship a recipe and 13 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -387,7 +387,7 @@ encoder frozen, over the reference's teacher-forced `labels=` loss.
 | --- | --- | --- | --- | --- |
 | `NFKMLXBasicPitch` | ships | full | public | `models.loss()`, Keras `Adam` at `train.py`'s 1e-3, and the `UnitNorm` kernel constraint over the `.separate` layout's three Keras batch normalizations, matched by `run_reference.py basic_pitch_training`; targets and windows from a recording and its notes, identical to mirdata and `extract_window` by `basic_pitch_targets`. |
 | `NFKMLXAllInOne` | ships | full | public | The authors' `compute_losses`, targets, and timm RAdam, each matched by `run_reference.py allin1_training`. A consumer's own annotated tracks replace the Harmonix audio. |
-| `NFKMLXHFTTransformer` | trainable | full | public | sony/hFT-Transformer releases its training code. The blocker is the MAESTRO preparation pipeline, not the objective or the device. The weights are CC BY-NC-SA 4.0. |
+| `NFKMLXHFTTransformer` | ships | full | public | sony/hFT-Transformer at 226992b, `training/` and `corpus/`: eight unweighted terms over both levels, Adam at 1e-4, and dropout 0.1. The recipe makes the trainer's targets and segments from a recording and its MIDI file, matched by `run_reference.py hft_loss`. The released weights are CC BY-NC-SA 4.0, and so is a model tuned from them. |
 | `NFKMLXMuScriptor` | untrainable | — | public | The package holds no loss, optimizer, or backward pass, the three-stage pipeline is unreleased, and the weights are CC BY-NC 4.0. |
 
 ## Uncertain rows, resolved (2026-09-25)

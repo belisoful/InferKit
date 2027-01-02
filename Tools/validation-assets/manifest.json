@@ -7590,7 +7590,8 @@
       "why": "hFT-Transformer's amt.py imports pretty_midi and torchaudio, and its released pickle needs the model classes importable (IK_HFT_SRC points at the vendored model/ directory). torchaudio 2.11 routes `load` through torchcodec, which is not installed, so the oracle substitutes the wav read alone and leaves the reference's feature code untouched.",
       "rebuild": "/opt/homebrew/opt/python@3.12/bin/python3.12 -m venv ~/.inferkit-validation/hftvenv && ~/.inferkit-validation/hftvenv/bin/pip install torch torchaudio safetensors numpy pretty_midi",
       "modes": [
-        "hft"
+        "hft",
+        "hft_loss"
       ]
     },
     "qwenimage": {
@@ -9500,6 +9501,7 @@
     {"key": "IK_PARITY_BASICVSR_LOSS", "record": "records/basicvsr-loss.safetensors", "environment": "llm", "command": "basicvsr_loss --checkpoint $IK_VAL_VIDEOSR (IK_BASICVSR_SRC a checkout of open-mmlab/mmagic at 0a560bb: two four-frame clips through BasicVSRNet and CharbonnierLoss, every gradient norm, and the gradients of at most 5,000 values)"},
     {"key": "IK_PARITY_MODNET_LOSS", "record": "records/modnet-loss.safetensors", "environment": "llm", "command": "modnet_loss --checkpoint $IK_RAW_MODNET (IK_MODNET_SRC at ZHKKKe/MODNet 28165a4, IK_MODNET_PORTRAIT inputs/face960.jpg: the supervised and the label-free training steps on the released weights, the blur's kernel, and SciPy's dilation and erosion squares)"},
     {"key": "IK_PARITY_SANA_LORA_LOSS", "record": "records/sana-lora-loss.safetensors", "environment": "flux3", "command": "sana_lora_loss (IK_SANA_TRAINER at NVlabs/Sana train_scripts/train_dreambooth_lora_sana.py, commit edd85c3: a tiny SanaTransformer2DModel under the trainer's LoraConfig at rank 2 with non-zero up projections, its scheduler over the DPM-Solver settings, padded captions of 4 and 7 tokens, the loss, the gradients, three clipped AdamW updates, the saved file, sampler.* 64 draws)"},
-    {"key": "IK_PARITY_SANA_RELEASE", "record": "records/sana-release.safetensors", "environment": "flux3", "command": "sana_release --checkpoint $IK_VAL_SANA (the released 600M transformer in float32 at a 32x32 latent and 40 caption tokens, block seams, the float64 forward, and the trainer's sigma table)"}
+    {"key": "IK_PARITY_SANA_RELEASE", "record": "records/sana-release.safetensors", "environment": "flux3", "command": "sana_release --checkpoint $IK_VAL_SANA (the released 600M transformer in float32 at a 32x32 latent and 40 caption tokens, block seams, the float64 forward, and the trainer's sigma table)"},
+    {"key": "IK_PARITY_HFT_LOSS", "record": "records/hft-loss.safetensors", "environment": "hft", "command": "hft_loss (IK_HFT_TRAIN_SRC at sony/hFT-Transformer 226992b: a made pedaled performance through midi2note, note2label, make_dataset, and MyDataset, and three Adam steps of train.train on a tiny model at dropout 0: the notes, the labels, the segments, the eight terms, the gradients, the updated parameters)"}
   ]
 }

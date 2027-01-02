@@ -1009,6 +1009,34 @@
 	XCTAssertNotNil(error);
 }
 
+// Docs/examples.md: Teaching piano transcription your own piano. The settings, the MIDI reader, and the entry; a run reads the
+// release, which the Swift tests cover.
+- (void)testHFTTransformerFineTuneReachesObjectiveC
+{
+	NFKMLXHFTTransformerFineTuneOptions *options = [[NFKMLXHFTTransformerFineTuneOptions alloc] init];
+	XCTAssertEqual(options.batchSize * options.accumulationSteps, 8);
+	XCTAssertEqualWithAccuracy(options.learningRate, 1e-4f, 1e-10);
+	XCTAssertEqualWithAccuracy(options.dropout, 0.1f, 1e-8);
+	XCTAssertFalse(options.trainsDecoderOnly);
+
+	NFKMIDINote *note = [[NFKMIDINote alloc] initWithPitch:60 startSeconds:0.5 endSeconds:1.0 velocity:80 program:0 percussion:NO
+	                                             pitchBend:nil];
+	NSData *file = [NFKMIDISequence sequenceWithNotes:@[note]].standardMIDIFileData;
+	NSError *error = nil;
+	NFKMIDISequence *played = [NFKMLXHFTTransformer soundingNotesFromStandardMIDIFileData:file error:&error];
+	XCTAssertEqual(played.notes.count, 1u, @"%@", error);
+	XCTAssertEqual(played.notes.firstObject.pitch, 60);
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/hft.safetensors"];
+	NSArray<NSURL *> *recordings = @[absent];
+	NSArray<NFKMIDISequence *> *performances = @[played];
+	XCTAssertNil([NFKMLXHFTTransformer fineTuneWithWeightsURL:absent audioURLs:recordings notes:@[] options:options outputURL:absent
+	                                                    error:&error]);
+	XCTAssertNotNil(error);
+	XCTAssertNil([NFKMLXHFTTransformer fineTuneWithWeightsURL:absent audioURLs:recordings notes:performances options:options
+	                                                outputURL:absent error:NULL]);
+}
+
 // Docs/examples.md: Fine-tuning SANA on your own pictures. The settings and the entry; a run reads a release, which the Swift
 // tests cover.
 - (void)testSANAFineTuneReachesObjectiveC

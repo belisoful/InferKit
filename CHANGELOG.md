@@ -690,6 +690,15 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### hFT-Transformer fine-tunes on your own piano
+
+- `NFKMLXHFTTransformer.fineTune` trains the piano transcriber on recordings and the notes played in them, at the objective of
+  Sony's own trainer: eight equally weighted terms over the model's two levels, and Adam with dropout.
+- `trainingExamples` cuts a recording into segments with the trainer's targets. `soundingNotes(standardMIDIFileData:)` reads a
+  performance's MIDI file with the sustain pedal folded into each note's end.
+- A file `NFKMLXWeights.save` wrote loads. The loader had turned its convolution a second time.
+- Objective-C runs the whole fine-tune with one call. The released weights are non-commercial, and so is a model tuned from them.
+
 #### SANA fine-tunes on your own pictures
 
 - `NFKMLXSANAGenerator.fineTune` trains LoRA adapters on a SANA release at the objective of NVlabs' own trainer: uniform

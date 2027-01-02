@@ -7179,6 +7179,46 @@ try NFKMLXWeights.save(net, to: tuned)
 let transcriber = try NFKMLXBasicPitch.backend(weightsURL: tuned)   // Objective-C: backendWithWeightsURL:error:
 ```
 
+### Teaching piano transcription your own piano
+
+hFT-Transformer learns a piano, a room, or a recording chain from recordings and the MIDI files played on it. A digital piano
+records both at once. The targets and the objective are Sony's trainer's.
+
+```swift
+let net = try NFKMLXHFTTransformer.network(weightsURL: hftWeights)
+let notes = try NFKMLXHFTTransformer.soundingNotes(standardMIDIFileData: Data(contentsOf: midiURL))
+let segments = try NFKMLXHFTTransformer.trainingExamples(net, samples: myRecording, sampleRate: 44100, notes: notes)
+let sampler = NFKMLXBatchSampler(count: segments.count, seed: 7)
+try NFKMLXHFTTransformer.fineTune(net, examples: { sampler.indices(forStep: $0).map { segments[$0] } },
+                                  steps: 500, accumulationSteps: 8)
+
+try NFKMLXWeights.save(net, to: tuned)
+let transcriber = try NFKMLXHFTTransformer.backend(weightsURL: tuned)
+```
+
+From Objective-C, one call reads the recordings, trains, and writes the result:
+
+<!-- objc-check: given NSURL *hftWeights; NSURL *recordingURL; NSURL *midiURL; NSURL *tunedURL; -->
+```objc
+NFKMIDISequence *played = [NFKMLXHFTTransformer soundingNotesFromStandardMIDIFileData:[NSData dataWithContentsOfURL:midiURL]
+                                                                                error:&error];
+NFKMLXHFTTransformerFineTuneOptions *options = [[NFKMLXHFTTransformerFineTuneOptions alloc] init];
+options.steps = 500;
+NSArray<NSNumber *> *losses = [NFKMLXHFTTransformer fineTuneWithWeightsURL:hftWeights
+                                                                 audioURLs:@[recordingURL]
+                                                                     notes:@[played]
+                                                                   options:options
+                                                                 outputURL:tunedURL
+                                                                     error:&error];
+id<NFKInferenceBackend> transcriber = [NFKMLXHFTTransformer backendWithWeightsURL:tunedURL error:&error];
+```
+
+- The recording and the MIDI file start at the same moment. The targets reach 50 ms on either side of a note, so an offset
+  between the two teaches the wrong frames.
+- A note lasts as long as it sounds. `soundingNotes` holds it through the sustain pedal, as the trainer does.
+- `trainable: .decoder` leaves the frequency encoder as released and holds less memory.
+- The released weights are CC BY-NC-SA 4.0. A model tuned from them carries the same license.
+
 ### Teaching voice activity detection your own audio
 
 The MarbleNet VAD trains every weight with the release's own recipe: masked per-frame cross-entropy,
