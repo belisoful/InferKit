@@ -324,20 +324,22 @@ extension NFKMLXCatalogAudio {
     }
 
     static var voxtral: NFKMLXCatalogEntry {
-        model(NFKMLXVoxtral.voxtralModelName, displayName: "Voxtral Mini 3B", family: "voxtral",
-              summary: "Mistral's speech language model: a Whisper large-v3 audio encoder feeding a Ministral 3B decoder.",
-              tasks: [NFKModelTaskTranscription],
-              inputs: [audioInput("A recording of speech. The backend reads its first 30 seconds at 16 kHz."),
-                       .input(NFKInputPrompt, title: "Language",
-                              help: "The language code of the speech, such as en. English when absent.")],
-              outputs: [.output(NFKOutputText, required: true, title: "Transcript", help: "The transcript."), audioTextUsage,
-                        audioTextFinishReason],
-              parameters: [maximumTokens(NFKMLXVoxtralBackend.defaultMaximumTokens), audioTextConversationKey, audioTextReusesPromptCache],
-              license: .apache2(),
-              release: "2507",
-              source: .hub("mistralai/Voxtral-Mini-3B-2507",
-                           files: files(required: NFKMLXVoxtral.requiredFiles, optional: NFKMLXVoxtral.optionalFiles,
-                                        weights: [NFKMLXVoxtral.weightFiles[1]] + shards("model", count: 2))))
+        var entry = model(NFKMLXVoxtral.voxtralModelName, displayName: "Voxtral Mini 3B", family: "voxtral",
+                          summary: "Mistral's speech language model: a Whisper large-v3 audio encoder feeding a Ministral 3B decoder.",
+                          tasks: [NFKModelTaskTranscription],
+                          inputs: [audioInput("A recording of speech. The backend reads its first 30 seconds at 16 kHz."),
+                                   .input(NFKInputPrompt, title: "Language",
+                                          help: "The language code of the speech, such as en. English when absent.")],
+                          outputs: [.output(NFKOutputText, required: true, title: "Transcript", help: "The transcript."), audioTextUsage,
+                                    audioTextFinishReason],
+                          parameters: [maximumTokens(NFKMLXVoxtralBackend.defaultMaximumTokens), audioTextConversationKey, audioTextReusesPromptCache],
+                          license: .apache2(),
+                          release: "2507",
+                          source: .hub("mistralai/Voxtral-Mini-3B-2507",
+                                       files: files(required: NFKMLXVoxtral.requiredFiles, optional: NFKMLXVoxtral.optionalFiles,
+                                                    weights: [NFKMLXVoxtral.weightFiles[1]] + shards("model", count: 2))))
+        entry.takesAdapters(trainedOn: ["mistralai/Voxtral-Mini-3B-2507"])
+        return entry
     }
 
     static var graniteSpeech: NFKMLXCatalogEntry {

@@ -690,6 +690,22 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Voxtral fine-tunes on your own recordings and holds LoRA adapters
+
+- `NFKMLXVoxtral.fineTune` trains Voxtral Mini 3B by a community recipe, Deep-unlearning/Finetune-Voxtral-ASR;
+  Mistral publishes no training code for it. LoRA at rank 8 and alpha 32 on the attention projections of the
+  decoder and the audio encoder, AdamW at 5e-5, and a linear fall to zero. `NFKMLXVoxtralTrainable.decoderLoRA`
+  leaves the encoder frozen.
+- `NFKMLXVoxtralExampleReader` builds an example from a clip of up to 30 seconds and its transcript, with the
+  release's tokenizer and the transcription request the backend writes.
+- `saveAdapters(of:toDirectoryURL:baseModel:)` writes PEFT's two files. `NFKMLXLoRA.merge(into:)` and
+  `save(_:toDirectoryURL:release:)` write a release directory instead.
+- The Voxtral entry takes the `adapters` load option, lists `mistralai/Voxtral-Mini-3B-2507` under
+  `adapterBases`, and reads `NFKParameterAdapterStrengths` per request.
+  `NFKMLXVoxtral.backend(directoryURL:precision:adapters:)` holds the same files. A model that holds adapters
+  writes no conversation cache to disk.
+- Objective-C runs the whole sequence through `NFKMLXVoxtralFineTuning` and `NFKMLXVoxtralFineTuneOptions`.
+
 #### Granite Speech fine-tunes on your own recordings
 
 - `NFKMLXGraniteSpeech.fineTune` trains the 3.3-2b by the notebook its authors publish: the projector and the

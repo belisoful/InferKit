@@ -6594,6 +6594,55 @@ id<NFKInferenceBackend> tuned = [NFKMLXGraniteSpeech graniteSpeechBackendWithDir
 - `trainable: .projector` (`trainsProjectorAlone` in Objective-C) leaves the audio adapter as released.
 - The result is a whole release directory, the size of the original.
 
+### Teaching Voxtral your own recordings
+
+Voxtral trains LoRA adapters on the attention of its decoder and its audio encoder. Mistral publishes no
+training code for the model; the recipe follows a community one, Deep-unlearning/Finetune-Voxtral-ASR. The
+reader turns a clip and its transcript into an example under the request the backend transcribes with.
+
+```swift
+let net = try NFKMLXVoxtral.network(directoryURL: voxtralRelease, precision: .checkpoint)
+let reader = try NFKMLXVoxtralExampleReader(net: net, directoryURL: voxtralRelease)
+let examples = try mySet.map { try reader.example(samples: $0.samples, sampleRate: 16_000, transcript: $0.text) }
+
+try NFKMLXVoxtral.fineTune(net, examples: { examples[$0 % examples.count] }, steps: 500,
+                           accumulationSteps: NFKMLXVoxtral.referenceAccumulationSteps, precision: .bfloat16)
+try NFKMLXVoxtral.saveAdapters(of: net, toDirectoryURL: tuned, baseModel: "mistralai/Voxtral-Mini-3B-2507")
+let adapter = tuned.appendingPathComponent("adapter_model.safetensors")
+let transcriber = try NFKMLXVoxtral.backend(directoryURL: voxtralRelease, adapters: [(url: adapter, strength: 1)])
+```
+
+From Objective-C, one call loads the release, trains, and writes the adapter, which the registry loads beside
+the release. A clip is an `NFKAudioAsset` or WAV data:
+
+<!-- objc-check: given NSArray *clips; NSArray<NSString *> *transcripts; NSURL *tunedDirectory; -->
+```objc
+NFKMLXVoxtralFineTuneOptions *options = [[NFKMLXVoxtralFineTuneOptions alloc] init];
+options.steps = 500;
+options.accumulationSteps = NFKMLXVoxtral.referenceAccumulationSteps;
+options.trainsInHalfPrecision = YES;
+NSArray<NSNumber *> *losses = [NFKMLXVoxtralFineTuning fineTuneWithDirectoryURL:releaseDirectory
+                                                                         audio:clips
+                                                                   transcripts:transcripts
+                                                                       options:options
+                                                            outputDirectoryURL:tunedDirectory
+                                                                         error:&error];
+NSString *adapter = [tunedDirectory URLByAppendingPathComponent:@"adapter_model.safetensors"].path;
+id<NFKInferenceBackend> tuned = [NFKMLXModelRegistry backendNamed:NFKMLXVoxtral.voxtralModelName
+                                                      weightsURL:releaseDirectory
+                                                         options:@{ NFKModelLoadOptionAdapters:
+                                                                        @[ @{ NFKModelAdapterPath: adapter } ] }
+                                                           error:&error];
+```
+
+- A clip runs up to 30 seconds, the window the backend reads. Cut a longer one with its transcript.
+- The transcript is scored through its end; the prompt and the clip are not.
+- A clip in another language names it (`language: "fr"`), and inference states the same code under `NFKInputPrompt`.
+- `trainable: .decoderLoRA()` (`adaptsEncoder = NO` in Objective-C) freezes the encoder, which then runs once a
+  step without its activations held.
+- `NFKMLXLoRA.merge(into:)` and `save(_:toDirectoryURL:release:)` (`mergesAdapters` in Objective-C) write a whole
+  release directory in place of the adapter.
+
 ### Fine-tuning a speech denoiser on your own recordings
 
 GTCRN is 48.2K parameters, so every weight trains on a device. Pair each noisy recording with the same

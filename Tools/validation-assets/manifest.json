@@ -7228,6 +7228,7 @@
         "granite_speech_real",
         "granite_speech_loss",
         "voxtral",
+        "voxtral_loss",
         "voxtral_real",
         "nuwave2_loss",
         "convtasnet_loss",
@@ -9128,6 +9129,12 @@
       "record": "reference/granite-speech-loss.safetensors",
       "environment": "llm",
       "command": "granite_speech_loss --checkpoint $IK_VAL_GRANITE_SPEECH"
+    },
+    {
+      "key": "IK_PARITY_VOXTRAL_LOSS",
+      "record": "reference/voxtral-loss.safetensors",
+      "environment": "llm",
+      "command": "IK_MISTRAL_COMMON=<a `pip install --target` directory of 'mistral-common[audio]>=1.8.5,<1.9'> voxtral_loss --checkpoint $IK_VAL_VOXTRAL"
     },
     {
       "key": "IK_PARITY_SD_LORA_LOSS",

@@ -295,6 +295,32 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertTrue(history.allSatisfy(\.isFinite))
     }
 
+    // Docs/examples.md: Teaching Voxtral your own recordings
+    func testExampleTeachingVoxtralOwnRecordings() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A tiny network stands in for a release; an example is the clip's features, the ids with one audio
+        // token for each embedding the clip becomes, and the ids to score.
+        let text = NFKMLXGraniteTextConfiguration(
+            hiddenSize: 32, layerCount: 2, headCount: 4, keyValueHeadCount: 2, headDimensions: 8, intermediateSize: 48,
+            vocabularySize: 40, embeddingMultiplier: 1, residualMultiplier: 1, attentionMultiplier: 1 / Float(8).squareRoot(),
+            logitsScaling: 1, tiesWordEmbeddings: false)
+        let tiny = NFKMLXVoxtral.makeNet(NFKMLXVoxtralConfiguration(
+            audioMels: 32, audioState: 32, audioHeads: 2, audioLayers: 2, projectorInputSize: 128, audioTokenId: 39, text: text))
+        let transcript = [21, 8, 30, 2]
+        let example = NFKMLXVoxtralTrainingExample(
+            features: MLXRandom.normal([1, 32, 32]), inputIds: [Int](repeating: 39, count: 4) + transcript,
+            labels: [Int32](repeating: NFKMLXCausalLanguageObjective.ignoredLabel, count: 4) + transcript.map(Int32.init))
+        let history = try NFKMLXVoxtral.fineTune(tiny, examples: { _ in example }, trainable: .lora(rank: 2), steps: 2)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertTrue(history.allSatisfy(\.isFinite))
+
+        let tuned = FileManager.default.temporaryDirectory.appendingPathComponent("voxtral-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+        try NFKMLXVoxtral.saveAdapters(of: tiny, toDirectoryURL: tuned, baseModel: "mistralai/Voxtral-Mini-3B-2507")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tuned.appendingPathComponent("adapter_model.safetensors").path))
+    }
+
     // Docs/examples.md: Teaching Qwen3-VL your own images and conversations
     func testExampleTeachingQwen3VLOwnConversations() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

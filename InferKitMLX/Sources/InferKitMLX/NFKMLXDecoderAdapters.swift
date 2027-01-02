@@ -37,19 +37,22 @@ enum NFKMLXDecoderAdapters {
     /// `model` does not have: Whisper's adapters name transformers' modules, which the port names as OpenAI does.
     /// `inert` names a module path whose adapter is left out because the reference computes nothing from that
     /// layer: Gemma 3n's key and value projections on a layer that reads another layer's keys and values.
+    /// `type` is the type the adapted layers compute in, for a model that computes in a wider one than it holds
+    /// their weights in; nil reads each layer's own.
     ///
     /// - Throws: `NFKMLXError.loRANotApplicable` when a file is in neither layout, has no configuration beside
     ///   it, is a DoRA, carries whole layers (`modules_to_save`), or adapts a layer `model` lacks or one that is
     ///   not linear. Every adapter is read before any layer changes.
     @discardableResult
     static func hold(_ adapters: [(url: URL, strength: Float)], in model: Module,
-                     modulePath: (String) -> String? = { $0 }, inert: (String) -> Bool = { _ in false }) throws -> [Float] {
+                     modulePath: (String) -> String? = { $0 }, inert: (String) -> Bool = { _ in false },
+                     type: DType? = nil) throws -> [Float] {
         guard !adapters.isEmpty else { return [] }
         let layers = Dictionary(model.leafModules().flattened(), uniquingKeysWith: { first, _ in first })
         var detours = [String: [NFKMLXLowRankDetour]]()
         for (index, adapter) in adapters.enumerated() {
             for (path, detour) in try read(adapter.url, adapter: index, strength: adapter.strength, layers: layers,
-                                           modulePath: modulePath, inert: inert) {
+                                           modulePath: modulePath, inert: inert, type: type) {
                 detours[path, default: []].append(detour)
             }
         }
@@ -57,10 +60,12 @@ enum NFKMLXDecoderAdapters {
         return adapters.map(\.strength)
     }
 
-    /// The detours one adapter file places, by layer path, their arrays at the type of the layer they adapt.
+    /// The detours one adapter file places, by layer path, their arrays at `type`, or at the type of the layer they
+    /// adapt where it is nil.
     static func read(_ url: URL, adapter: Int, strength: Float, layers: [String: Module],
                      modulePath: (String) -> String? = { $0 },
-                     inert: (String) -> Bool = { _ in false }) throws -> [(String, NFKMLXLowRankDetour)] {
+                     inert: (String) -> Bool = { _ in false },
+                     type: DType? = nil) throws -> [(String, NFKMLXLowRankDetour)] {
         let name = url.lastPathComponent
         let arrays = try MLX.loadArrays(url: url)
         let configuration = try self.configuration(beside: url)
@@ -86,7 +91,7 @@ enum NFKMLXDecoderAdapters {
                     continue
                 }
                 placed.append((path, try detour(down: down, up: up, scale: scale, adapter: adapter, strength: strength,
-                                                path: path, layers: layers, name: name)))
+                                                path: path, layers: layers, name: name, type: type)))
             }
         case .mlxLM:
             if (configuration["fine_tune_type"] as? String) == "dora" {
@@ -107,7 +112,7 @@ enum NFKMLXDecoderAdapters {
                 }
                 placed.append((path, try detour(down: a.transposed(1, 0), up: b.transposed(1, 0), scale: scale,
                                                 adapter: adapter, strength: strength, path: path, layers: layers,
-                                                name: name)))
+                                                name: name, type: type)))
             }
         }
         guard !placed.isEmpty else {
@@ -172,25 +177,25 @@ enum NFKMLXDecoderAdapters {
     }
 
     /// One detour beside the linear layer at `path`, its halves `down` `[rank, inputs]` and `up`
-    /// `[outputs, rank]` checked against the layer's shape and held at the layer's type, which `stream` states for
-    /// a streamed block's empty placeholder.
+    /// `[outputs, rank]` checked against the layer's shape and held at `type`, or where it is nil at the layer's
+    /// type, which `stream` states for a streamed block's empty placeholder.
     static func detour(down: MLXArray, up: MLXArray, scale: Double, adapter: Int, strength: Float,
                        path: String, layers: [String: Module], name: String,
-                       stream: NFKMLXLayerStream? = nil) throws -> NFKMLXLowRankDetour {
+                       stream: NFKMLXLayerStream? = nil, type: DType? = nil) throws -> NFKMLXLowRankDetour {
         let shape: (outputs: Int, inputs: Int)
-        let type: DType
+        let layerType: DType
         switch layers[path] {
         case let quantized as QuantizedLinear:
             try NFKMLXAdapterLayers.requireHeld(quantized, path: path, name: name)
             shape = quantized.shape
-            type = quantized.scales.dtype
+            layerType = quantized.scales.dtype
         case let linear as Linear:
             guard let geometry = NFKMLXAdapterLayers.weightGeometry(of: linear, at: path, stream: stream),
                   geometry.shape.count == 2 else {
                 throw NFKMLXError.loRANotApplicable("\(name) adapts \(path), whose weight neither the layer nor a stream holds")
             }
             shape = (geometry.shape[0], geometry.shape[1])
-            type = geometry.dtype
+            layerType = geometry.dtype
         default:
             throw NFKMLXError.loRANotApplicable("\(name) adapts \(path), which is not a linear layer of this model")
         }
@@ -200,6 +205,7 @@ enum NFKMLXDecoderAdapters {
                 "\(name) adapts \(path) with halves \(down.shape) and \(up.shape), which do not fit its "
                 + "\(shape.outputs) × \(shape.inputs) weight")
         }
+        let type = type ?? layerType
         return NFKMLXLowRankDetour(down: down.asType(type), up: up.asType(type), scale: scale, adapter: adapter,
                                    strength: strength)
     }

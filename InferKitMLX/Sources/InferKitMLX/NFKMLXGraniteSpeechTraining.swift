@@ -370,21 +370,33 @@ extension NFKMLXGraniteSpeechNet {
         let audio = withRandomState(MLXRandom.RandomState(seed: NFKMLXSmolVLMNet.dropoutSeed(dropoutSeed, 0))) {
             projector(encoderStates)
         }
-        var hidden = trainingEmbeddings(ids: example.inputIds, audio: audio) * languageModel.config.embeddingMultiplier
-        for layer in languageModel.model.layers {
-            hidden = NFKMLXSmolVLMNet.run(layer, on: hidden, dropoutSeed: dropoutSeed, recomputes: recomputesBlocks) { layer($0) }
+        return languageModel.trainingLogits(ids: example.inputIds, audio: audio, audioToken: audioTokenId,
+                                            dropoutSeed: dropoutSeed, recomputesBlocks: recomputesBlocks)
+    }
+}
+
+extension NFKMLXGraniteTextNet {
+
+    /// The logits `[1, T, vocabulary]` a speech model's training step scores: the prompt and the transcript with
+    /// `audio`'s rows at the audio tokens, each layer's dropout under its own seed and its activations recomputed in
+    /// the backward pass where asked.
+    func trainingLogits(ids: [Int], audio: MLXArray, audioToken: Int, dropoutSeed: UInt64, recomputesBlocks: Bool) -> MLXArray {
+        var hidden = trainingEmbeddings(ids: ids, audio: audio, audioToken: audioToken) * config.embeddingMultiplier
+        for (index, layer) in model.layers.enumerated() {
+            hidden = NFKMLXSmolVLMNet.run(layer, on: hidden, dropoutSeed: NFKMLXSmolVLMNet.dropoutSeed(dropoutSeed, UInt64(index + 1)),
+                                          recomputes: recomputesBlocks) { layer($0) }
         }
-        return languageModel.logits(fromHidden: languageModel.model.norm(hidden))
+        return logits(fromHidden: model.norm(hidden))
     }
 
-    /// ``fusedEmbeddings(_:tokens:audio:audioToken:audioOffset:)`` as one gather, which keeps the gradient's graph
-    /// from growing with the prompt.
-    private func trainingEmbeddings(ids: [Int], audio: MLXArray) -> MLXArray {
-        let text = languageModel.tokenEmbeddings(MLXArray(ids.map { Int32($0 == audioTokenId ? 0 : $0) }))
+    /// `NFKMLXGraniteSpeechNet.fusedEmbeddings` as one gather, which keeps the gradient's graph from growing with
+    /// the prompt.
+    private func trainingEmbeddings(ids: [Int], audio: MLXArray, audioToken: Int) -> MLXArray {
+        let text = tokenEmbeddings(MLXArray(ids.map { Int32($0 == audioToken ? 0 : $0) }))
         let rows = audio.reshaped([-1, text.dim(1)])
         var next = ids.count
         let order = ids.enumerated().map { position, id -> Int32 in
-            guard id == audioTokenId else { return Int32(position) }
+            guard id == audioToken else { return Int32(position) }
             defer { next += 1 }
             return Int32(next)
         }

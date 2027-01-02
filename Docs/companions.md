@@ -1269,7 +1269,7 @@ models.
   and a language code under `NFKInputPrompt`; the tokenizer is Mistral's tekken. At reference parity
   against transformers' `VoxtralForConditionalGeneration`: the released 3B matches by shape across all
   761 base tensors and reproduces the float32 logits and greedy continuation, and the backend
-  transcribes the validation clip.
+  transcribes the validation clip. `fineTune` trains LoRA adapters on your own recordings.
 - **`NFKMLXCanary`** — Canary-1B-v2 (NVIDIA NeMo, CC-by-4.0), a multitask speech model that transcribes
   and translates: the biased FastConformer encoder (reused from Parakeet) and a Transformer attention
   encoder-decoder that generates from a task prompt of control tokens.
@@ -1304,7 +1304,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred sixteen models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred seventeen models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

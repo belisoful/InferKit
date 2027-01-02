@@ -2699,6 +2699,26 @@
 	XCTAssertTrue([NFKMLXGraniteSpeech respondsToSelector:@selector(graniteSpeechBackendWithDirectoryURL:error:)]);
 }
 
+// Docs/examples.md: Teaching Voxtral your own recordings. The fine-tune's settings, its entry, and the factories
+// that load the adapter or the release it writes; a run reads a release, which the Swift tests cover.
+- (void)testVoxtralFineTuneReachesObjectiveC
+{
+	NFKMLXVoxtralFineTuneOptions *options = [[NFKMLXVoxtralFineTuneOptions alloc] init];
+	XCTAssertEqual(options.rank, 8);
+	XCTAssertEqualWithAccuracy(options.alpha, 32.0f, 1e-6);
+	XCTAssertEqualWithAccuracy(options.dropout, 0.0f, 1e-6);
+	XCTAssertEqualWithAccuracy(options.learningRate, NFKMLXVoxtral.referenceLearningRate, 1e-12);
+	XCTAssertTrue(options.adaptsEncoder);
+	XCTAssertFalse(options.mergesAdapters);
+	XCTAssertNil(options.language);
+	options.accumulationSteps = NFKMLXVoxtral.referenceAccumulationSteps;
+	XCTAssertEqual(options.accumulationSteps, 8);
+	XCTAssertTrue([NFKMLXVoxtralFineTuning respondsToSelector:
+	               @selector(fineTuneWithDirectoryURL:audio:transcripts:options:outputDirectoryURL:error:)]);
+	XCTAssertTrue([NFKMLXModelRegistry respondsToSelector:@selector(backendNamed:weightsURL:options:error:)]);
+	XCTAssertTrue([NFKMLXVoxtral respondsToSelector:@selector(voxtralBackendWithDirectoryURL:error:)]);
+}
+
 // Docs/examples.md: Teaching Marigold your own depth, and Teaching the ×4 upscaler your own pictures. The settings and the
 // entries; a run reads a release, which the Swift tests cover.
 - (void)testLatentDiffusionFineTunesReachObjectiveC

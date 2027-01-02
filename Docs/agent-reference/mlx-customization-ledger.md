@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 116 |
-| `trainable`, no recipe yet | 10 |
+| `ships` | 117 |
+| `trainable`, no recipe yet | 9 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 22 |
@@ -88,7 +88,7 @@ The model entries become 191 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-One hundred sixteen rows ship a recipe and 10 models are trainable with none written. That is the size of
+One hundred seventeen rows ship a recipe and 9 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -356,7 +356,7 @@ negatives.
 | --- | --- | --- | --- | --- |
 | `NFKMLXWhisper` | ships | LoRA | public | LoRA on the decoder's attention with the encoder frozen. |
 | `NFKMLXGraniteSpeech` | ships | LoRA | public | ibm-granite/granite-speech-models, `fine_tuning_granite_speech.ipynb`: the projector and the release's own audio adapter at 19d8590, or the projector alone at 4afa725, scored on the transcript with the prompt masked. The encoder and the decoder's own weights stay frozen. |
-| `NFKMLXVoxtral` | trainable | LoRA | public | The decoder holds 4.0B parameters: 3.2B in its layers and 0.4B each in the embedding table and the separate head. The Whisper encoder stays frozen. transformers computes a `labels=` loss; no published fine-tuning script was found. |
+| `NFKMLXVoxtral` | ships | LoRA | public | Mistral publishes no training code for it. The recipe follows Deep-unlearning/Finetune-Voxtral-ASR at fff34515, `train_lora.py`: LoRA at rank 8, alpha 32 on the attention projections of the decoder and the audio encoder, or the decoder alone, under transformers' own `labels=` loss. The adapters save in PEFT's layout and load beside the release. |
 | `NFKMLXCanary` | trainable | LoRA | public | NeMo publishes `transf_loss`. Its prompt loss mask is off by default and the release's config does not set it, so the prompt is scored. NVIDIA trains the whole model; LoRA is this package's choice. A 1B encoder-decoder is within budget. |
 | `NFKMLXWav2Vec2` | ships | full | public | transformers' `run_speech_recognition_ctc.py`: a retargetable CTC head, the feature encoder frozen, SpecAugment; loss and steps at measured parity. |
 | `NFKMLXWav2Vec2Bert` | ships | full | public | Hugging Face's W2V-BERT recipe: the output adapter and a CTC head added, every parameter trained; loss and steps at measured parity. |

@@ -57,6 +57,9 @@ attention and feed-forward.
     fails with it on.
   - A detour's halves are held at the layer's type (a packed layer's scales' type), and the product runs at the
     input's type. PEFT runs a float32 adapter in float32 over a bf16 base, so a bf16 comparison differs there.
+    Voxtral's `.float32` load keeps the decoder's projections in bfloat16 and computes in float32, so
+    `NFKMLXVoxtral.hold` names the type (`hold(_:in:modulePath:inert:type:)`): halves rounded to the stored
+    type moved the logits by up to 0.065 of 4.2.
   - Parity: `testQwen3HeldAdaptersMatchTheReference`, two released Qwen3-0.6B adapters against PEFT's
     `set_adapter` + `set_scale` at float32 (`run_reference.py qwen3_adapters`, `IK_PARITY_QWEN3_ADAPTERS`):
     `phh/Qwen3-0.6B-TLDR-Lora` (q and v, rank 8) at 0.8 and `codelion/Qwen3-0.6B-accuracy-recovery-lora`

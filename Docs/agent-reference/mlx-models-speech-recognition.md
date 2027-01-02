@@ -416,12 +416,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   with a merge rank, control tokens in `[0, numSpecial)`, regular tokens at `numSpecial + rank`, a
   tiktoken split regex, the byte-pair merge by lowest rank), token-exact against mistral-common. The
   transcription prompt is Voxtral's own: `<s> [INST] [BEGIN_AUDIO] [AUDIO]×N [/INST] lang:<code>
-  [TRANSCRIBE]`. **Customization is trainable at LoRA, with no recipe written yet.** The decoder
-  holds 4.0B parameters with its embedding table and separate head, over a frozen Whisper encoder.
-  transformers' `VoxtralForConditionalGeneration` computes a `labels=` loss; no published fine-tuning
-  script was found. Weights: `mistralai/Voxtral-Mini-3B-2507` (~9 GB; the 2-shard set plus `tekken.json`,
-  `preprocessor_config.json`). `IK_VAL_VOXTRAL`, `IK_PARITY_VOXTRAL_TINY` / `_REAL`, `IK_SHAPES_VOXTRAL` /
-  `IK_CONFIG_VOXTRAL`.
+  [TRANSCRIBE]`. The decoder holds 4.0B parameters with its embedding table and separate head. Weights:
+  `mistralai/Voxtral-Mini-3B-2507` (~9 GB; the 2-shard set plus `tekken.json`, `preprocessor_config.json`).
+  `IK_VAL_VOXTRAL`, `IK_PARITY_VOXTRAL_TINY` / `_REAL`, `IK_SHAPES_VOXTRAL` / `IK_CONFIG_VOXTRAL`.
   **At bf16**, the backend's default, every Whisper-encoder and decoder piece matches transformers'
   bf16 run on its own input at 0.025 of the floor or less, and the logits sit 1.457e-02 from float32
   against a floor of 4.352e-03 (`testVoxtralInBFloat16MatchesTheBFloat16Reference`,
@@ -460,6 +457,12 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `testAReplyReportsWhetherItEndedItsTurnOrReachedItsLimit`, and
   `NFKMLXGraniteSpeechTests.testTheSystemTurnCarriesTodaysDateAsTheTemplateWritesIt`,
   `testThePromptIsTheChatTemplatesRendering`, `testAReplyRunsToTheCardsTwoHundredTokensAndReportsWhyItStopped`.
+  Customization: `NFKMLXVoxtral.fineTune` (`NFKMLXVoxtralTraining.swift`), the step of a community recipe,
+  Deep-unlearning/Finetune-Voxtral-ASR's `train_lora.py` at fff34515, since Mistral publishes no training code. LoRA at rank 8
+  and alpha 32 on the attention projections of the decoder and the audio encoder, scored on the transcript.
+  - `run_reference.py voxtral_loss` (`IK_PARITY_VOXTRAL_LOSS`) runs the step at a tiny random configuration.
+  - The released 3B, its weights in bfloat16, takes 3.6 s a step on an M1 Max over 392 tokens and peaks at 11.2 GB. Twenty
+    steps at 5e-4 teach it a transcript of its own, and the release with the saved adapters held beside it gives it.
 - `NFKMLXCanary` / `NFKMLXCanaryNet` / `NFKMLXCanaryBackend` (`@objc`) — **Canary-1B-v2** (NVIDIA NeMo
   `EncDecMultiTaskModel`, CC-BY-4.0), a multitask speech model that transcribes and translates, built
   from the FastConformer encoder already at parity and a new attention encoder-decoder. The acoustic

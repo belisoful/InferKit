@@ -36,7 +36,11 @@ public final class NFKMLXVoxtralBackend: NSObject, NFKInferenceBackend {
     private let stopToken: Int
 
     /// A 30-second window at 16 kHz, the fixed clip length the Whisper encoder reads.
-    private let windowSamples = 30 * 16000
+    static let windowSamples = 30 * 16000
+    /// The rate the encoder's features are taken at.
+    static let sampleRate = 16000
+    /// The language a request that names none is transcribed in.
+    static let defaultLanguage = "en"
 
     /// One generation at a time: a run moves a conversation's cache through the shared decoder.
     private let generationLock = NSLock()
@@ -45,8 +49,8 @@ public final class NFKMLXVoxtralBackend: NSObject, NFKInferenceBackend {
     /// The release directory, which names the default spill directory, or nil for a model built without one.
     private let releaseDirectoryURL: URL?
     private let modelInfoCache = NFKMLXModelInfoCache()
-    /// The model holds no adapters.
-    private var adapterStrengths: [Float] { [] }
+    /// The strengths the held adapters were loaded at, in load order; empty for a model that holds none.
+    private let adapterStrengths: [Float]
     /// The shared dense decoder.
     private var decoder: NFKMLXGraniteTextNet { holder.net.languageModel }
 
@@ -67,8 +71,9 @@ public final class NFKMLXVoxtralBackend: NSObject, NFKInferenceBackend {
     private var runBytes: Int { NFKMLXConversationBudget.runBytes(info: modelInfo, positions: 4096) }
 
     init(net: NFKMLXVoxtralNet, tokenizer: NFKMLXTekkenTokenizer, identifier: String,
-         releaseDirectoryURL: URL? = nil) {
+         releaseDirectoryURL: URL? = nil, adapterStrengths: [Float] = []) {
         self.releaseDirectoryURL = releaseDirectoryURL
+        self.adapterStrengths = adapterStrengths
         holder = NFKVoxtralBackendHolder(net: net, tokenizer: tokenizer)
         self.identifier = identifier
         stopToken = tokenizer.eosTokenId
@@ -78,8 +83,11 @@ public final class NFKMLXVoxtralBackend: NSObject, NFKInferenceBackend {
     public var isReady: Bool { true }
     public var backendIdentifier: String { identifier }
     @objc public var supportedInputKeys: Set<String> { [NFKInputAudio, NFKInputPrompt] }
+
+    /// The request parameters the backend reads, with `NFKParameterAdapterStrengths` where the model holds adapters.
     @objc public var supportedParameterKeys: Set<String> {
-        [NFKParameterMaxTokens, NFKParameterConversationKey, NFKMLXGenerationParameterKey.reusesPromptCache]
+        let keys: Set<String> = [NFKParameterMaxTokens, NFKParameterConversationKey, NFKMLXGenerationParameterKey.reusesPromptCache]
+        return adapterStrengths.isEmpty ? keys : keys.union([NFKParameterAdapterStrengths])
     }
 
     /// The result keys the backend writes. Introduced in InferKit 0.4.0.
@@ -93,6 +101,21 @@ public final class NFKMLXVoxtralBackend: NSObject, NFKInferenceBackend {
     static func tokenLimit(for request: NFKInferenceRequest) -> Int {
         let requested = (request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber)?.intValue
         return requested ?? defaultMaximumTokens
+    }
+
+    /// Voxtral's transcription request for a clip of `audioCount` embeddings, as mistral-common writes it:
+    /// `<s> [INST] [BEGIN_AUDIO] [AUDIO]×N [/INST] lang:<code> [TRANSCRIBE]`.
+    static func promptTokens(language: String, audioCount: Int, audioToken: Int, tokenizer: NFKMLXTekkenTokenizer) -> [Int] {
+        func special(_ name: String) -> Int { tokenizer.specialTokenId(name) ?? -1 }
+        return [tokenizer.bosTokenId, special("[INST]"), special("[BEGIN_AUDIO]")]
+            + Array(repeating: audioToken, count: audioCount) + [special("[/INST]")]
+            + tokenizer.encode("lang:\(language)").map(\.intValue) + [special("[TRANSCRIBE]")]
+    }
+
+    /// The log-mel features `[1, frames, mels]` of 16 kHz samples, padded with silence or cut to the 30-second window.
+    static func features(_ samples: [Float], mels: Int) -> MLXArray {
+        let window = samples.prefix(windowSamples) + [Float](repeating: 0, count: max(windowSamples - samples.count, 0))
+        return NFKMLXMel.logMel(Array(window), sampleRate: sampleRate, nMels: mels)
     }
 
     /// A run's outputs: the text, the usage, and whether the reply ended its turn or reached `limit`.
@@ -125,45 +148,40 @@ public final class NFKMLXVoxtralBackend: NSObject, NFKInferenceBackend {
 
     private func run(_ request: NFKInferenceRequest, job: NFKMLXGenerationJob? = nil) throws -> NFKInferenceResult {
         let holder = self.holder
-        let stopToken = self.stopToken, windowSamples = self.windowSamples
-        let language = (request.prompt?.isEmpty == false) ? request.prompt! : "en"
+        let stopToken = self.stopToken
+        let language = request.prompt.flatMap { $0.isEmpty ? nil : $0 } ?? Self.defaultLanguage
         let limit = Self.tokenLimit(for: request)
         try NFKMLXContextRoom.requireLimit(limit, source: identifier)
         let (samples, rate) = try NFKMLXAudioInput.mono(from: request)
-        var matched = NFKMLXAudioRate.matched(samples, from: rate, to: 16000)
-        if matched.count < windowSamples { matched += [Float](repeating: 0, count: windowSamples - matched.count) }
-        else if matched.count > windowSamples { matched = Array(matched[0 ..< windowSamples]) }
-        let mel = NFKMLXMel.logMel(matched, sampleRate: 16000, nMels: holder.net.config.audioMels)
-        let audio = holder.net.audioEmbeddings(mel)
-        let audioCount = audio.dim(0)
-
-        let tokenizer = holder.tokenizer
-        func special(_ name: String) -> Int { tokenizer.specialTokenId(name) ?? -1 }
-        var tokens = [tokenizer.bosTokenId, special("[INST]"), special("[BEGIN_AUDIO]")]
-        tokens += Array(repeating: holder.net.config.audioTokenId, count: audioCount)
-        tokens += [special("[/INST]")]
-        tokens += tokenizer.encode("lang:\(language)").map(\.intValue)
-        tokens += [special("[TRANSCRIBE]")]
-
+        let config = holder.net.config, tokenizer = holder.tokenizer
+        let mel = Self.features(NFKMLXAudioRate.matched(samples, from: rate, to: Self.sampleRate), mels: config.audioMels)
+        let strengths = try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)
         let decode: ([Int]) -> String = { ids in tokenizer.decode(ids.map { NSNumber(value: $0) }) }
-        let (produced, cached) = try generate(tokens, audio: audio, digest: NFKMLXVisionImage.digest(of: mel),
-                                              request: request, limit: limit, stop: stopToken,
-                                              onToken: NFKMLXLanguageBackend.tokenObserver(
-                                                  job, prompt: tokens, limit: limit, stops: nil, decode: decode))
-        let text = decode(produced)
-        return NFKInferenceResult(outputs: Self.outputs(
-            text: text, promptTokens: tokens.count, cached: cached, produced: produced.count, limit: limit))
+        // The held adapters, the encoder's among them, read the run's strengths as each pass builds its graph.
+        let outputs = try NFKMLXAdapterRun.$strengths.withValue(strengths) {
+            let audio = holder.net.audioEmbeddings(mel)
+            let tokens = Self.promptTokens(language: language, audioCount: audio.dim(0), audioToken: config.audioTokenId,
+                                           tokenizer: tokenizer)
+            let (produced, cached) = try generate(tokens, audio: audio, digest: NFKMLXVisionImage.digest(of: mel),
+                                                  request: request, limit: limit, stop: stopToken, strengths: strengths,
+                                                  onToken: NFKMLXLanguageBackend.tokenObserver(
+                                                      job, prompt: tokens, limit: limit, stops: nil, decode: decode))
+            return Self.outputs(text: decode(produced), promptTokens: tokens.count, cached: cached,
+                                produced: produced.count, limit: limit)
+        }
+        return NFKInferenceResult(outputs: outputs)
     }
 
     /// Generation through the conversation the request names or its prompt continues, under the generation lock.
     private func generate(_ tokens: [Int], audio: MLXArray, digest: UInt64, request: NFKInferenceRequest, limit: Int,
-                          stop: Int, onToken: ((Int) -> Bool)?) throws -> (produced: [Int], cached: Int) {
+                          stop: Int, strengths: [Float]?,
+                          onToken: ((Int) -> Bool)?) throws -> (produced: [Int], cached: Int) {
         generationLock.lock(); defer { generationLock.unlock() }
         try NFKMLXRunScope.verify()
         conversations.resolveSpill(release: releaseDirectoryURL, identifier: identifier) { modelInfo }
         return try NFKMLXAudioConversation.run(decoder: decoder, tokens: tokens, audio: audio, audioToken: holder.net.config.audioTokenId,
                                                digest: digest, conversations: conversations, request: request,
-                                               limit: limit, stop: stop, onToken: onToken) {
+                                               limit: limit, stop: stop, adapterStrengths: strengths, onToken: onToken) {
             NFKMLXConversationBudget.afforded(info: modelInfo, runBytes: runBytes)
         }
     }
@@ -271,15 +289,42 @@ public extension NFKMLXVoxtral {
     /// Builds a Voxtral transcription backend from a released directory, reading its `config.json`,
     /// weights, and `tekken.json`. Run inference off the render thread; the prompt prefills the decoder's cache
     /// and each new token runs alone.
-    static func backend(directoryURL: URL,
-                        precision: NFKMLXWeightPrecision = .checkpoint) throws -> any NFKInferenceBackend {
+    ///
+    /// @discussion `adapters` names LoRA files to hold beside the encoder's, the projector's, and the decoder's
+    /// linear layers, each at its strength, unmerged; the release's weights stay as published.
+    /// ``saveAdapters(of:toDirectoryURL:baseModel:)`` writes such a file, and PEFT's own under transformers' names
+    /// for the model reads the same. A request scales them with `NFKParameterAdapterStrengths`.
+    static func backend(directoryURL: URL, precision: NFKMLXWeightPrecision = .checkpoint,
+                        adapters: [(url: URL, strength: Float)] = []) throws -> any NFKInferenceBackend {
         guard let tokenizer = NFKMLXTekkenTokenizer(tekkenURL: directoryURL.appendingPathComponent("tekken.json")) else {
             throw NFKMLXError.unsupportedConfiguration("the Voxtral release has no readable tekken.json")
         }
         let net = try net(fromDirectory: directoryURL)
         try loadWeights(into: net, fromDirectory: directoryURL, precision: precision)
+        let strengths = try hold(adapters, in: net)
         return NFKMLXVoxtralBackend(net: net, tokenizer: tokenizer, identifier: voxtralModelName,
-                                    releaseDirectoryURL: directoryURL)
+                                    releaseDirectoryURL: directoryURL, adapterStrengths: strengths)
+    }
+
+    /// Holds LoRA files beside `net`'s layers and returns their strengths. A `.float32` load keeps the decoder's
+    /// projections in the release's bfloat16 and computes in the embedding table's float32, so the table names the
+    /// type the adapters are held at.
+    @discardableResult
+    internal static func hold(_ adapters: [(url: URL, strength: Float)], in net: NFKMLXVoxtralNet) throws -> [Float] {
+        try NFKMLXDecoderAdapters.hold(adapters, in: net, modulePath: adapterModulePath,
+                                       type: net.languageModel.model.embedTokens.weight.dtype)
+    }
+
+    /// The network's module path of a layer an adapter names, read through ``NFKMLXDecoderAdapters/layerPath(_:)``.
+    /// transformers 4 names the encoder, the projector, and the decoder from the model itself, as the release does;
+    /// transformers 5 puts them under `model.`.
+    internal static func adapterModulePath(_ path: String) -> String? {
+        if path == "lm_head" || path.hasPrefix("model.layers.") {
+            return "language_model." + path
+        }
+        let parts = ["audio_tower.", "multi_modal_projector.", "language_model."]
+        let bare = path.hasPrefix("model.") ? String(path.dropFirst("model.".count)) : path
+        return parts.contains { bare.hasPrefix($0) } ? remap(bare) : nil
     }
 
     /// The Objective-C entry: builds a Voxtral transcription backend from a release directory.

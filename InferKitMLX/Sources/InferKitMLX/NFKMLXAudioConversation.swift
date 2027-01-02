@@ -20,26 +20,35 @@ enum NFKMLXAudioConversation {
     /// continues nothing past its first position. The cache rolls back to what it shares with that key; the rest
     /// of the prompt prefills with the clip's frames from the first position it holds, and each new token then
     /// runs alone. `onToken` sees each token, and answering false ends the run. A run that fails or is
-    /// cancelled discards the conversation. Runs under the backend's generation lock. Answers the
-    /// tokens produced and how many prompt positions the cache already held.
+    /// cancelled discards the conversation. `adapterStrengths` are the run's strengths where the model holds
+    /// adapters: a cache computed at others starts over, and none spills to disk. Runs under the backend's
+    /// generation lock. Answers the tokens produced and how many prompt positions the cache already held.
     static func run(decoder: NFKMLXGraniteTextNet, tokens: [Int], audio: MLXArray, audioToken: Int, digest: UInt64,
                     conversations: NFKMLXConversationKeeper<NFKMLXPromptCache>, request: NFKInferenceRequest,
-                    limit: Int, stop: Int, onToken: ((Int) -> Bool)? = nil,
+                    limit: Int, stop: Int, adapterStrengths: [Float]? = nil, onToken: ((Int) -> Bool)? = nil,
                     afforded: () -> Int) throws -> (produced: [Int], cached: Int) {
         let key = try NFKMLXVisionChat.mediaKey(inputIds: tokens, isMedia: { $0 == audioToken },
                                                 media: [(digest, tokens.filter { $0 == audioToken }.count)])
         let layerCount = decoder.config.layerCount
         let (name, state) = conversations.conversation(
             named: NFKMLXConversation.name(of: request), reuses: NFKMLXConversation.reuses(request), prompt: key,
-            signature: NFKMLXHybridConversation.optionsSignature(window: nil, quantization: nil, adapterStrengths: nil),
-            usable: { $0.layerCount == layerCount && $0.window == nil && $0.quantization == nil },
-            make: { NFKMLXPromptCache(layerCount: layerCount) },
+            signature: NFKMLXHybridConversation.optionsSignature(window: nil, quantization: nil,
+                                                               adapterStrengths: adapterStrengths),
+            usable: {
+                $0.layerCount == layerCount && $0.window == nil && $0.quantization == nil
+                    && $0.adapterStrengths == adapterStrengths
+            },
+            make: {
+                let made = NFKMLXPromptCache(layerCount: layerCount)
+                made.adapterStrengths = adapterStrengths
+                return made
+            },
             read: { url, record in
                 let restored = try NFKMLXPromptCache.load(from: url)
                 return restored.tokens == record.tokens && restored.layerCount == layerCount ? restored : nil
             })
         var failed = true
-        defer { conversations.finish(name, failed: failed, afforded: afforded(), spills: true) }
+        defer { conversations.finish(name, failed: failed, afforded: afforded(), spills: adapterStrengths == nil) }
 
         let start = state.align(to: key)
         let fresh = Array(tokens[start...])
