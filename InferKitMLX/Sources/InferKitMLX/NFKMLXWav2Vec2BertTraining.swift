@@ -102,7 +102,6 @@ extension NFKMLXWav2Vec2Bert {
         var configuration = release
         configuration.addsAdapter = true
         configuration.vocabularySize = vocabulary.count
-        configuration.maskTimeProbability = 0
         let net = NFKMLXWav2Vec2BertNet(configuration)
         let fresh = release.addsAdapter ? ["lm_head."] : ["adapter.", "lm_head."]
         net.initializeAsReference(prefixes: fresh)
@@ -119,8 +118,8 @@ extension NFKMLXWav2Vec2Bert {
     ///     (``NFKMLXWav2Vec2Tokenizer/labels(for:)``).
     ///   - trainable: every parameter (the reference), the adapter and head, or the head alone.
     ///   - objective: the CTC loss, reduced by mean as the recipe sets it.
-    ///   - timeMasking: whether SpecAugment masks frames at the network's `mask_time_prob`; the recipe sets
-    ///     it to zero, so it is off.
+    ///   - timeMasking: whether SpecAugment masks frames at the release's `mask_time_prob`. The recipe masks
+    ///     none, so it is off.
     ///   - optimizer: the update rule. Nil uses the `Trainer`'s `torch.optim.AdamW` (bias-corrected, betas
     ///     0.9 and 0.999, epsilon 1e-8, no weight decay) at `learningRate`.
     ///   - learningRate: the recipe's peak rate.

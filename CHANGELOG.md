@@ -713,6 +713,8 @@ Runtime:
   - A float16 run's loss scale.
 - A run that averages its weights refuses a state file written without the average, and says so. Turn averaging off to
   continue from such a file.
+- `timeMasking: true` masks frames in a W2V-BERT network built for a new vocabulary. The network's `mask_time_prob` was set
+  to zero, so the option did nothing there. A network saved after training now records the release's value.
 
 #### Chatterbox fine-tunes on your own recordings
 

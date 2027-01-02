@@ -647,7 +647,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   characters, both initialized as `_init_weights` does; `fineTune` trains every parameter under the CTC
   loss over the adapter's real frames, with the Trainer's AdamW at 5e-5, no weight decay, a 500-step
   linear warm-up then a linear decay (`NFKMLXLearningRateSchedule.linearWithWarmup`), and clipping at 1.0;
-  `save(_:tokenizer:toDirectoryURL:)` writes a directory the factory loads. The recipe's own settings leave
+  `save(_:tokenizer:toDirectoryURL:)` writes a directory the factory loads. The recipe masks no frames; `timeMasking: true`
+  masks them at the release's `mask_time_prob`, which the network keeps. The recipe's own settings leave
   `conformer_conv_dropout` and `final_dropout` at the release's 0.1, and it trains in fp16 over batches of
   16 with two accumulation steps. Each is off by default: `NFKMLXWav2Vec2BertNet.dropout`,
   `precision: .float16`, and `accumulationSteps: NFKMLXWav2Vec2Bert.referenceAccumulationSteps`. Measured
