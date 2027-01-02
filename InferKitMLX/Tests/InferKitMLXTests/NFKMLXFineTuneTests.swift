@@ -75,7 +75,7 @@ final class NFKMLXFineTuneTests: XCTestCase {
         }
     }
 
-    private func train(_ net: DroppingHead, checkpoint: NFKMLXTrainingCheckpoint?,
+    private func train(_ net: DroppingHead, seed: UInt64? = 11, checkpoint: NFKMLXTrainingCheckpoint?,
                        observer: NFKMLXTrainer.Observer?) throws -> [Float] {
         try NFKMLXFineTune.run(
             net, freezing: {}, optimizer: nil,
@@ -83,7 +83,7 @@ final class NFKMLXFineTuneTests: XCTestCase {
             referenceSchedule: { .constant }, steps: 4,
             arrays: { step in [MLXArray((0 ..< 32).map { Float($0 + step) / 32 }, [8, 4])] },
             loss: { net, arrays in (net(arrays[0]) - arrays[0]).square().mean() },
-            clipGradientNorm: nil, checkpoint: checkpoint, seed: 11, observer: observer)
+            clipGradientNorm: nil, checkpoint: checkpoint, seed: seed, observer: observer)
     }
 
     private func droppingHead() -> DroppingHead {
@@ -95,7 +95,41 @@ final class NFKMLXFineTuneTests: XCTestCase {
 
     func testASeededRunResumedFromItsFilesContinuesItsDropoutMasks() throws {
         try requireMLXRuntime()
-        try assertAResumedRunContinuesTheDraws("dropout", network: droppingHead, train: train)
+        try assertAResumedRunContinuesTheDraws("dropout", network: droppingHead) {
+            try train($0, checkpoint: $1, observer: $2)
+        }
+    }
+
+    /// The masks come from MLX's global state, which building the network seeds again.
+    func testAnUnseededRunResumedFromItsFilesContinuesItsDropoutMasks() throws {
+        try requireMLXRuntime()
+        try assertAResumedRunContinuesTheDraws("unseeded dropout", network: droppingHead) {
+            try train($0, seed: nil, checkpoint: $1, observer: $2)
+        }
+    }
+
+    /// A file from before the global state was recorded resumes as it did then: at the stopped weights, with other masks.
+    func testAnUnseededRunsFileWithoutTheRandomStateResumesWithOtherMasks() throws {
+        try requireMLXRuntime()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("unseeded-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let state = directory.appendingPathComponent("optimizer.safetensors")
+        let checkpoint = NFKMLXTrainingCheckpoint(url: directory.appendingPathComponent("weights.safetensors"), everySteps: 1,
+                                                  optimizerStateURL: state, resumes: true)
+        let losses = try train(droppingHead(), seed: nil, checkpoint: nil, observer: nil)
+        let first = try train(droppingHead(), seed: nil, checkpoint: checkpoint) { $0.index < 1 }
+        XCTAssertEqual(first, Array(losses.prefix(2)))
+
+        var (arrays, metadata) = try loadArraysAndMetadata(url: state)
+        eval(Array(arrays.values))
+        XCTAssertNotNil(arrays.removeValue(forKey: NFKMLXOptimizerState.randomStateKey), "an unseeded run records the global state")
+        try MLX.save(arrays: arrays, metadata: metadata, url: state)
+
+        let rest = try train(droppingHead(), seed: nil, checkpoint: checkpoint, observer: nil)
+        XCTAssertEqual(rest.count, 2)
+        XCTAssertTrue(rest.allSatisfy(\.isFinite))
+        XCTAssertNotEqual(rest, Array(losses.suffix(2)), "the resumed half repeats the first masks")
     }
 
     /// The state is optional in the file, so one written without it resumes the weights and the optimizer.

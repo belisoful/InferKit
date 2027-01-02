@@ -20,14 +20,16 @@ struct NFKMLXTrainingRestoreProbe<Net: Module>: NFKMLXTrainingRunner {
     /// A network whose weights differ from the checkpoint's.
     let network: @Sendable () throws -> Net
     let optimizer: @Sendable (Net) -> Optimizer
-    /// Whether the recipe's checkpoints hold the state its steps draw from.
+    /// Whether the recipe's steps draw from a seeded state of their own. Its checkpoints hold MLX's global state otherwise.
     let drawsRandomNumbers: Bool
 
     func run(_ run: NFKMLXTrainingRun) throws {
         let net = try run.load { try network() }
         try run.train(net, save: { try NFKMLXWeights.save($0, to: $1) }, body: { checkpoint, _ in
             var checkpoint = checkpoint
-            checkpoint.randomState = drawsRandomNumbers ? MLXRandom.RandomState(seed: 12345) : nil
+            if drawsRandomNumbers {
+                checkpoint.randomState = MLXRandom.RandomState(seed: 12345)
+            }
             let optimizer = self.optimizer(net)
             let completed = try checkpoint.resume(net, optimizer: optimizer)
             try checkpoint.write(net, optimizer: optimizer, completedSteps: completed)

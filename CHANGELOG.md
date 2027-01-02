@@ -709,6 +709,8 @@ Runtime:
     restarted from the starting weights before.
   - The seeded augmentations and time masks of AdaIN, the denoiser, NAFNet, Demucs, HT-Demucs, wav2vec 2.0, and W2V-BERT.
     A resumed run repeated the first steps' draws before.
+  - The random state of a run without a seed, so its dropout masks and other unkeyed draws continue: HT-Demucs's dropout and
+    RT-DETR's denoising noise among them. Resuming such a run sets MLX's global random state for the process.
   - Which heads a Robust Video Matting run has trained, and the copy a MODNet adaptation stays near.
   - A float16 run's loss scale.
 - A run that averages its weights refuses a state file written without the average, and says so. Turn averaging off to

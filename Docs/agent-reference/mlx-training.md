@@ -639,10 +639,15 @@ counts below are the ledger's, over its 191 rows.
     the same checkpoint with `resumes` continues at the next update, with the schedule, the batches,
     and the observer's indices where they would have been (`testARunResumedWithItsOptimizerStateMatchesTheUninterruptedRun`).
     A weights-only checkpoint restarts Adam's moments at zero, which makes the first resumed updates
-    several times too large. The state file also holds the random state of a run seeded through
-    `NFKMLXFineTune.run(seed:)`, so dropout masks continue
-    (`testASeededRunResumedFromItsFilesContinuesItsDropoutMasks`). A recipe that passes no `seed:` draws
-    from MLX's global state, and neither this form nor the engine can resume it exactly.
+    several times too large. The state file also holds the random state the run draws from, so dropout masks continue: a
+    run's own state when it is seeded through `NFKMLXFineTune.run(seed:)`, and MLX's global state otherwise
+    (`testASeededRunResumedFromItsFilesContinuesItsDropoutMasks`, `testAnUnseededRunResumedFromItsFilesContinuesItsDropoutMasks`).
+    Resuming an unseeded run therefore sets the global state for the whole process, and a draw made elsewhere follows it.
+    A file without the state resumes with whatever masks the process draws. A caller that wraps an unseeded run in
+    its own `withRandomState` keeps that state itself; the file holds the global one.
+    A loss that adds terms held in a dictionary sorts them first. Swift orders a dictionary by its storage's address, so the
+    same terms add in another order in the next step or process, and the total's last bits follow
+    (`NFKMLXRTDetrObjective.loss`).
     What a recipe keeps between steps in its own closures is an `NFKMLXCarriedState`, passed to the internal
     `NFKMLXFineTune.run(_:carrying:)`: a name, the arrays to write, and how to read them back. The trainer
     writes each under `inferkit.carried/<name>/` in the state file and restores it before the first step. Carried

@@ -177,12 +177,14 @@ public struct NFKMLXRTDetrObjective: Sendable {
         return result
     }
 
-    /// The total of `losses(…)`, the value a fine-tune step differentiates.
+    /// The total of `losses(…)`, the value a fine-tune step differentiates. The terms add in their names' order, since a
+    /// dictionary's own order varies and the total's last bits follow it.
     public func loss(final: NFKMLXRTDetrPredictions, auxiliary: [NFKMLXRTDetrPredictions] = [],
                      denoising: [NFKMLXRTDetrPredictions] = [], denoisingPositives: [[Int]] = [],
                      denoisingGroups: Int = 0, targets: [NFKMLXRTDetrTarget]) -> MLXArray {
         losses(final: final, auxiliary: auxiliary, denoising: denoising, denoisingPositives: denoisingPositives,
-               denoisingGroups: denoisingGroups, targets: targets).values.reduce(MLXArray(Float(0)), +)
+               denoisingGroups: denoisingGroups, targets: targets)
+            .sorted { $0.key < $1.key }.reduce(MLXArray(Float(0))) { $0 + $1.value }
     }
 }
 

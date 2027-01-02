@@ -142,7 +142,9 @@ public enum NFKMLXFineTune {
     ) throws -> [Float] {
         let randomState = seed.map { MLXRandom.RandomState(seed: $0) }
         var checkpoint = checkpoint
-        checkpoint?.randomState = randomState
+        if let randomState {
+            checkpoint?.randomState = randomState
+        }
         func sequence() throws -> [Float] {
             try freezing()
             // A caller's optimizer with no schedule runs untouched: the trainer then never asks it for a

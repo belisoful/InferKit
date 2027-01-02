@@ -193,7 +193,8 @@ final class NFKMLXHTDemucsTrainingTests: XCTestCase {
         if let stemURL = vocals.fileURL { try? FileManager.default.removeItem(at: stemURL) }
     }
 
-    /// On the CPU, whose steps repeat exactly.
+    /// On the CPU, whose steps repeat exactly. The recipe takes no seed for its transformer's dropout, whose masks MLX's
+    /// global state draws and the layer scale all but hides from the loss.
     func testAResumedRunContinuesItsAugmentation() throws {
         try requireMLXRuntime()
         let batch = NFKMLXDemucsTrainingTests.stems(batch: 4, length: 4096 + 64)

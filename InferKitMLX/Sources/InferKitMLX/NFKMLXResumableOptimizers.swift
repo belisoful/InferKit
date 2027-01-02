@@ -97,10 +97,12 @@ enum NFKMLXOptimizerState {
     }
 
     /// Continues `randomState` from a stored state. Either is nil for a run or a file without one.
+    ///
+    /// @discussion A state is a key, the two halves of the 64-bit seed that makes it. Seeding takes the state's lock, which
+    /// MLX's global state needs: another thread may draw from it.
     static func restore(_ stored: MLXArray?, into randomState: MLXRandom.RandomState?) {
-        if let stored, let randomState {
-            randomState.innerState().first?._updateInternal(stored)
-        }
+        guard let halves = stored?.asArray(UInt32.self), halves.count == 2 else { return }
+        randomState?.seed(UInt64(halves[0]) << 32 | UInt64(halves[1]))
     }
 
     static let completedStepsKey = "inferkit.completed_steps"

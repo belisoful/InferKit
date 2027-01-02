@@ -122,8 +122,8 @@ public struct NFKMLXGradientAccumulation: Sendable {
 ///   exist and continues at the next update, with the schedule, the batches, and the observer's step
 ///   indices where they would have been. The returned losses cover the resumed updates. The optimizer
 ///   must be a recipe's reference optimizer or an ``NFKMLXResumableOptimizer``.
-/// - The same file records the state a run seeded through ``NFKMLXFineTune`` draws from, so a resumed run
-///   continues its dropout masks. A run without a seed draws from MLX's global state, which no file records.
+/// - The same file records the random state the run draws from, so a resumed run continues its dropout masks: the state
+///   of a run seeded through ``NFKMLXFineTune``, and otherwise MLX's global state, which resuming sets for the process.
 /// - It also records what a recipe carries from step to step: its average of the weights, its seeded
 ///   augmentations, and a float16 run's loss scale. A resumed run ends where the uninterrupted one would.
 ///
@@ -157,8 +157,8 @@ public struct NFKMLXTrainingCheckpoint: Sendable {
 
     private(set) var hooks: Hooks?
 
-    /// The state a seeded run draws from, which a checkpoint that resumes saves and restores.
-    var randomState: MLXRandom.RandomState?
+    /// The state the run draws from, which a checkpoint that resumes saves and restores: a seeded run's own, or MLX's global one.
+    var randomState = MLXRandom.globalState
 
     /// A checkpoint whose reads and writes are the engine's own.
     init(directory: URL, everySteps: Int, hooks: Hooks) {

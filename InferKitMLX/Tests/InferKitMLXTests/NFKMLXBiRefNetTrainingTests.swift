@@ -463,9 +463,10 @@ final class NFKMLXBiRefNetTrainingTests: XCTestCase {
         eval(example.plate, example.matte)
         let passes = (0 ..< 4).map { NFKMLXBiRefNet.closingPass(of: $0, steps: 4, closingPasses: 3, stepsPerPass: 1) }
         XCTAssertEqual(passes, [0, 1, 2, 3])
+        let narrow = NFKMLXBiRefNetConfiguration(embedDimensions: 8, depths: [1, 1, 1, 1], heads: [1, 1, 2, 2], windowSize: 4)
         try Device.withDefaultDevice(.cpu) {
             try assertAResumedRunContinuesTheDraws("birefnet", network: {
-                seededNetwork { NFKMLXBiRefNetModel(configuration: tiny) }
+                seededNetwork { NFKMLXBiRefNetModel(configuration: narrow) }
             }) { net, checkpoint, observer in
                 try NFKMLXBiRefNet.fineTune(net, examples: { _ in [example, example] }, trainable: .everything, steps: 4,
                                             closingPasses: 3, stepsPerPass: 1, checkpoint: checkpoint, seed: 5, observer: observer)
