@@ -280,7 +280,7 @@ The causes and their fixes:
    -skipPackagePluginValidation` throughout):
 
    ```
-   xcodebuild test -scheme InferKitMLXTests        …    # 5346 — the model and API suite
+   xcodebuild test -scheme InferKitMLXTests        …    # 5347 — the model and API suite
    xcodebuild test -scheme InferKitMLXExamples     …    #  224 — the Swift documented snippets
    xcodebuild test -scheme InferKitMLXObjCExamples …    #   112 — the Objective-C ones
    ```
