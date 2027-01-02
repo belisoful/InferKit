@@ -690,6 +690,14 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### BasicVSR learns your own clips
+
+- `NFKMLXVideoSR.fineTune` trains the clip upscaler at its authors' objective: the Charbonnier loss over every frame, Adam, the
+  flow network at an eighth of the rate, and a cosine schedule. A run recomputes each step's activations to save memory.
+- `NFKMLXVideoSR.trainingExample(frames:smallFrames:patchSize:seed:)` cuts the same patch from consecutive frames, reduced with
+  the references' bicubic or paired with a small clip of your own.
+- Objective-C trains from clips through `fineTuneWithWeightsURL:clips:smallClips:options:outputURL:error:`.
+
 #### SPAR3D reconstructs a textured object through a point cloud
 
 - `NFKMLXSPAR3D` (`spar3d`) reconstructs an object with a PBR material from one image in two steps: a

@@ -522,6 +522,9 @@ The figures have three limits:
 - ``NFKMLXFlowField``
 - ``NFKMLXFlowTrainingExample``
 - ``NFKMLXVideoSR``
+- ``NFKMLXVideoSRNet``
+- ``NFKMLXVideoSRTrainable``
+- ``NFKMLXVideoSRFineTuneOptions``
 - ``NFKMLXVJEPA2``
 - ``NFKMLXVJEPA2Configuration``
 - ``NFKMLXVJEPA2Backend``

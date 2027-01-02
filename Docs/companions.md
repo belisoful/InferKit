@@ -651,8 +651,9 @@ models.
   (spatial detail + context)
   network with attention refinement and feature fusion, emitting a grayscale class-label map. Both train on
   your own classes with `fineTune`, at measured parity with their author's loss.
-- **`NFKMLXVideoSR`** — real recurrent video super-resolution: a ConvGRU propagates a hidden state
-  along the clip; single frame through the module backend, or a sequence via `upscaleSequence`.
+- **`NFKMLXVideoSR`** — BasicVSR video super-resolution: features propagate backward and forward through the clip along
+  optical flow, and every frame comes back ×4. One frame through `backend(weightsURL:)`, a clip through `clipBackend(weightsURL:)`.
+  `fineTune` trains it on your own clips at its authors' objective, measured at parity.
 - **`NFKMLXVJEPA2`** — V-JEPA 2 (Meta, MIT), a self-supervised video encoder: a video (`NFKInputVideo`)
   or an image (`NFKInputImage`) becomes a mean-pooled feature embedding under `NFKOutputEmbedding`, for
   retrieval or as a video encoder for a vision-language model, and a classification release also ranks
@@ -1296,7 +1297,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred nine models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred ten models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

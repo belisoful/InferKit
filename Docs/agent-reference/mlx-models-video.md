@@ -213,6 +213,28 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   clip's 30 flows in one lazy graph end in Metal's "Invalid Resource" under the standing 256 MiB cache cap
   (`mlx-runtime-gotchas.md`). A 1024² frame peaks 6.43 GB and the 16-frame 720p clip 9.22 GB above the
   weights.
+  Training: `NFKMLXVideoSRTraining.swift` follows open-mmlab/mmagic at 0a560bb (`configs/basicvsr/basicvsr_2xb4_reds4.py`).
+  The loss is `CharbonnierLoss` (epsilon 1e-12) over every frame. Adam runs at 2e-4 with betas 0.9/0.99, the flow network at an
+  eighth of it, and a cosine falls to 1e-7. One multiplier scales both groups here, so the flow network ends at an eighth of
+  mmengine's floor. The reference freezes the flow network for its first 5,000 of 300,000 updates because the propagation
+  branches start untrained; `NFKMLXVideoSRTrainable.propagation` is that stage, and the release starts at `everything`. The
+  flow network's `mean` and `std` are buffers in the reference and stay frozen. The backward pass recomputes each flow, each
+  propagation step, and each frame's reconstruction. `NFKVSRTail` holds the reconstruction's modules so its recompute
+  carries only their gradients. The crop and the bicubic reduction are the image upscalers'
+  (`NFKMLXSuperResolutionData`); one seed cuts every frame of a clip at one place.
+  Measured on the released weights against the reference's own step (`basicvsr_loss`), two clips of four 48-pixel frames:
+  in float64 the loss is 0.21249245 on both sides, and the 164 recorded gradients (those of at most 5,000 values) are equal
+  at float32's resolution; the norm of every other parameter's gradient is within 1e-4. In float32 the enlarged clips'
+  cosine is 0.999999999999, the gradient cosine floor 0.999989, and the farthest gradient 4.72e-3 from the reference's float64
+  one, where the reference's own float32 lies up to 8.59e-3 from it. The float64 step is the proof here, because the
+  reference is not steady in float32: about 150 of a step's 126 million activations fall on the other side of zero, and on
+  another clip, with white noise as the target, holding them in place drops its farthest gradient from 7.71e-3 to
+  4.73e-5. Of the 24 clip and target pairs compared, the
+  steadiest moves by 9.07e-3 in the worst of seven float32 steps. A sample that crosses a pixel or the border moves a gradient
+  by up to 0.1, so the record's clip keeps every sample 1.4e-5 pixels or more from one.
+  A run on the release teaches it a degradation of its own, a copy at half the brightness: 60 steps over three-frame
+  examples with 32-pixel patches at 5e-4 bring the loss below half of its first value, and the saved network restores the
+  brightness of a clip.
 - `NFKMLXWanAnimate` — the Wan 2.2 Animate 2 denoising transformer
   (`Wan-AI/Wan2.2-Animate-2-14B`, Apache-2.0), which drives a reference character image with the
   motion of a driving video. The block is the Wan adaLN block this package already ports — a

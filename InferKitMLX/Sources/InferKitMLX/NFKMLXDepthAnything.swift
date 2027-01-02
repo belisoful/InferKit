@@ -420,13 +420,21 @@ enum NFKMLXResample {
             }
             return (MLXArray(lo), MLXArray(hi), frac)
         }
+        // A float64 map is weighed in float64, as torch weighs one.
+        func weights(_ frac: [Float], _ outSize: Int, _ lo: MLXArray, _ inSize: Int) -> MLXArray {
+            guard x.dtype == .float64 else { return MLXArray(frac) }
+            let scale = Double(inSize) / Double(outSize)
+            return stacked((0 ..< outSize).map { index in
+                MLXArray(float64: min(max((Double(index) + 0.5) * scale - 0.5, 0), Double(inSize - 1)))
+            }) - lo
+        }
         let (y0, y1, yf) = axis(height, h)
         let (x0, x1, xf) = axis(width, w)
         let rows0 = x[0..., y0], rows1 = x[0..., y1]
         let c00 = rows0[0..., 0..., x0], c01 = rows0[0..., 0..., x1]
         let c10 = rows1[0..., 0..., x0], c11 = rows1[0..., 0..., x1]
-        let wy = MLXArray(yf).reshaped([1, height, 1, 1])
-        let wx = MLXArray(xf).reshaped([1, 1, width, 1])
+        let wy = weights(yf, height, y0, h).reshaped([1, height, 1, 1])
+        let wx = weights(xf, width, x0, w).reshaped([1, 1, width, 1])
         let top = c00 * (1 - wx) + c01 * wx
         let bottom = c10 * (1 - wx) + c11 * wx
         return (top * (1 - wy) + bottom * wy).reshaped([n, height, width, c])

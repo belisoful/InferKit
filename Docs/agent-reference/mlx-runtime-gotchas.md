@@ -542,6 +542,10 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
   differed. On voxels four apart, with no occupied neighbor at either resolution, 0 of 84 differed between two
   plain backwards, two recomputed ones, and the two kinds. A test that holds two backwards bit-equal places
   its sparse inputs so no scatter collides (`testRecomputingTheLatentFlowsBlocksKeepsItsLossAndGradients`).
+  An optical-flow warp and an interpolating resize collide the same way: 306 of 316 BasicVSR gradients
+  differ in every repeated step, by up to 3.3e-5 of a tensor's norm on seven 64-pixel frames. The scatter runs
+  on its gather's stream, so with those `take` calls given `stream: .cpu` all 18 repeats equal the first step
+  bit for bit, the convolutions still on the GPU (2026-12-26).
 - **A seed fixes the weights; it does not fix the gradients.** `NFKMLXRandom.seed` makes a net's
   initialization exactly reproducible, and a test that reads a training loss looks deterministic
   because of it. It is not. Measured 2026-09-19 on an M1 Max (macOS 26.6.2, Xcode 27), seeding

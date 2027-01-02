@@ -1571,6 +1571,33 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertEqual(try NFKMLXSwinIR.network(weightsURL: tuned, configuration: configuration).configuration.scale, 2)
     }
 
+    // Docs/examples.md: Fine-tuning a video upscaler
+    func testExampleFineTuningAVideoUpscaler() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        let tuned = FileManager.default.temporaryDirectory
+            .appendingPathComponent("video-upscaler-\(UUID().uuidString).safetensors")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+
+        // A real run loads the release and reads 15 frames of 64-pixel patches; a one-block network on three frames of
+        // 8-pixel patches stands in.
+        let originalFrames = (0 ..< 4).map { Self.gray(64, level: UInt8(60 + 10 * $0)) }
+        let streamFrames = (0 ..< 4).map { Self.gray(16, level: UInt8(50 + 10 * $0)) }
+        let configuration = NFKMLXVideoSRConfiguration(midChannels: 8, blocks: 1, spynetLevels: 2, hrChannels: 8)
+        let net = try NFKMLXVideoSR.network(weightsURL: nil, configuration: configuration)
+        let history = try NFKMLXVideoSR.fineTune(net, examples: { step in
+            let start = step % (originalFrames.count - 2)
+            let pair = try NFKMLXVideoSR.trainingExample(frames: Array(originalFrames[start ..< start + 3]),
+                                                         smallFrames: Array(streamFrames[start ..< start + 3]),
+                                                         patchSize: 8, seed: UInt64(step))
+            return (pair.small.expandedDimensions(axis: 0), pair.large.expandedDimensions(axis: 0))
+        }, learningRate: 5e-5, steps: 2)
+        XCTAssertEqual(history.count, 2)
+
+        try NFKMLXWeights.save(net, to: tuned)
+        XCTAssertEqual(try NFKMLXVideoSR.network(weightsURL: tuned, configuration: configuration).configuration.blocks, 1)
+    }
+
     // Docs/examples.md: Fine-tuning NAFNet
     func testExampleFineTuningNAFNet() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

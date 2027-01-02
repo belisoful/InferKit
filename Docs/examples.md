@@ -6826,6 +6826,43 @@ id<NFKInferenceBackend> upscaler = [NFKMLXHAT backendWithVariant:NFKMLXHATVarian
 - The real-world releases also trained against a discriminator, which this recipe does not run. Fine-tuning one trades some of
   its invented texture for accuracy.
 
+### Fine-tuning a video upscaler
+
+BasicVSR reads a whole clip, so it learns from consecutive frames. An example is the same patch of each frame, and the small
+clip comes from the originals or from a rendition of your own:
+
+```swift
+let net = try NFKMLXVideoSR.network(weightsURL: releasedWeights)
+try NFKMLXVideoSR.fineTune(net, examples: { step in
+    let start = step % (originalFrames.count - 14)
+    let pair = try NFKMLXVideoSR.trainingExample(frames: Array(originalFrames[start ..< start + 15]),
+                                                 smallFrames: Array(streamFrames[start ..< start + 15]),
+                                                 seed: UInt64(step))
+    return (pair.small.expandedDimensions(axis: 0), pair.large.expandedDimensions(axis: 0))
+}, learningRate: 5e-5, steps: 1000)
+try NFKMLXWeights.save(net, to: tuned)
+let upscaler = try NFKMLXVideoSR.clipBackend(weightsURL: tuned)
+```
+
+From Objective-C, one call reads the clips, trains, and writes the file:
+
+<!-- objc-check: given NSURL *videoUpscalerWeights; NSURL *tunedVideoUpscaler; NSArray<NFKVideoAsset *> *masters; NSArray<NFKVideoAsset *> *streams; -->
+```objc
+NFKMLXVideoSRFineTuneOptions *options = [[NFKMLXVideoSRFineTuneOptions alloc] init];
+options.steps = 1000;
+options.learningRate = 5e-5;
+NSArray<NSNumber *> *losses = [NFKMLXVideoSR fineTuneWithWeightsURL:videoUpscalerWeights
+                                                              clips:masters
+                                                         smallClips:streams
+                                                            options:options
+                                                          outputURL:tunedVideoUpscaler
+                                                              error:&error];
+id<NFKInferenceBackend> upscaler = [NFKMLXVideoSR clipBackendWithWeightsURL:tunedVideoUpscaler error:&error];
+```
+
+- The default rate, 2e-4, is the one the release trained at from scratch. A lower one keeps more of what it knows.
+- Memory grows with the frames in an example. Fewer frames or a smaller patch fit a smaller machine.
+
 ### Fine-tuning NAFNet
 
 NAFNet fine-tunes on pairs of degraded and clean images as its option files train it. Each step takes both

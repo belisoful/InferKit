@@ -81,6 +81,20 @@ final class NFKMLXVideoSRTests: XCTestCase {
         XCTAssertEqual(lastBorder, image[0, 0, 5].asArray(Float.self))
     }
 
+    func testTheWarpTeachesTheFlow() throws {
+        try requireMLXRuntime()
+        // On a ramp rising by 2 a column and 5 a row, moving a sample by one pixel moves its value by that slope.
+        let columns = MLXArray(0 ..< 8).asType(.float32).reshaped([1, 1, 8, 1])
+        let rows = MLXArray(0 ..< 6).asType(.float32).reshaped([1, 6, 1, 1])
+        let ramp = 2 * columns + 5 * rows, flow = MLXArray.full([1, 6, 8, 2], values: MLXArray(Float(0.25)))
+        for zeroOutside in [true, false] {
+            let slope = grad { NFKMLXVideoSRNet.flowWarp(ramp, flow: $0, zeroOutside: zeroOutside).sum() }(flow)
+            let interior = slope[0, 0 ..< 5, 0 ..< 7]
+            XCTAssertLessThan(abs(interior[.ellipsis, 0] - 2).max().item(Float.self), 1e-4)
+            XCTAssertLessThan(abs(interior[.ellipsis, 1] - 5).max().item(Float.self), 1e-4)
+        }
+    }
+
     // MARK: Forward and propagation (needs MLX)
 
     func testUpscalingQuadruplesTheFrame() throws {

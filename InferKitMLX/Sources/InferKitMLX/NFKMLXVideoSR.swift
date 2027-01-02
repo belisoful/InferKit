@@ -54,8 +54,13 @@ final class NFKVSRResidualBlock: Module {
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        x + conv2(relu(conv1(x)))
+        x + NFKFloat64Convolution.apply(conv2, relu(NFKFloat64Convolution.apply(conv1, x)))
     }
+}
+
+/// Leaky ReLU at the network's slope of 0.1. `leakyRelu` rounds its slope to float32 for a float64 array too.
+private func leaky(_ x: MLXArray) -> MLXArray {
+    x.dtype == .float64 ? maximum(x * MLXArray(float64: 0.1), x) : leakyRelu(x, negativeSlope: 0.1)
 }
 
 /// A propagation branch (`ResidualBlocksWithInputConv`): a channel-matching convolution with leaky
@@ -71,7 +76,7 @@ final class NFKVSRPropagationBranch: Module {
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        var out = leakyRelu(convIn(x), negativeSlope: 0.1)
+        var out = leaky(NFKFloat64Convolution.apply(convIn, x))
         for block in blocks {
             out = block(out)
         }
@@ -100,7 +105,7 @@ final class NFKVSRSPyNetModule: Module {
     func callAsFunction(_ x: MLXArray) -> MLXArray {
         var out = x
         for (index, layer) in layers.enumerated() {
-            out = layer.conv(out)
+            out = NFKFloat64Convolution.apply(layer.conv, out)
             if index < layers.count - 1 {
                 out = relu(out)
             }
@@ -178,13 +183,13 @@ final class NFKVSRPixelShufflePack: Module {
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        NFKMLXPixelShuffle.apply(conv(x), factor: 2)
+        NFKMLXPixelShuffle.apply(NFKFloat64Convolution.apply(conv, x), factor: 2)
     }
 }
 
 /// The BasicVSR network: SPyNet flow, backward and forward propagation branches, fusion, and the
-/// pixel-shuffle reconstructor.
-final class NFKMLXVideoSRNet: Module {
+/// pixel-shuffle reconstructor. ``NFKMLXVideoSR/network(weightsURL:configuration:)`` builds it for fine-tuning.
+public final class NFKMLXVideoSRNet: Module {
     @ModuleInfo(key: "spynet") var spynet: NFKVSRSPyNet
     @ModuleInfo(key: "backward_resblocks") var backwardBranch: NFKVSRPropagationBranch
     @ModuleInfo(key: "forward_resblocks") var forwardBranch: NFKVSRPropagationBranch
@@ -194,7 +199,8 @@ final class NFKMLXVideoSRNet: Module {
     @ModuleInfo(key: "conv_hr") var convHr: Conv2d
     @ModuleInfo(key: "conv_last") var convLast: Conv2d
 
-    let configuration: NFKMLXVideoSRConfiguration
+    /// The network's geometry.
+    public let configuration: NFKMLXVideoSRConfiguration
 
     init(_ c: NFKMLXVideoSRConfiguration) {
         configuration = c
@@ -242,7 +248,9 @@ final class NFKMLXVideoSRNet: Module {
         func tap(_ yy: MLXArray, _ xx: MLXArray) -> MLXArray {
             let clampedY = clip(yy, min: 0, max: Float(h - 1)).asType(.int32)
             let clampedX = clip(xx, min: 0, max: Float(w - 1)).asType(.int32)
-            let gathered = flat.take((clampedY * Int32(w) + clampedX).reshaped([h * w]), axis: 0)
+            // MLX ends the process when a gradient reaches an index; the flow learns through the weights.
+            let places = stopGradient((clampedY * Int32(w) + clampedX).reshaped([h * w]))
+            let gathered = flat.take(places, axis: 0)
                 .reshaped([h, w, c])
             guard zeroOutside else { return gathered }
             let inside = ((yy .>= 0) .&& (yy .<= Float(h - 1)) .&& (xx .>= 0) .&& (xx .<= Float(w - 1)))
@@ -269,13 +277,19 @@ final class NFKMLXVideoSRNet: Module {
             }
             return (MLXArray(lo), MLXArray(hi), frac)
         }
+        // A float64 map is weighed in float64, as torch weighs one.
+        func weights(_ frac: [Float], _ outSize: Int, _ lo: MLXArray, _ inSize: Int) -> MLXArray {
+            guard x.dtype == .float64 else { return MLXArray(frac) }
+            let scale = outSize > 1 ? Double(inSize - 1) / Double(outSize - 1) : 0
+            return stacked((0 ..< outSize).map { MLXArray(float64: Double($0) * scale) }) - lo
+        }
         let (y0, y1, yf) = axis(height, h)
         let (x0, x1, xf) = axis(width, w)
         let rows0 = x[0..., y0], rows1 = x[0..., y1]
         let c00 = rows0[0..., 0..., x0], c01 = rows0[0..., 0..., x1]
         let c10 = rows1[0..., 0..., x0], c11 = rows1[0..., 0..., x1]
-        let wy = MLXArray(yf).reshaped([1, height, 1, 1])
-        let wx = MLXArray(xf).reshaped([1, 1, width, 1])
+        let wy = weights(yf, height, y0, h).reshaped([1, height, 1, 1])
+        let wx = weights(xf, width, x0, w).reshaped([1, 1, width, 1])
         let top = c00 * (1 - wx) + c01 * wx
         let bottom = c10 * (1 - wx) + c11 * wx
         return (top * (1 - wy) + bottom * wy).reshaped([n, height, width, c])
@@ -288,8 +302,9 @@ final class NFKMLXVideoSRNet: Module {
     /// 30 flows in one lazy graph end in Metal's "Invalid Resource" under a 256 MiB buffer-cache cap, the cap
     /// `NFKMLXGPU.applyStandingLimits()` sets; evaluated one at a time they peak at 1.5 GB. A training
     /// forward passes `false` so the gradient reaches SPyNet, and each flow then waits on the one before it
-    /// through `depends`, so MLX holds one flow's pyramid at a time.
-    func upscaleSequence(_ frames: [MLXArray], evaluatingFlows: Bool = true) -> [MLXArray] {
+    /// through `depends`, so MLX holds one flow's pyramid at a time. With `recomputing` set, the backward pass
+    /// recomputes each flow, each propagation step, and each frame's reconstruction from its inputs.
+    func upscaleSequence(_ frames: [MLXArray], evaluatingFlows: Bool = true, recomputing: Bool = false) -> [MLXArray] {
         let batched = frames.map { $0.reshaped([1, $0.shape[0], $0.shape[1], 3]) }
         let count = batched.count
         let (h, w) = (batched[0].shape[1], batched[0].shape[2])
@@ -297,15 +312,20 @@ final class NFKMLXVideoSRNet: Module {
         // flowsBackward[i]: frame i → i+1, used pulling features backward; flowsForward[i]: i+1 → i.
         var flowsBackward = [MLXArray]()
         var flowsForward = [MLXArray]()
+        func run(_ module: Module, _ inputs: [MLXArray], _ body: @escaping ([MLXArray]) -> MLXArray) -> MLXArray {
+            recomputing ? NFKMLXCustomFunction.recomputed(module) { [body($0)] }(inputs)[0] : body(inputs)
+        }
+        let spynet = spynet, backwardBranch = backwardBranch, forwardBranch = forwardBranch
         func ordered(_ frames: [MLXArray], after previous: MLXArray?) -> [MLXArray] {
-            guard !evaluatingFlows, let previous else { return frames }
+            // The gradient of `depends` fills its zeros on the GPU, which has no float64.
+            guard !evaluatingFlows, let previous, previous.dtype != .float64 else { return frames }
             return depends(inputs: frames, dependencies: [previous])
         }
         for i in 0 ..< count - 1 {
             let pair = ordered([batched[i], batched[i + 1]], after: flowsForward.last)
-            flowsBackward.append(spynet.flow(pair[0], pair[1]))
+            flowsBackward.append(run(spynet, pair) { spynet.flow($0[0], $0[1]) })
             let reversed = ordered([pair[1], pair[0]], after: flowsBackward[i])
-            flowsForward.append(spynet.flow(reversed[0], reversed[1]))
+            flowsForward.append(run(spynet, reversed) { spynet.flow($0[0], $0[1]) })
             if evaluatingFlows {
                 eval(flowsBackward[i], flowsForward[i])
             }
@@ -317,26 +337,29 @@ final class NFKMLXVideoSRNet: Module {
             if i < count - 1 {
                 feature = Self.flowWarp(feature, flow: flowsBackward[i], zeroOutside: true)
             }
-            feature = backwardBranch(concatenated([batched[i], feature], axis: 3))
+            feature = run(backwardBranch, [batched[i], feature]) { backwardBranch(concatenated($0, axis: 3)) }
             backwardFeatures[i] = feature
         }
 
         var outputs = [MLXArray]()
+        let tail = NFKVSRTail(self)
         feature = MLXArray.zeros([1, h, w, configuration.midChannels])
         for i in 0 ..< count {
             if i > 0 {
                 feature = Self.flowWarp(feature, flow: flowsForward[i - 1], zeroOutside: true)
             }
-            feature = forwardBranch(concatenated([batched[i], feature], axis: 3))
+            feature = run(forwardBranch, [batched[i], feature]) { forwardBranch(concatenated($0, axis: 3)) }
 
             // Each frame's reconstruction waits on the frame before it, so MLX holds one at a time.
             var inputs = [backwardFeatures[i]!, feature, batched[i]]
-            if let previous = outputs.last {
+            if let previous = outputs.last, previous.dtype != .float64 {
                 inputs = depends(inputs: inputs, dependencies: [previous])
             }
             let rowBytes = w * 16 * configuration.hrChannels * MemoryLayout<Float>.size
-            let out = NFKMLXOrderedBlocks.rowStrips(inputs, halo: tailHalo, scale: 4, bytesPerRow: rowBytes) {
-                reconstruct(backward: $0[0], forward: $0[1], frame: $0[2])
+            let out = run(tail, inputs) { [self] in
+                NFKMLXOrderedBlocks.rowStrips($0, halo: tailHalo, scale: 4, bytesPerRow: rowBytes) {
+                    self.reconstruct(backward: $0[0], forward: $0[1], frame: $0[2])
+                }
             }
             outputs.append(out.reshaped([h * 4, w * 4, 3]))
         }
@@ -358,17 +381,34 @@ final class NFKMLXVideoSRNet: Module {
     /// that halo.
     private func reconstruct(backward: MLXArray, forward: MLXArray, frame: MLXArray) -> MLXArray {
         let (h, w) = (frame.dim(1), frame.dim(2))
-        var out = leakyRelu(fusion(concatenated([backward, forward], axis: 3)), negativeSlope: 0.1)
-        out = leakyRelu(upsample1(out), negativeSlope: 0.1)
-        out = leakyRelu(upsample2(out), negativeSlope: 0.1)
-        out = leakyRelu(convHr(out), negativeSlope: 0.1)
-        out = convLast(out)
+        var out = leaky(NFKFloat64Convolution.apply(fusion, concatenated([backward, forward], axis: 3)))
+        out = leaky(upsample1(out))
+        out = leaky(upsample2(out))
+        out = leaky(NFKFloat64Convolution.apply(convHr, out))
+        out = NFKFloat64Convolution.apply(convLast, out)
         return out + NFKMLXResample.resizeBilinear(frame, height: h * 4, width: w * 4)
     }
 
     /// Upscales a single bridged image `[H, W, 3]` with no temporal context.
     func upscale(_ image: MLXArray) -> MLXArray {
         upscaleSequence([image])[0]
+    }
+}
+
+/// The modules a frame's reconstruction runs, for the backward pass that recomputes it.
+private final class NFKVSRTail: Module {
+    let fusion: Conv2d
+    let upsample1: NFKVSRPixelShufflePack
+    let upsample2: NFKVSRPixelShufflePack
+    let convHr: Conv2d
+    let convLast: Conv2d
+
+    init(_ net: NFKMLXVideoSRNet) {
+        fusion = net.fusion
+        upsample1 = net.upsample1
+        upsample2 = net.upsample2
+        convHr = net.convHr
+        convLast = net.convLast
     }
 }
 
