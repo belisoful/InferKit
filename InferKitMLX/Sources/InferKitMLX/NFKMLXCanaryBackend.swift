@@ -8,10 +8,10 @@
 //  re-decoding the growing sequence each step. A recording of 40 seconds or more is read in overlapping
 //  chunks whose transcripts are merged, as NeMo reads one file.
 //
-//  The prompt is Canary's ASR turn: `<|startofcontext|><|startoftranscript|><|emo:undefined|>
+//  The prompt is Canary's ASR turn: `▁<|startofcontext|><|startoftranscript|><|emo:undefined|>
 //  <|src|><|tgt|><|pnc|><|noitn|><|notimestamp|><|nodiarize|>`. A source language equal to the target
-//  transcribes; a different target translates. Both default to `en`, read from `NFKInputPrompt` as a
-//  language code or a `src>tgt` pair.
+//  transcribes; a different target translates. `NFKParameterSourceLanguage` defaults to `en`, and
+//  `NFKParameterTargetLanguage` to the source.
 //
 
 import Foundation
@@ -36,17 +36,25 @@ final class NFKCanaryBackendHolder: @unchecked Sendable {
 public final class NFKMLXCanaryBackend: NSObject, NFKInferenceBackend {
     private let holder: NFKCanaryBackendHolder
     private let identifier: String
+    /// The strengths the held adapters were loaded at, in load order; empty for a model that holds none.
+    private let adapterStrengths: [Float]
 
-    init(net: NFKMLXCanaryNet, tokenizer: NFKMLXCanaryTokenizer, identifier: String) {
+    init(net: NFKMLXCanaryNet, tokenizer: NFKMLXCanaryTokenizer, identifier: String, adapterStrengths: [Float] = []) {
         holder = NFKCanaryBackendHolder(net: net, tokenizer: tokenizer)
         self.identifier = identifier
+        self.adapterStrengths = adapterStrengths
         super.init()
     }
 
     @objc public var isReady: Bool { true }
     @objc public var backendIdentifier: String { identifier }
     @objc public var supportedInputKeys: Set<String> { [NFKInputAudio] }
-    @objc public var supportedParameterKeys: Set<String> { [NFKParameterSourceLanguage, NFKParameterTargetLanguage] }
+
+    /// The request parameters the backend reads, with `NFKParameterAdapterStrengths` where the model holds adapters.
+    @objc public var supportedParameterKeys: Set<String> {
+        let keys: Set<String> = [NFKParameterSourceLanguage, NFKParameterTargetLanguage]
+        return adapterStrengths.isEmpty ? keys : keys.union([NFKParameterAdapterStrengths])
+    }
 
     /// The result keys the backend writes. Introduced in InferKit 0.4.0.
     @objc public var supportedOutputKeys: Set<String> { [NFKOutputText] }
@@ -69,7 +77,7 @@ public final class NFKMLXCanaryBackend: NSObject, NFKInferenceBackend {
     /// the next token.
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let holder = self.holder
+        let holder = self.holder, loaded = adapterStrengths
         return NFKMLXRunScope.submit {
             let (source, target) = try Self.languages(from: request)
             let (samples, rate) = try NFKMLXAudioInput.mono(from: request)
@@ -77,7 +85,10 @@ public final class NFKMLXCanaryBackend: NSObject, NFKInferenceBackend {
             let matched = NFKMLXAudioRate.matched(samples, from: rate, to: configuration.sampleRate)
             try NFKMLXAudioRate.require(matched, atLeast: configuration.hopSamples, sampleRate: configuration.sampleRate)
             let prompt = holder.tokenizer.transcriptionPrompt(source: source, target: target, punctuation: true)
-            let hours = holder.net.recognizeRecording(matched, prompt: prompt)
+            let strengths = try NFKMLXAdapterRun.strengths(for: request, loaded: loaded)
+            let hours = NFKMLXAdapterRun.$strengths.withValue(strengths) {
+                holder.net.recognizeRecording(matched, prompt: prompt)
+            }
             let text = hours.map { holder.tokenizer.text(for: $0) }.joined(separator: " ")
             return NFKInferenceResult(outputs: [NFKOutputText: text])
         }
@@ -86,16 +97,22 @@ public final class NFKMLXCanaryBackend: NSObject, NFKInferenceBackend {
     /// The request's source language, `en` by default, and its target, the source by default. Throws for
     /// a language Canary does not read and for a translation with English on neither side.
     static func languages(from request: NFKInferenceRequest) throws -> (source: String, target: String) {
-        func language(_ key: String) throws -> String? {
-            guard let value = request.parameter(forKey: key) else { return nil }
+        try languages(source: request.parameter(forKey: NFKParameterSourceLanguage),
+                      target: request.parameter(forKey: NFKParameterTargetLanguage))
+    }
+
+    /// ``languages(from:)`` over the two values themselves.
+    static func languages(source: Any?, target: Any?) throws -> (source: String, target: String) {
+        func language(_ value: Any?, _ key: String) throws -> String? {
+            guard let value else { return nil }
             guard let code = (value as? String)?.lowercased(), NFKMLXCanary.supportedLanguages.contains(code) else {
                 throw NFKMLXError.unsupportedConfiguration(
                     "\(key) is one of Canary's languages: \(NFKMLXCanary.supportedLanguages.joined(separator: ", "))")
             }
             return code
         }
-        let source = try language(NFKParameterSourceLanguage) ?? "en"
-        let target = try language(NFKParameterTargetLanguage) ?? source
+        let source = try language(source, NFKParameterSourceLanguage) ?? "en"
+        let target = try language(target, NFKParameterTargetLanguage) ?? source
         guard source == target || source == "en" || target == "en" else {
             throw NFKMLXError.unsupportedConfiguration("Canary translates to and from English, not \(source) to \(target)")
         }
@@ -109,10 +126,20 @@ extension NFKMLXCanary {
     /// `model_weights.ckpt`, or the file ``save(_:toDirectoryURL:release:)`` writes. Blocking on the load; run off the render thread.
     @objc(backendWithDirectoryURL:error:)
     public static func backend(directoryURL: URL) throws -> any NFKInferenceBackend {
+        try backend(directoryURL: directoryURL, adapters: [])
+    }
+
+    /// ``backend(directoryURL:)`` with LoRA files held beside the encoder's and the decoder's linear layers, each at
+    /// its strength, unmerged; the release's weights stay as published. Introduced in InferKit 0.4.0.
+    ///
+    /// @discussion ``saveAdapters(of:toDirectoryURL:baseModel:)`` writes such a file, and one PEFT saves over NeMo's
+    /// model reads the same. A request scales them with `NFKParameterAdapterStrengths`.
+    public static func backend(directoryURL: URL, adapters: [(url: URL, strength: Float)],
+                               configuration: NFKMLXCanaryConfiguration = .v2) throws -> any NFKInferenceBackend {
         let tokenizer = try NFKMLXCanaryTokenizer(tokenizerURL: directoryURL.appendingPathComponent("tokenizer.json"))
-        let net = NFKMLXCanaryNet(.v2)
-        try loadWeights(into: net, checkpoint: try releaseCheckpoint(inDirectory: directoryURL))
-        return NFKMLXCanaryBackend(net: net, tokenizer: tokenizer, identifier: modelName)
+        let net = try network(directoryURL: directoryURL, configuration: configuration)
+        let strengths = try NFKMLXDecoderAdapters.hold(adapters, in: net, modulePath: adapterModulePath)
+        return NFKMLXCanaryBackend(net: net, tokenizer: tokenizer, identifier: modelName, adapterStrengths: strengths)
     }
 
     /// The checkpoint a directory holds: the weights ``save(_:toDirectoryURL:release:)`` wrote, else the

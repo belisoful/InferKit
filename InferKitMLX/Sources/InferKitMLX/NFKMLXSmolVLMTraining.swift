@@ -315,6 +315,15 @@ extension NFKMLXSmolVLMNet {
         return (recomputes ? NFKMLXCustomFunction.recomputed(layer, seeded) : seeded)([hidden])[0]
     }
 
+    /// ``run(_:on:dropoutSeed:recomputes:_:)`` for a layer that also reads `other`, which receives its gradient too.
+    static func run(_ layer: Module, on hidden: MLXArray, other: MLXArray, dropoutSeed: UInt64, recomputes: Bool,
+                    _ body: @escaping (MLXArray, MLXArray) -> MLXArray) -> MLXArray {
+        let seeded: ([MLXArray]) -> [MLXArray] = { arrays in
+            withRandomState(MLXRandom.RandomState(seed: dropoutSeed)) { [body(arrays[0], arrays[1])] }
+        }
+        return (recomputes ? NFKMLXCustomFunction.recomputed(layer, seeded) : seeded)([hidden, other])[0]
+    }
+
     /// A seed for one draw of a run, apart from the seeds of every other index.
     static func dropoutSeed(_ seed: UInt64, _ index: UInt64) -> UInt64 {
         (seed ^ (index &+ 1) &* 0x9E37_79B9_7F4A_7C15) &* 0xBF58_476D_1CE4_E5B9

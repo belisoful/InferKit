@@ -93,8 +93,9 @@ final class NFKCanaryAttention: Module {
         _o.wrappedValue = NFKTrainingLinear(inner, d, bias: true)
     }
 
-    /// `query` `[1, Tq, D]`, `keyValue` `[1, Tk, D]`; `causal` adds the upper-triangular −inf mask.
-    func callAsFunction(query: MLXArray, keyValue: MLXArray, causal: Bool) -> MLXArray {
+    /// `query` `[1, Tq, D]`, `keyValue` `[1, Tk, D]`; `causal` adds the upper-triangular −inf mask. `dropout` acts on
+    /// the attention probabilities and the output while the decoder trains.
+    func callAsFunction(query: MLXArray, keyValue: MLXArray, causal: Bool, dropout: Float = 0) -> MLXArray {
         let (b, tq) = (query.dim(0), query.dim(1))
         let tk = keyValue.dim(1)
         func split(_ x: MLXArray, _ t: Int) -> MLXArray {
@@ -106,10 +107,12 @@ final class NFKCanaryAttention: Module {
         var scores = matmul(qh, kh.transposed(0, 1, 3, 2)) / sqrt(Float(headDim))   // [b, h, Tq, Tk]
         if causal {
             let mask = MLXArray(0 ..< Int32(tq)).reshaped([tq, 1]) .< MLXArray(0 ..< Int32(tk)).reshaped([1, tk])
-            scores = MLX.where(mask, MLXArray(-Float.greatestFiniteMagnitude), scores)
+            scores = MLX.where(mask, MLXArray(-Float.greatestFiniteMagnitude).asType(scores.dtype), scores)
         }
-        let attended = matmul(softmax(scores, axis: -1), vh)                        // [b, h, Tq, dk]
-        return o(attended.transposed(0, 2, 1, 3).reshaped([b, tq, heads * headDim]))
+        let weights = NFKDropout.apply(softmax(scores, axis: -1), rate: dropout, active: dropout > 0)
+        let attended = matmul(weights, vh)                                          // [b, h, Tq, dk]
+        return NFKDropout.apply(o(attended.transposed(0, 2, 1, 3).reshaped([b, tq, heads * headDim])),
+                                rate: dropout, active: dropout > 0)
     }
 }
 
@@ -135,10 +138,10 @@ final class NFKCanaryDecoderLayer: Module {
         _fc2.wrappedValue = NFKTrainingLinear(config.decoderIntermediate, d, bias: true)
     }
 
-    func callAsFunction(_ x: MLXArray, encoder: MLXArray) -> MLXArray {
-        var h = x + selfAttn(query: selfNorm(x), keyValue: selfNorm(x), causal: true)
-        h = h + crossAttn(query: crossNorm(h), keyValue: encoder, causal: false)
-        h = h + fc2(relu(fc1(mlpNorm(h))))
+    func callAsFunction(_ x: MLXArray, encoder: MLXArray, dropout: Float = 0) -> MLXArray {
+        var h = x + selfAttn(query: selfNorm(x), keyValue: selfNorm(x), causal: true, dropout: dropout)
+        h = h + crossAttn(query: crossNorm(h), keyValue: encoder, causal: false, dropout: dropout)
+        h = h + NFKDropout.apply(fc2(relu(fc1(mlpNorm(h)))), rate: dropout, active: dropout > 0)
         return h
     }
 }
@@ -191,11 +194,15 @@ final class NFKCanaryDecoder: Module {
 
     /// `tokens` `[1, T]` decoder ids, `encoder` `[1, Te, D]` → hidden states `[1, T, D]`.
     func hidden(tokens: MLXArray, encoder: MLXArray) -> MLXArray {
-        let t = tokens.dim(1)
-        var h = embed(tokens) + positions.table[0 ..< t].reshaped([1, t, dModel])
-        h = embedNorm(h)
+        var h = embedded(tokens)
         for layer in layers { h = layer(h, encoder: encoder) }
         return norm(h)
+    }
+
+    /// The states `[1, T, D]` the first layer reads: the tokens' embeddings at their positions, normalized.
+    func embedded(_ tokens: MLXArray) -> MLXArray {
+        let t = tokens.dim(1), states = embed(tokens)
+        return embedNorm(states + positions.table[0 ..< t].reshaped([1, t, dModel]).asType(states.dtype))
     }
 }
 
@@ -252,11 +259,12 @@ public struct NFKMLXCanaryTokenizer: Sendable {
     /// The id of a named control token (`<|startoftranscript|>`, `<|en|>`, …), or nil.
     public func id(of content: String) -> Int? { byContent[content] }
 
-    /// The transcription prompt: `<|startofcontext|><|startoftranscript|><|emo:undefined|>` then the
-    /// source and target language, punctuation, and the off switches for inverse text normalization,
-    /// timestamps, and diarization — the release's own chat template for an ASR turn.
+    /// The transcription prompt, as NeMo's `canary2` formatter writes it to train and to transcribe: a bare `▁`,
+    /// `<|startofcontext|><|startoftranscript|><|emo:undefined|>`, the source and target language, punctuation, and
+    /// the off switches for inverse text normalization, timestamps, and diarization. SentencePiece puts the `▁`
+    /// before a text that starts with a control token.
     public func transcriptionPrompt(source: String, target: String, punctuation: Bool) -> [Int] {
-        let names = ["<|startofcontext|>", "<|startoftranscript|>", "<|emo:undefined|>",
+        let names = ["\u{2581}", "<|startofcontext|>", "<|startoftranscript|>", "<|emo:undefined|>",
                      "<|\(source)|>", "<|\(target)|>", punctuation ? "<|pnc|>" : "<|nopnc|>",
                      "<|noitn|>", "<|notimestamp|>", "<|nodiarize|>"]
         return names.compactMap { byContent[$0] }

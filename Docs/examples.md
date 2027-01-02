@@ -6594,6 +6594,60 @@ id<NFKInferenceBackend> tuned = [NFKMLXGraniteSpeech graniteSpeechBackendWithDir
 - `trainable: .projector` (`trainsProjectorAlone` in Objective-C) leaves the audio adapter as released.
 - The result is a whole release directory, the size of the original.
 
+### Teaching Canary your own recordings
+
+Canary trains LoRA adapters on the self-attention and cross-attention of its decoder, with NeMo's loss and the
+release's masking and dropout. The text of an example is the clip's transcript, or its translation where the
+example names another target language.
+
+```swift
+let net = try NFKMLXCanary.network(directoryURL: canaryRelease)
+let reader = try NFKMLXCanaryExampleReader(net: net, directoryURL: canaryRelease)
+let examples = try mySet.map {
+    try reader.example(samples: $0.samples, sampleRate: 16_000, text: $0.german, source: "en", target: "de")
+}
+
+try NFKMLXCanary.fineTune(net, examples: { examples[$0 % examples.count] }, steps: 500, accumulationSteps: 4,
+                          precision: .bfloat16)
+try NFKMLXCanary.saveAdapters(of: net, toDirectoryURL: tuned, baseModel: "nvidia/canary-1b-v2")
+let adapter = tuned.appendingPathComponent("adapter_model.safetensors")
+let translator = try NFKMLXCanary.backend(directoryURL: canaryRelease, adapters: [(url: adapter, strength: 1)])
+```
+
+From Objective-C, one call loads the release, trains, and writes the adapter, which the registry loads beside
+the release. A clip is an `NFKAudioAsset` or WAV data:
+
+<!-- objc-check: given NSArray *clips; NSArray<NSString *> *translations; NSURL *tunedDirectory; -->
+```objc
+NFKMLXCanaryFineTuneOptions *options = [[NFKMLXCanaryFineTuneOptions alloc] init];
+options.steps = 500;
+options.accumulationSteps = 4;
+options.sourceLanguage = @"en";
+options.targetLanguage = @"de";
+options.trainsInHalfPrecision = YES;
+NSArray<NSNumber *> *losses = [NFKMLXCanaryFineTuning fineTuneWithDirectoryURL:releaseDirectory
+                                                                        audio:clips
+                                                                        texts:translations
+                                                                      options:options
+                                                           outputDirectoryURL:tunedDirectory
+                                                                        error:&error];
+NSString *adapter = [tunedDirectory URLByAppendingPathComponent:@"adapter_model.safetensors"].path;
+id<NFKInferenceBackend> tuned = [NFKMLXModelRegistry backendNamed:NFKMLXCanary.modelName
+                                                      weightsURL:releaseDirectory
+                                                         options:@{ NFKModelLoadOptionAdapters:
+                                                                        @[ @{ NFKModelAdapterPath: adapter } ] }
+                                                           error:&error];
+```
+
+- A clip lasts under 40 seconds, the length the backend reads whole. Cut a longer one with its text.
+- The languages are Canary's 25, with English on one side of a translation. Inference names the same pair
+  under `NFKParameterSourceLanguage` and `NFKParameterTargetLanguage`.
+- NVIDIA trains every weight and publishes no adapter recipe, so the rank and the rate are starting points.
+- `trainable: .lora()` (`adaptsEncoder = YES` in Objective-C) adapts the encoder's attention too, for
+  recordings that sound unlike the release's training data. A step then holds the encoder's activations.
+- The loss scores the prompt beside the text, as the release's does.
+  `objective: NFKMLXCanaryObjective(scoresPrompt: false)` scores the text alone.
+
 ### Teaching Voxtral your own recordings
 
 Voxtral trains LoRA adapters on the attention of its decoder and its audio encoder. Mistral publishes no

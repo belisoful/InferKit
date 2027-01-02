@@ -81,6 +81,8 @@ final class NFKMLXCanaryTests: XCTestCase {
         let tokens = net.decode(encoded: encoded, prompt: prompt)
         XCTAssertEqual(tokens, referenceTokens, "the greedy decode matches the reference")
         let tokenizer = try NFKMLXCanaryTokenizer(tokenizerURL: releaseURL.appendingPathComponent("tokenizer.json"))
+        XCTAssertEqual(tokenizer.transcriptionPrompt(source: "en", target: "en", punctuation: true), prompt,
+                       "the backend writes the prompt NeMo transcribes with")
         let text = tokenizer.text(for: tokens)
         print("VALIDATION PARITY canary: transcription \(text.debugDescription)")
         XCTAssertEqual(text, referenceText)

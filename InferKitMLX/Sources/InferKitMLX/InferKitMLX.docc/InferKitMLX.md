@@ -910,6 +910,12 @@ The figures have three limits:
 - ``NFKMLXGraniteSpeechTrainable``
 - ``NFKMLXGraniteSpeechFineTuning``
 - ``NFKMLXGraniteSpeechFineTuneOptions``
+- ``NFKMLXCanaryExampleReader``
+- ``NFKMLXCanaryTrainingExample``
+- ``NFKMLXCanaryTrainable``
+- ``NFKMLXCanaryObjective``
+- ``NFKMLXCanaryFineTuning``
+- ``NFKMLXCanaryFineTuneOptions``
 - ``NFKMLXVoxtralExampleReader``
 - ``NFKMLXVoxtralTrainingExample``
 - ``NFKMLXVoxtralTrainable``

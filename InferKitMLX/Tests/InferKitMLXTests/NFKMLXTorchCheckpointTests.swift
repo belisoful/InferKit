@@ -522,7 +522,7 @@ private struct SafetensorsFile {
 }
 
 /// Emits torch checkpoint pickle opcodes for the fixtures.
-private enum TorchOps {
+enum TorchOps {
     static let legacyMagic: [UInt8] = [0x6c, 0xfc, 0x9c, 0x46, 0xf9, 0x20, 0x6a, 0xa8, 0x50, 0x19]
 
     enum Value {

@@ -29,6 +29,7 @@ import MLX
 /// - Gemma 3n: precision, and the adapters held beside its decoder;
 /// - Whisper: precision, and the adapters held beside its weights;
 /// - Voxtral: the adapters held beside its encoder, projector, and decoder;
+/// - Canary: the adapters held beside its encoder and decoder;
 /// - Stable Diffusion (each release, and each released adapter merged into its base): precision, and the
 ///   adapters held beside its weights;
 /// - MADLAD-400: residency, precision, and the adapters held beside its encoder and decoder;
@@ -84,6 +85,7 @@ enum NFKMLXOptionRegistrations {
         registerVideoAndMusicGenerators()
         registerWhisper()
         registerVoxtral()
+        registerCanary()
     }
 
     // MARK: - Names
@@ -666,6 +668,13 @@ enum NFKMLXOptionRegistrations {
     private static func registerVoxtral() {
         registerDirectoryModels(registryNames(families: ["voxtral"]), consumes: [NFKModelLoadOptionAdapters]) { url, _, options in
             try NFKMLXVoxtral.backend(directoryURL: url, adapters: options.adapters())
+        }
+    }
+
+    /// Canary.
+    private static func registerCanary() {
+        registerDirectoryModels(registryNames(families: ["canary"]), consumes: [NFKModelLoadOptionAdapters]) { url, _, options in
+            try NFKMLXCanary.backend(directoryURL: url, adapters: options.adapters())
         }
     }
 }

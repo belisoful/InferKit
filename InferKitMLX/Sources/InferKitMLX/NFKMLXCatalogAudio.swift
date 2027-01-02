@@ -271,22 +271,24 @@ extension NFKMLXCatalogAudio {
     }
 
     static var canary: NFKMLXCatalogEntry {
-        model(NFKMLXCanary.modelName, displayName: "Canary-1B-v2", family: "canary",
-              summary: "NVIDIA's multitask speech model, which transcribes speech and translates it between English and 24 European languages.",
-              tasks: [NFKModelTaskTranscription, NFKModelTaskTranslation],
-              inputs: [audioInput("A recording of speech. The backend resamples it to 16 kHz. A recording of 40 seconds or more is read in chunks of 30 to 40 seconds that overlap by one second, and their transcripts are merged.")],
-              outputs: [.output(NFKOutputText, required: true, title: "Text", help: "The transcript or the translation.")],
-              parameters: [.option(NFKParameterSourceLanguage, kind: NFKModelOptionKindChoice, title: "Language",
-                                   help: "The language spoken in the recording.", defaultValue: "en",
-                                   choices: canaryLanguageChoices),
-                           .option(NFKParameterTargetLanguage, kind: NFKModelOptionKindChoice, title: "Translate to",
-                                   help: "The language to translate into, with English on one side. Without one, the recording is transcribed.",
-                                   choices: canaryLanguageChoices)],
-              license: ccBy4,
-              release: "1b-v2",
-              source: .hub("nvidia/canary-1b-v2",
-                           files: files(required: NFKMLXCanary.requiredFiles, optional: NFKMLXCanary.optionalFiles,
-                                        weights: NFKMLXCanary.weightFiles)))
+        var entry = model(NFKMLXCanary.modelName, displayName: "Canary-1B-v2", family: "canary",
+                          summary: "NVIDIA's multitask speech model, which transcribes speech and translates it between English and 24 European languages.",
+                          tasks: [NFKModelTaskTranscription, NFKModelTaskTranslation],
+                          inputs: [audioInput("A recording of speech. The backend resamples it to 16 kHz. A recording of 40 seconds or more is read in chunks of 30 to 40 seconds that overlap by one second, and their transcripts are merged.")],
+                          outputs: [.output(NFKOutputText, required: true, title: "Text", help: "The transcript or the translation.")],
+                          parameters: [.option(NFKParameterSourceLanguage, kind: NFKModelOptionKindChoice, title: "Language",
+                                               help: "The language spoken in the recording.", defaultValue: "en",
+                                               choices: canaryLanguageChoices),
+                                       .option(NFKParameterTargetLanguage, kind: NFKModelOptionKindChoice, title: "Translate to",
+                                               help: "The language to translate into, with English on one side. Without one, the recording is transcribed.",
+                                               choices: canaryLanguageChoices)],
+                          license: ccBy4,
+                          release: "1b-v2",
+                          source: .hub("nvidia/canary-1b-v2",
+                                       files: files(required: NFKMLXCanary.requiredFiles, optional: NFKMLXCanary.optionalFiles,
+                                                    weights: NFKMLXCanary.weightFiles)))
+        entry.takesAdapters(trainedOn: ["nvidia/canary-1b-v2"])
+        return entry
     }
 
     /// Canary's languages, each titled with its English name as the model card gives it. The names are

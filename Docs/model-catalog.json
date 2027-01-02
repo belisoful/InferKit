@@ -1784,6 +1784,9 @@
       ]
     },
     {
+      "adapterBases" : [
+        "nvidia/canary-1b-v2"
+      ],
       "displayName" : "Canary-1B-v2",
       "engine" : "mlx",
       "family" : "canary",
@@ -1808,6 +1811,9 @@
         "note" : "Attribution required.",
         "restrictsCommercialUse" : false,
         "url" : "https://creativecommons.org/licenses/by/4.0/"
+      },
+      "memoryModel" : {
+        "adapters" : "adapters"
       },
       "options" : [
         {
@@ -2028,6 +2034,24 @@
           "kind" : "choice",
           "stage" : "request",
           "title" : "Translate to"
+        },
+        {
+          "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
+          "key" : "adapterStrengths",
+          "kind" : "number-list",
+          "maximum" : 2,
+          "minimum" : -2,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Adapter strengths"
+        },
+        {
+          "group" : "Loading",
+          "help" : "LoRA adapters held beside the weights, in order: an array of {path, strength}, each path a safetensors file and strength 1 as trained. The adapters stack, and a request changes their strengths through adapterStrengths without a reload.",
+          "key" : "adapters",
+          "kind" : "json",
+          "stage" : "load",
+          "title" : "Adapters"
         }
       ],
       "outputModalities" : [

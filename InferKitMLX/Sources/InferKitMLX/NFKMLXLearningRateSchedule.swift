@@ -58,6 +58,22 @@ public struct NFKMLXLearningRateSchedule {
         }
     }
 
+    /// NeMo's `InverseSquareRootAnnealing`: the base rate times `(n + 1) / (warmupSteps + 1)` through the warmup, then
+    /// over the square root of that ratio, where `n` is the zero-based step, and `minimumRate` once `n` passes
+    /// `steps`. `peakRate` is the optimizer's base rate, which the floor divides.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    public static func nemoInverseSquareRoot(steps: Int, warmupSteps: Int, minimumRate: Float,
+                                             peakRate: Float) -> NFKMLXLearningRateSchedule {
+        NFKMLXLearningRateSchedule { step in
+            let ratio = Float(step + 1) / Float(warmupSteps + 1)
+            if warmupSteps > 0, step <= warmupSteps {
+                return ratio
+            }
+            return step > steps ? minimumRate / peakRate : 1 / ratio.squareRoot()
+        }
+    }
+
     /// torch's `MultiStepLR`: the base rate times `gamma` once for every milestone at or before the
     /// zero-based step.
     ///

@@ -1278,7 +1278,7 @@ models.
   `NFKParameterTargetLanguage`; the tokenizer is the release's Metaspace
   BPE. At reference parity against NeMo's `EncDecMultiTaskModel`: the released model matches by shape
   across all 1475 base tensors and reproduces the encoder and decoder seams, and the backend transcribes
-  the validation clip exactly.
+  the validation clip exactly. `fineTune` trains LoRA adapters on your own recordings at NeMo's loss.
 - **`NFKMLXWav2Vec2`** — Wav2Vec2 and HuBERT (`facebook/wav2vec2-*`, `facebook/hubert-*`, Meta,
   Apache-2.0), the self-supervised speech encoders that read the raw waveform: a strided convolutional
   feature encoder, a convolutional position embedding, and a post-norm (base) or pre-norm (large)
@@ -1304,7 +1304,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred seventeen models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred eighteen models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

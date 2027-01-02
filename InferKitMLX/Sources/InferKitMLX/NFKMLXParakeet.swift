@@ -200,8 +200,8 @@ final class NFKParakeetAttention: Module {
         return viewed[0..., 0..., 1..., 0...].reshaped([b, h, t1, t2])
     }
 
-    /// `x` `[B, T, D]`, `posEmb` `[1, 2T−1, D]`.
-    func callAsFunction(_ x: MLXArray, posEmb: MLXArray) -> MLXArray {
+    /// `x` `[B, T, D]`, `posEmb` `[1, 2T−1, D]`. `dropout` acts on the attention probabilities while the encoder trains.
+    func callAsFunction(_ x: MLXArray, posEmb: MLXArray, dropout: Float = 0) -> MLXArray {
         let (b, t) = (x.dim(0), x.dim(1))
         func split(_ y: MLXArray) -> MLXArray { y.reshaped([b, -1, heads, headDim]).transposed(0, 2, 1, 3) }
         let qh = q(x).reshaped([b, t, heads, headDim])                      // [b, T, h, dk]
@@ -213,7 +213,8 @@ final class NFKParakeetAttention: Module {
         bd = bd[0..., 0..., 0..., 0 ..< t]
         let ac = matmul(qU, kh.transposed(0, 1, 3, 2))                      // [b, h, T, T]
         let scores = (ac + bd) / sqrt(Float(headDim))
-        let attended = matmul(softmax(scores, axis: -1), vh)                // [b, h, T, dk]
+        let weights = NFKDropout.apply(softmax(scores, axis: -1), rate: dropout, active: dropout > 0)
+        let attended = matmul(weights, vh)                                  // [b, h, T, dk]
         return outProj(attended.transposed(0, 2, 1, 3).reshaped([b, t, heads * headDim]))
     }
 }
@@ -254,7 +255,9 @@ final class NFKParakeetFeedForward: Module {
         _linear2.wrappedValue = NFKTrainingLinear(ff, d, bias: config.useBias)
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray { linear2(silu(linear1(x))) }
+    func callAsFunction(_ x: MLXArray, dropout: Float = 0) -> MLXArray {
+        linear2(NFKDropout.apply(silu(linear1(x)), rate: dropout, active: dropout > 0))
+    }
 }
 
 /// One pre-norm conformer block: half a feed-forward, attention, the convolution module, half a
@@ -283,11 +286,13 @@ final class NFKParakeetLayer: Module {
         _normOut.wrappedValue = LayerNorm(dimensions: d)
     }
 
-    func callAsFunction(_ x: MLXArray, posEmb: MLXArray) -> MLXArray {
-        var residual = x + 0.5 * ff1(normFF1(x))
-        residual = residual + attention(normAttn(residual), posEmb: posEmb)
-        residual = residual + conv(normConv(residual))
-        residual = residual + 0.5 * ff2(normFF2(residual))
+    /// `dropout` acts after each of the four modules and inside them, as NeMo's layer places it while it trains.
+    func callAsFunction(_ x: MLXArray, posEmb: MLXArray, dropout: Float = 0) -> MLXArray {
+        func dropped(_ y: MLXArray) -> MLXArray { NFKDropout.apply(y, rate: dropout, active: dropout > 0) }
+        var residual = x + 0.5 * dropped(ff1(normFF1(x), dropout: dropout))
+        residual = residual + dropped(attention(normAttn(residual), posEmb: posEmb, dropout: dropout))
+        residual = residual + dropped(conv(normConv(residual)))
+        residual = residual + 0.5 * dropped(ff2(normFF2(residual), dropout: dropout))
         return normOut(residual)
     }
 }
@@ -322,7 +327,7 @@ final class NFKParakeetEncoder: Module {
     /// `[1, T, mels]` → `[1, T/8, D]`.
     func callAsFunction(_ features: MLXArray) -> MLXArray {
         var x = preEncode(features)
-        let posEmb = positionEmbedding(length: x.dim(1))
+        let posEmb = positionEmbedding(length: x.dim(1)).asType(x.dtype)
         for layer in layers { x = layer(x, posEmb: posEmb) }
         return x
     }

@@ -473,7 +473,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   mel front end. The head is a **Transformer decoder**: a token embedding, a fixed sinusoidal position
   table, an embedding LayerNorm, then pre-norm blocks of self-attention, cross-attention into the
   encoder frames, and a ReLU feed-forward, a final norm, and a tied output projection. It generates the
-  transcription from a **task prompt of control tokens** — `<|startofcontext|><|startoftranscript|>
+  transcription from a **task prompt of control tokens** — `▁<|startofcontext|><|startoftranscript|>
   <|emo:undefined|><|src|><|tgt|><|pnc|><|noitn|><|notimestamp|><|nodiarize|>`, where a source language
   equal to the target transcribes and a different target translates. **Reference parity** against NeMo's
   own `EncDecMultiTaskModel` on the released weights and the validation clip (`run_reference.py canary`),
@@ -491,7 +491,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   table is the sinusoid **scaled by `1/sqrt(d)`**, which the reference adds to the unscaled token
   embedding; the unscaled table left the decoder predicting the wrong distribution while the encoder
   stayed exact. The output projection is tied to the token embedding (shared storage), which the oracle
-  clones so both tensors save independently. The tokenizer is the release's `tokenizer.json`, a
+  clones so both tensors save independently. The prompt's leading `▁` (16053) is what SentencePiece puts before a
+  text that starts with a control token, so NeMo trains and transcribes with it; the release's `tokenizer.json`
+  does not add it. The oracle takes the prompt from NeMo's formatter, since a prompt written by hand hid the
+  missing token. The tokenizer is the release's `tokenizer.json`, a
   **Metaspace BPE** (`NFKMLXCanaryTokenizer`: the `▁` word marker, control tokens dropped from decoded
   text), read for the task prompt and to decode the ids. `NFKMLXCanary.backend(directoryURL:)` (`@objc
   backendWithDirectoryURL:error:`) reads `NFKInputAudio` (resampled to 16 kHz), the spoken language under
@@ -518,10 +521,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   a 40 s chunk. Measured: the merge matches NeMo's own functions (nemo-toolkit in the `nemo` env) on 400
   random overlapping transcripts, 40 of them in `NFKMLXCanaryChunkingTests.testChunkTranscriptsMergeAsTheReferenceMergesThem`,
   and the chunk sizes and ranges match at eight lengths. `testALongRecordingDecodesEachChunkAndMergesTheirIds`
-  runs a 45 s recording through the tiny net. **Customization is trainable at LoRA, with no recipe
-  written yet.** NeMo publishes `transf_loss`; its prompt loss mask is off by default and unset in the
-  release's config. NVIDIA trains the whole model, so LoRA is this package's choice. A 1B encoder-decoder
-  trains on `(audio, transcript)` pairs the way the shipped Whisper recipe does. The release directory holds
+  runs a 45 s recording through the tiny net. The release directory holds
   `tokenizer.json` and either the `canary-1b-v2.nemo` archive the repository serves, read in place through
   `NFKMLXNemoArchive` (Parakeet's reader), or the unpacked `model_weights.ckpt`
   (`NFKMLXCanary.releaseCheckpoint(inDirectory:)`), so the registry name loads the download as served.
@@ -530,6 +530,15 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   parameters, and it is read ahead of a `.ckpt` or an archive. `NFKMLXParakeet.save` does the same with the
   release's piece table. The release is
   `nvidia/canary-1b-v2` (~6 GB `.nemo`), the `nemo` oracle env. `IK_VAL_CANARY`, `IK_PARITY_CANARY`.
+  Customization: `NFKMLXCanary.fineTune` (`NFKMLXCanaryTraining.swift`), NeMo's `EncDecMultiTaskModel.training_step` under the
+  release's own `model_config.yaml`. NVIDIA trains every weight, so LoRA, its rank, and its rate are this package's choice. The
+  default adapts the decoder's attention projections, and `.lora` adds the encoder's. The prompt is scored with the text, since
+  NeMo's prompt mask is off by default and unset in the release's config.
+  - `run_reference.py canary_loss` (`IK_PARITY_CANARY_LOSS`, `nemo` env) reads the release for its tokenizer and runs the step at
+    a tiny random configuration.
+  - The released 1B takes 0.32 s a step on an M1 Max over 20 tokens and peaks at 6.0 GB, its float32 weights held beside the
+    bfloat16 copy the passes compute in. Forty steps at 1e-3 teach it a transcript of its own, and the release with the saved
+    adapters held beside it gives it.
 - `NFKMLXWav2Vec2` / `NFKMLXWav2Vec2Net` / `NFKMLXWav2Vec2Backend` (`@objc`) — **Wav2Vec2 and HuBERT**
   (transformers `Wav2Vec2Model` / `HubertModel` and their `…ForCTC` heads, Meta, Apache-2.0), the
   self-supervised speech encoders that read the raw 16 kHz waveform, in one configuration-driven network.

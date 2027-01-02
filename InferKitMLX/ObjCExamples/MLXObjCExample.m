@@ -2699,6 +2699,25 @@
 	XCTAssertTrue([NFKMLXGraniteSpeech respondsToSelector:@selector(graniteSpeechBackendWithDirectoryURL:error:)]);
 }
 
+// Docs/examples.md: Teaching Canary your own recordings. The fine-tune's settings, its entry, and the factory that
+// loads the adapter it writes; a run reads a release, which the Swift tests cover.
+- (void)testCanaryFineTuneReachesObjectiveC
+{
+	NFKMLXCanaryFineTuneOptions *options = [[NFKMLXCanaryFineTuneOptions alloc] init];
+	XCTAssertEqual(options.rank, 8);
+	XCTAssertEqualWithAccuracy(options.alpha, 16.0f, 1e-6);
+	XCTAssertEqualWithAccuracy(options.networkDropout, NFKMLXCanary.referenceDropout, 1e-6);
+	XCTAssertEqualWithAccuracy(options.learningRate, NFKMLXCanary.adapterLearningRate, 1e-12);
+	XCTAssertEqualWithAccuracy(options.weightDecay, NFKMLXCanary.referenceWeightDecay, 1e-12);
+	XCTAssertFalse(options.adaptsEncoder);
+	XCTAssertTrue(options.scoresPrompt);
+	XCTAssertTrue(options.masksSpectrogram);
+	XCTAssertNil(options.targetLanguage);
+	XCTAssertTrue([NFKMLXCanaryFineTuning respondsToSelector:
+	               @selector(fineTuneWithDirectoryURL:audio:texts:options:outputDirectoryURL:error:)]);
+	XCTAssertTrue([NFKMLXModelRegistry respondsToSelector:@selector(backendNamed:weightsURL:options:error:)]);
+}
+
 // Docs/examples.md: Teaching Voxtral your own recordings. The fine-tune's settings, its entry, and the factories
 // that load the adapter or the release it writes; a run reads a release, which the Swift tests cover.
 - (void)testVoxtralFineTuneReachesObjectiveC

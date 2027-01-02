@@ -295,6 +295,25 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertTrue(history.allSatisfy(\.isFinite))
     }
 
+    // Docs/examples.md: Teaching Canary your own recordings
+    func testExampleTeachingCanaryOwnRecordings() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A tiny network stands in for a release; an example is the clip's features and the ids of the prompt,
+        // the text, and the end token.
+        let tiny = NFKMLXCanaryNet(.tiny)
+        let example = NFKMLXCanaryTrainingExample(features: MLXRandom.normal([1, 100, 16]),
+                                                  tokens: [7, 4, 16, 14, 14, 5, 9, 11, 13, 21, 8, 30, 3], promptLength: 9)
+        let history = try NFKMLXCanary.fineTune(tiny, examples: { _ in example }, trainable: .decoderLoRA(rank: 2), steps: 2)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertTrue(history.allSatisfy(\.isFinite))
+
+        let tuned = FileManager.default.temporaryDirectory.appendingPathComponent("canary-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+        try NFKMLXCanary.saveAdapters(of: tiny, toDirectoryURL: tuned, baseModel: "nvidia/canary-1b-v2")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tuned.appendingPathComponent("adapter_model.safetensors").path))
+    }
+
     // Docs/examples.md: Teaching Voxtral your own recordings
     func testExampleTeachingVoxtralOwnRecordings() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

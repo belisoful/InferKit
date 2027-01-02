@@ -690,6 +690,25 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Canary fine-tunes on your own recordings and holds LoRA adapters
+
+- `NFKMLXCanary.fineTune` trains Canary-1B-v2 on clips and their transcripts or translations with NeMo's loss,
+  the release's masks on the spectrogram, and its dropout. NVIDIA trains every weight and publishes no adapter
+  recipe. A run here trains LoRA on the decoder's attention, at rank 8, alpha 16, and a constant 1e-4, which are
+  this package's choices. `NFKMLXCanaryTrainable.lora` adapts the encoder's attention as well.
+- `NFKMLXCanaryExampleReader` builds an example from a clip under 40 seconds and its text, with the release's
+  tokenizer and the prompt the backend writes for the two languages.
+- Canary's prompt starts with the bare `▁` token NeMo trains and transcribes with. The backend left it out.
+- `NFKMLXCanaryObjective` scores the prompt beside the text, as the release does, or the text alone, and
+  takes NeMo's label smoothing.
+- `NFKMLXLearningRateSchedule.nemoInverseSquareRoot` is NeMo's `InverseSquareRootAnnealing`, the schedule the
+  release trained with. `NFKMLXCanary.referenceSchedule(steps:)` gives it at the release's settings.
+- `saveAdapters(of:toDirectoryURL:baseModel:)` writes PEFT's two files under NeMo's layer names. The Canary
+  entry takes the `adapters` load option, lists `nvidia/canary-1b-v2` under `adapterBases`, and reads
+  `NFKParameterAdapterStrengths` per request. `NFKMLXCanary.backend(directoryURL:adapters:configuration:)`
+  holds the same files.
+- Objective-C runs the whole sequence through `NFKMLXCanaryFineTuning` and `NFKMLXCanaryFineTuneOptions`.
+
 #### Voxtral fine-tunes on your own recordings and holds LoRA adapters
 
 - `NFKMLXVoxtral.fineTune` trains Voxtral Mini 3B by a community recipe, Deep-unlearning/Finetune-Voxtral-ASR;
