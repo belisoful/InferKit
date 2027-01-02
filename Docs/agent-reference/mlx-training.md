@@ -442,6 +442,7 @@ transfer, AdaIN) lists nothing for it.
 | Marigold | prs-eth/Marigold 2bfbdea `marigold_depth_trainer.py`: Adam 3e-5 under `IterExponential`, no clip, multi-resolution noise at strength 0.9, 32 pictures an update, the whole UNet | LoRA by default, at diffusers' rank 4 and 1e-4; `.everything` takes the trainer's level and rate; the schedule the release samples on, where the trainer's own ends without signal |
 | Stable Diffusion ×4 upscaler | Stability-AI/stablediffusion cf1d67a `ddpm.py` and `x4-upscaling.yaml`: AdamW 1e-4, a constant rate, the whole UNet | LoRA by default; how the small pictures are made, which the code does not publish: a bicubic reduction, or the caller's own |
 | BiRefNet | ZhengPeng7/BiRefNet 0dcc783 `train.py` and `config.py`: AdamW at a decay of 0.01, 1e-4 or 1e-5 by the task times the square root of a quarter of the batch, a constant rate, no clip, the whole network | a frozen backbone by default; the closing passes run only when asked; the crop and the synthesized backgrounds, which `config.py` switches off; the recipe steps on the batch `examples` returns |
+| Robust Video Matting | PeterL1n/RobustVideoMatting 53d74c6 `train.py` and `documentation/training.md`: Adam, no decay, no clip, a constant rate a group for each of the four stages (`NFKMLXRVMStage`), 2e-4 down to 1e-5 | the redrawn size of each batch, which the caller's clips set; the batch of 4 clips |
 | RAFT | princeton-vl/RAFT 2888e15 `train.py` with `train_standard.sh`: AdamW at a peak of 4e-4 on the first stage, 1.25e-4 on the next two, and 1e-4 on the last, clip 1; a one-cycle over the run plus 100 updates that rises for its first twentieth, then falls in a line | each stage's own range of resizing: the examples draw the Sintel stage's; the recipe steps on the batch `examples` returns |
 | RetinaFace | biubug6/Pytorch_Retinaface b984b4b `train.py` and `cfg_mnet`: `torch.optim.SGD` 1e-3, momentum 0.9, weight decay 5e-4 on every parameter, no clip; ×0.1 at epochs 190 and 220 of 250 (`NFKMLXRetinaFace.referenceSchedule(steps:)`) | `preproc`'s random crop, color distortion, mirror, and 640-pixel resize, the caller's data choices; the batch of 32 (`NFKMLXRetinaFace.referenceBatchSize`) |
 | RT-DETR | lyuwenyu/RT-DETR, each release's configuration: its AdamW groups and freezing (`referenceRecipe(for:)`), clip 0.1, RT-DETRv2's 2,000-update linear warm-up, a constant rate otherwise; the weight average kept | photometric distortion, zoom-out, IoU crop, and flips, the caller's data choices |
@@ -457,8 +458,8 @@ counts below are the ledger's, over its 191 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 123 |
-| `trainable`, no recipe yet | 3 |
+| `ships` | 126 |
+| `trainable`, no recipe yet | 0 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 22 |

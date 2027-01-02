@@ -247,6 +247,13 @@ The figures have three limits:
 - ``NFKMLXBiRefNetObjective``
 - ``NFKMLXBiRefNetFineTuneOptions``
 - ``NFKMLXRVM``
+- ``NFKMLXRVMNet``
+- ``NFKMLXRVMFootage``
+- ``NFKMLXRVMTrainingClip``
+- ``NFKMLXRVMObjective``
+- ``NFKMLXRVMStage``
+- ``NFKMLXRVMTrainable``
+- ``NFKMLXRVMFineTuneOptions``
 - ``NFKMLXMODNet``
 - ``NFKMLXMODNetNet``
 - ``NFKMLXMODNetTrainingExample``

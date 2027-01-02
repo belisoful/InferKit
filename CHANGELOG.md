@@ -690,6 +690,17 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Robust Video Matting learns from your own clips
+
+- `NFKMLXRVM.fineTune` trains the video matting network on whole clips at its authors' objective: a matting step at a reduced
+  size, a full-size step through the guided filter, and a segmentation step on frames with a hard mask.
+- `NFKMLXRVMFootage` holds the material, and `NFKMLXRVM.trainingClip` reads a clip from it: a cut-out subject over a scene,
+  played at a drawn speed and direction.
+- `NFKMLXRVMNet` and `NFKMLXRVM.network(weightsURL:configuration:)` are public, so Swift threads the recurrent state itself.
+- Objective-C trains through `fineTuneWithVariant:weightsURL:footage:options:outputURL:error:`.
+- The MobileNetV3 encoder's running statistics follow a training batch at torchvision's momentum of 0.01. They followed at 0.1.
+- A seeded clip moves its subject and its scene and changes their colors, grain, focus, and pace, as the authors' data sets do.
+
 #### Chatterbox fine-tunes on your own recordings
 
 - `NFKMLXChatterbox.fineTuneT3` trains the T3 of the English and multilingual releases on recordings and their

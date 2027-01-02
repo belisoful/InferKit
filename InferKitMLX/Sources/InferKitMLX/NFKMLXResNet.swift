@@ -73,14 +73,14 @@ final class NFKResNetBottleneck: Module {
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        var out = relu(bn1(conv1(x)))
-        out = relu(bn2(conv2(out)))
-        out = bn3(conv3(out))
+        var out = NFKRectifierSides.relu(bn1(NFKFloat64Convolution.apply(conv1, x)))
+        out = NFKRectifierSides.relu(bn2(NFKFloat64Convolution.apply(conv2, out)))
+        out = bn3(NFKFloat64Convolution.apply(conv3, out))
         var identity = x
         if let downsampleConv, let downsampleBN {
-            identity = downsampleBN(downsampleConv(x))
+            identity = downsampleBN(NFKFloat64Convolution.apply(downsampleConv, x))
         }
-        return relu(out + identity)
+        return NFKRectifierSides.relu(out + identity)
     }
 }
 
@@ -136,7 +136,7 @@ final class NFKMLXResNetBackbone: Module {
     /// stages one (1/4), two (1/8), and four — at 1/16 when the last two stages are dilated as RVM's
     /// backbone is, 1/32 otherwise.
     func taps(_ x: MLXArray) -> (MLXArray, MLXArray, MLXArray, MLXArray) {
-        let stem = relu(bn1(conv1(x)))
+        let stem = NFKRectifierSides.relu(bn1(NFKFloat64Convolution.apply(conv1, x)))
         var out = NFKMLXResample.maxPooled(stem, kernel: 3, stride: 2, padding: 1)
         for block in layer1 { out = block(out) }
         let first = out
@@ -149,7 +149,8 @@ final class NFKMLXResNetBackbone: Module {
 
     /// The outputs of stages three and four, which a segmentation head and its auxiliary head read.
     func lastTwoStages(_ x: MLXArray) -> (third: MLXArray, fourth: MLXArray) {
-        var out = NFKMLXResample.maxPooled(relu(bn1(conv1(x))), kernel: 3, stride: 2, padding: 1)
+        let stem = NFKRectifierSides.relu(bn1(NFKFloat64Convolution.apply(conv1, x)))
+        var out = NFKMLXResample.maxPooled(stem, kernel: 3, stride: 2, padding: 1)
         for block in layer1 + layer2 + layer3 { out = block(out) }
         let third = out
         for block in layer4 { out = block(out) }

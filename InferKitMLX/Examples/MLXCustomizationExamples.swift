@@ -1694,6 +1694,29 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertEqual(estimator.backendIdentifier, NFKMLXRAFT.modelName)
     }
 
+    // Docs/examples.md: Teaching video matting your own subjects
+    func testExampleTeachingVideoMattingYourOwnSubjects() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        let tuned = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rvm-\(UUID().uuidString).safetensors")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+
+        // A real run loads the release and films a subject; flat frames stand in.
+        let colors = [Self.gray(64, level: 200), Self.gray(64, level: 210)]
+        let mattes = [Self.gray(64, level: 255), Self.gray(64, level: 128)]
+        let footage = try NFKMLXRVMFootage(foregrounds: colors, mattes: mattes, backgrounds: [Self.gray(64, level: 40)])
+        let net = try NFKMLXRVM.network(weightsURL: nil)
+        let history = try NFKMLXRVM.fineTune(net, clips: { step in
+            [try NFKMLXRVM.trainingClip(footage, length: 3, width: 64, height: 64, seed: UInt64(step))]
+        }, stage: .refinement, steps: 2)
+        XCTAssertEqual(history.count, 2)
+
+        try NFKMLXWeights.save(net, to: tuned)
+        let matter = try NFKMLXRVM.backend(weightsURL: tuned)
+        XCTAssertEqual(matter.backendIdentifier, NFKMLXRVM.modelName)
+    }
+
     // Docs/examples.md: Fine-tuning Zero-DCE++
     func testExampleFineTuningZeroDCEPlus() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

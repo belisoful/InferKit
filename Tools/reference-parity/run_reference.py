@@ -3761,6 +3761,173 @@ def run_pose(image, checkpoint):
     return heatmaps[0].permute(1, 2, 0).contiguous()            # [H/4, W/4, joints] to match NHWC
 
 
+def run_rvm_loss(image, checkpoint):
+    """Training steps of PeterL1n/RobustVideoMatting (53d74c6) from its own `model/` and `train_loss.py`, on the released
+    weights in float64.
+
+    `matting` runs three frames of two clips at full size, `refined` two frames of one clip at half size through the guided
+    filter, and `segmentation` three frames of two clips against a binary mask. Each holds its loss terms, the last output,
+    the gradient's norm for every parameter the pass reaches, and the gradients of at most 100,000 values; `matting` also the
+    running statistics after the pass. `trained::` holds how far a matting, a segmentation, and a second matting update move
+    a few weights under `train.py`'s optimizer at stage four's rates. `idle::` names each gradient that is zero in float64,
+    with the norm a float32 pass leaves there, and `d::` holds, for every other one, how far a float32 pass lands from it over
+    its norm. `r::` holds that distance for 24 more float32 passes whose picture and weights each move by at most one unit in
+    the last place, and `r.output` how far their mattes move: some units sit at a kink, and rounding decides their side. The
+    pictures are rounded to the record's float32 before any pass reads them. The repository pins torch 1.9, whose `zero_grad`
+    leaves zeros, so the segmentation head moves again on the update after its own.
+    `stage.` holds each stage's rates from `documentation/training.md`. IK_RVM_SRC is the repository's root, and
+    `--checkpoint` a release as `.pth` or safetensors, MobileNetV3's or ResNet-50's. `image` unused.
+    """
+    import ast
+    import re
+    import types
+
+    source = os.environ["IK_RVM_SRC"]
+    sys.path.insert(0, source)
+    from model import MattingNetwork
+    from train_loss import matting_loss, segmentation_loss
+
+    if checkpoint.endswith(".safetensors"):
+        from safetensors.torch import load_file
+        state = load_file(checkpoint)
+    else:
+        state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    variant = "resnet50" if "backbone.layer1.0.conv1.weight" in state else "mobilenetv3"
+
+    def released():
+        model = MattingNetwork(variant)
+        missing, unexpected = model.load_state_dict(state, strict=False)
+        assert not unexpected and all("num_batches_tracked" in name for name in missing), (missing, unexpected)
+        return model.double().train()
+
+    extra = {}
+    with open(os.path.join(source, "documentation", "training.md")) as handle:
+        guide = handle.read()
+    parts = ("backbone", "aspp", "decoder", "refiner")
+    stages = [[float(re.search(rf"--learning-rate-{part} ([\d.]+)", section).group(1)) for part in parts]
+              for section in guide.split("### Stage ")[1:]]
+    assert len(stages) == 4
+    for index, row in enumerate(stages):
+        extra[f"stage.{index + 1}"] = torch.tensor(row, dtype=torch.float64)
+
+    # What the float32 record holds, so the reference computes on the arrays a reader gets: a gradient here follows the last
+    # digit of a picture.
+    def stored(tensor):
+        return tensor.float().double()
+
+    # A soft disc of one color drifting over a slow gradient, so the alpha moves and holds every value between 0 and 1.
+    def clip(count, length, height, width):
+        rows, columns = torch.meshgrid(torch.arange(height, dtype=torch.float64), torch.arange(width, dtype=torch.float64),
+                                       indexing="ij")
+        alphas, foregrounds, backgrounds = [], [], []
+        for index in range(count):
+            for frame in range(length):
+                down, across = height * (0.45 + 0.03 * frame), width * (0.4 + 0.1 * index + 0.04 * frame)
+                distance = ((rows - down) ** 2 + (columns - across) ** 2).sqrt()
+                alphas.append(((0.32 * height - distance) / 9 + 0.5).clamp(0, 1)[None])
+                texture = 0.5 + 0.2 * torch.sin(rows / 7 + index) * torch.cos(columns / 9 + frame)
+                foregrounds.append(torch.stack([texture + 0.25, texture, texture * 0.6]))
+                backgrounds.append(torch.stack([rows / height * 0.4, columns / width * 0.7,
+                                                0.3 + 0.1 * torch.sin(columns / 13 - frame)]))
+        return [stored(torch.stack(part).reshape(count, length, -1, height, width)) for part in (foregrounds, alphas, backgrounds)]
+
+    def written(tensor):
+        return tensor.detach().permute(0, 1, 3, 4, 2).contiguous()
+
+    cases = {"matting": (clip(2, 3, 96, 128), 1), "refined": (clip(1, 2, 128, 160), 0.5),
+             "segmentation": (clip(2, 3, 96, 128), 1)}
+    summary = []
+
+    def score(model, name, dtype=torch.float64, nudge=lambda tensor: tensor):
+        parts, ratio = cases[name]
+        foreground, alpha, background = parts
+        pictures = nudge(stored(foreground * alpha + background * (1 - alpha)).to(dtype))
+        foreground, alpha = foreground.to(dtype), alpha.to(dtype)
+        if name == "segmentation":
+            mask = alpha.gt(0.5).to(dtype)
+            predicted = model(pictures, segmentation_pass=True)[0]
+            return {"total": segmentation_loss(predicted, mask)}, predicted, pictures, mask
+        predicted, matte = model(pictures, downsample_ratio=ratio)[:2]
+        return matting_loss(predicted, matte, foreground, alpha), matte, pictures, alpha
+
+    for name in cases:
+        model = released()
+        terms, output, pictures, truth = score(model, name)
+        terms["total"].backward()
+        single = released().float()
+        score(single, name, torch.float32)[0]["total"].backward()
+        single = dict(single.named_parameters())
+        moves = {key: [] for key, parameter in model.named_parameters()
+                 if parameter.grad is not None and parameter.grad.norm() >= 1e-12}
+        drifts, spread = [], []
+        for draw in range(24):
+            generator = torch.Generator().manual_seed(100 + draw)
+            moved = released().float()
+            with torch.no_grad():
+                for parameter in moved.parameters():
+                    parameter.copy_(_nudged(parameter, generator))
+            again = score(moved, name, torch.float32, lambda tensor: _nudged(tensor, generator))
+            again[0]["total"].backward()
+            drifts.append((again[1].detach().double() - output).abs().max().item())
+            exact = dict(model.named_parameters())
+            for key, parameter in moved.named_parameters():
+                if key in moves:
+                    moves[key].append(((parameter.grad.double() - exact[key].grad).norm() / exact[key].grad.norm()).item())
+            spread.append(max((distances[-1], key) for key, distances in moves.items()))
+        extra[f"{name}.r.output"] = torch.tensor(drifts, dtype=torch.float64)
+        extra[f"{name}.pictures"], extra[f"{name}.truth"] = written(pictures), written(truth)
+        extra[f"{name}.foreground"], extra[f"{name}.output"] = written(cases[name][0][0]), written(output)
+        for term, value in terms.items():
+            extra[f"{name}.{term}"] = value.detach().reshape(1)
+        reached, farthest = 0, (0.0, "")
+        for key, parameter in model.named_parameters():
+            if parameter.grad is None:
+                continue
+            reached += 1
+            extra[f"{name}.n::{key}"] = parameter.grad.norm().reshape(1)
+            if parameter.grad.norm() < 1e-12:
+                extra[f"{name}.idle::{key}"] = single[key].grad.double().norm().reshape(1)
+            else:
+                apart = (single[key].grad.double() - parameter.grad).norm() / parameter.grad.norm()
+                extra[f"{name}.d::{key}"] = apart.reshape(1)
+                farthest = max(farthest, (apart.item(), key))
+                extra[f"{name}.r::{key}"] = torch.tensor(moves[key], dtype=torch.float64)
+            if parameter.numel() <= 100_000:
+                extra[f"{name}.g::{key}"] = parameter.grad.detach().clone().contiguous()
+        if name == "matting":
+            for key, value in model.named_buffers():
+                if "running" in key:
+                    extra[f"s::{key}"] = value.detach().clone().contiguous()
+        for index, (distance, key) in enumerate(spread):
+            print(f"  {name} rerun {index}: matte within {drifts[index]:.3e}, gradients within {distance:.3e} ({key})")
+        summary.append(f"{name} {terms['total'].item():.6f} over {reached} (float32 within {farthest[0]:.3e}, {farthest[1]})")
+
+    # `init_model` builds the optimizer between its distributed wrappers, so the one statement is lifted out of it.
+    with open(os.path.join(source, "train.py")) as handle:
+        tree = ast.parse(handle.read())
+    built = [node for node in ast.walk(tree) if isinstance(node, ast.Assign)
+             and getattr(node.targets[0], "attr", "") == "optimizer"]
+    assert len(built) == 1
+    model = released()
+    rates = {f"learning_rate_{part}": rate for part, rate in zip(parts, stages[3])}
+    trainer = types.SimpleNamespace(model=model, args=types.SimpleNamespace(**rates))
+    exec(compile(ast.Module(body=built, type_ignores=[]), "train.py", "exec"), {"Adam": torch.optim.Adam, "self": trainer})
+    followed = ["project_mat.conv.weight", "project_seg.conv.weight", "decoder.decode0.conv.3.weight", "decoder.decode4.gru.hh.0.weight",
+                "aspp.aspp2.1.weight", "refiner.conv.6.weight"]
+    before = {key: value.detach().clone() for key, value in model.named_parameters() if key in followed}
+    assert len(before) == len(followed)
+    for name in ("matting", "segmentation", "matting"):
+        score(model, name)[0]["total"].backward()
+        trainer.optimizer.step()
+        trainer.optimizer.zero_grad(set_to_none=False)
+    for key, value in model.named_parameters():
+        if key in before:
+            extra[f"trained::{key}"] = (value.detach() - before[key]).contiguous()
+    print(f"rvm loss ({variant}): " + ", ".join(summary) + " tensors")
+    globals()["_extra"] = extra
+    return extra["matting.output"].clone()
+
+
 def run_rvm(image, checkpoint):
     """Robust Video Matting first-frame alpha, `[H, W]` in 0...1, from the reference `MattingNetwork`.
 
@@ -32948,7 +33115,7 @@ CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run
                      "swinir": run_swinir, "super_resolution_loss": run_super_resolution_loss,
                      "sd_unet": run_sd_unet, "sd_vae": run_sd_vae, "sd_text_encoder": run_sd_text_encoder, "sd_text_to_image": run_sd_text_to_image, "convtasnet": run_convtasnet, "demucs": run_demucs, "htdemucs": run_htdemucs, "htdemucs_bag": run_htdemucs_bag, "denoiser": run_denoiser,
                      "side_map_loss": run_side_map_loss, "vad": run_vad, "vad_training": run_vad_training, "deeplab": run_deeplab, "u2net": run_u2net, "isnet": run_isnet, "adain": run_adain, "hat": run_hat, "pose": run_pose,
-                     "raft_loss": run_raft_loss, "fastspeech2_loss": run_fastspeech2_loss, "audio_tagger": run_audio_tagger, "raft": run_raft, "rvm": run_rvm, "chronos_loss": run_chronos_loss,
+                     "rvm_loss": run_rvm_loss, "raft_loss": run_raft_loss, "fastspeech2_loss": run_fastspeech2_loss, "audio_tagger": run_audio_tagger, "raft": run_raft, "rvm": run_rvm, "chronos_loss": run_chronos_loss,
                      "depth": run_depth, "depth_encoder": run_depth_encoder, "depth3": run_depth3,
                      "gemma2_loss": run_gemma2_loss, "canary_loss": run_canary_loss, "voxtral_loss": run_voxtral_loss, "granite_speech_loss": run_granite_speech_loss, "qwen3vl_loss": run_qwen3vl_loss, "smolvlm_loss": run_smolvlm_loss, "modnet_loss": run_modnet_loss, "basicvsr_loss": run_basicvsr_loss, "bisenetv2_loss": run_bisenetv2_loss, "modernbert_reranker_loss": run_modernbert_reranker_loss, "videosr": run_videosr, "yolo": run_yolo, "yolo_generation": run_yolo_generation, "nafnet": run_nafnet, "rife": run_rife, "rife_v4": run_rife_v4, "modnet": run_modnet, "bisenet": run_bisenet, "bisenetv2": run_bisenetv2, "siggraph17": run_siggraph17, "whisper": run_whisper, "lama": run_lama, "yolo_detections": run_yolo_detections, "codeformer": run_codeformer, "retinaface": run_retinaface, "qwen3": run_qwen3, "qwen3_adapters": run_qwen3_adapters, "gemma3_adapters": run_gemma3_adapters, "gemma4_adapters": run_gemma4_adapters, "gemma3n_adapters": run_gemma3n_adapters, "qwen3vl_adapters": run_qwen3vl_adapters, "pixtral_tiny_adapters": run_pixtral_tiny_adapters, "madlad_adapters": run_madlad_adapters, "generated_decoder_adapters": run_generated_decoder_adapters, "whisper_adapters": run_whisper_adapters, "flux_adapters": run_flux_adapters, "flux2_adapters": run_flux2_adapters, "zimage_adapters": run_zimage_adapters, "sd35_adapters": run_sd35_adapters, "ltxv_adapters": run_ltxv_adapters, "stable_audio_adapters": run_stable_audio_adapters, "qwen_image_adapters": run_qwen_image_adapters, "qwen3_embedding": run_qwen3_embedding, "embeddinggemma": run_embeddinggemma, "modernbert_reranker": run_modernbert_reranker, "smolvlm": run_smolvlm, "smolvlm_tokenizer": run_smolvlm_tokenizer, "qwen3vl": run_qwen3vl, "qwen3vl_embedding": run_qwen3vl_embedding, "qwen3vl_reranker": run_qwen3vl_reranker, "gguf": run_gguf, "gguf_lm": run_gguf_lm, "qwen3_moe": run_qwen3_moe, "mixtral": run_mixtral, "mamba2": run_mamba2, "mamba2_real": run_mamba2_real, "granite_hybrid": run_granite_hybrid, "granite_hybrid_moe": run_granite_hybrid_moe, "granite_hybrid_loss": run_granite_hybrid_loss, "granite_hybrid_real": run_granite_hybrid_real, "nemotron_h": run_nemotron_h, "nemotron_h_loss": run_nemotron_h_loss, "denoiser_training": run_denoiser_training, "frcrn_training": run_frcrn_training, "mossformer2_training": run_mossformer2_training, "retinaface_training": run_retinaface_training, "depth_anything_metric_training": run_depth_anything_metric_training, "siggraph17_training": run_siggraph17_training, "eccv16_training": run_eccv16_training, "rife_v4_training": run_rife_v4_training, "zero_dce_plus_training": run_zero_dce_plus_training, "nafnet_training": run_nafnet_training, "style_transfer_training": run_style_transfer_training, "adain_training": run_adain_training, "demucs_training": run_demucs_training, "htdemucs_training": run_htdemucs_training, "qwen3_loss": run_qwen3_loss, "qwen3_5_loss": run_qwen3_5_loss, "gemma3_loss": run_gemma3_loss, "nemotron_h_real": run_nemotron_h_real, "granite_speech": run_granite_speech, "granite_speech_real": run_granite_speech_real, "voxtral": run_voxtral, "voxtral_real": run_voxtral_real, "qwen2_moe": run_qwen2_moe, "gpt_oss": run_gpt_oss, "gemma4": run_gemma4, "gemma3": run_gemma3, "gemma3n": run_gemma3n, "gemma3n_conditional_real": run_gemma3n_conditional_real, "gemma3n_vision_real": run_gemma3n_vision_real, "gemma3n_audio_real": run_gemma3n_audio_real, "gemma3n_mel": run_gemma3n_mel, "gemma3_vision_real": run_gemma3_vision_real, "gemma3_conditional_real": run_gemma3_conditional_real, "shieldgemma2_real": run_shieldgemma2_real, "t5gemma2": run_t5gemma2, "t5gemma2_loss": run_t5gemma2_loss, "gemma4_moe": run_gemma4_moe, "gemma4_unified": run_gemma4_unified, "gemma4_vision": run_gemma4_vision, "gemma4_audio": run_gemma4_audio, "gemma4_mel": run_gemma4_mel, "gemma4_embedder": run_gemma4_embedder, "gemma4_audio_real": run_gemma4_audio_real, "gemma4_conditional_real": run_gemma4_conditional_real, "gemma4_vision_real": run_gemma4_vision_real, "gemma4_vision_padded_real": run_gemma4_vision_padded_real, "gemma4_conditional_budget_real": run_gemma4_conditional_budget_real, "gemma4_release_chat_real": run_gemma4_release_chat_real, "qwen3_5": run_qwen3_5, "qwen3_5_cached": run_qwen3_5_cached, "deepseek_v41_tokens": run_deepseek_v41_tokens, "deepseek_v41_quant": run_deepseek_v41_quant, "deepseek_quant": run_deepseek_quant, "gpt_oss_quant": run_gpt_oss_quant, "metricgan": run_metricgan, "cmgan": run_cmgan, "cmgan_segments": run_cmgan_segments, "sd_vae_tiled": run_sd_vae_tiled, "mpsenet_inference": run_mpsenet_inference, "frcrn": run_frcrn, "mossformer2_sr": run_mossformer2_sr, "nuwave2": run_nuwave2, "nuwave2_loss": run_nuwave2_loss, "apollo": run_apollo, "deepseek_v4": run_deepseek_v4, "hifigan": run_hifigan, "fastspeech2": run_fastspeech2, "music_vocoder": run_music_vocoder, "music_depth": run_music_depth, "music_condition": run_music_condition, "music_dit": run_music_dit, "music_ar": run_music_ar, "music_tokenizer": run_music_tokenizer,
                      "zero_dce": run_zero_dce, "style_transfer": run_style_transfer,
@@ -48466,6 +48633,39 @@ def run_raft_sparse(image):
 
 
 MODELS["raft_sparse"] = run_raft_sparse
+
+
+def run_tensor_changes(image):
+    """torchvision's changes to float pictures, which RobustVideoMatting's `dataset/augmentation.py` makes frame by frame.
+
+    `clip` is three crops of the plate, [3, 40, 56, 3], one of them without color. `brightness`, `contrast`, and `saturation`
+    take frame K by row K of `factors`, and `hue` by row K of `turns`, doubles as their int64 bit patterns; `gray`,
+    `sharpness` at 6.5, and `blurred` (nine taps at a deviation of 4.3) take all three alike. float32, as the data set
+    computes. Weight-free."""
+    from torchvision.transforms import functional as F
+
+    plate = np.asarray(image, dtype=np.float32)
+    crops = [plate[top:top + 40, 20:76].copy() for top in (10, 60, 110)]
+    crops[2][:] = crops[2].mean(axis=2, keepdims=True)
+    crops[0][:4, :8], crops[0][:4, 8:16] = 0, 1
+    clip = torch.from_numpy(np.stack(crops)).permute(0, 3, 1, 2).contiguous()
+    factors, turns = [0.55, 1.0, 1.8], [-0.31, 0.04, 0.5]
+
+    extra = {"clip": clip.permute(0, 2, 3, 1).contiguous(), "factors": torch.tensor(factors, dtype=torch.float64).view(torch.int64),
+             "turns": torch.tensor(turns, dtype=torch.float64).view(torch.int64)}
+    def put(name, frames):
+        extra[name] = torch.stack(list(frames)).permute(0, 2, 3, 1).contiguous()
+    put("gray", F.rgb_to_grayscale(clip))
+    for name, change in (("brightness", F.adjust_brightness), ("contrast", F.adjust_contrast), ("saturation", F.adjust_saturation)):
+        put(name, [change(frame, factor) for frame, factor in zip(clip, factors)])
+    put("hue", [F.adjust_hue(frame, turn) for frame, turn in zip(clip, turns)])
+    put("sharpness", F.adjust_sharpness(clip, 6.5))
+    put("blurred", F.gaussian_blur(clip, 9, sigma=4.3))
+    globals()["_extra"] = extra
+    return torch.zeros(1)
+
+
+MODELS["tensor_changes"] = run_tensor_changes
 
 
 if __name__ == "__main__":

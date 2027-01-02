@@ -586,6 +586,7 @@ models.
 - **`NFKMLXRVM`** — real video matting (Robust Video Matting, both released encoders — MobileNetV3 and ResNet-50): an encoder, LR-ASPP, and a **recurrent
   ConvGRU decoder** that carries state across frames, run through the matting backend (single frame) or
   `NFKMLXRVMNet.forward` (video, state threaded) for background removal without a green screen.
+  `fineTune` trains it on your own clips at its authors' objective.
 - **`NFKMLXCodeFormer`** — real face restoration: a VQGAN encoder/generator with a Transformer that
   predicts codebook indices, run through the module backend (aligned face → restored face).
 - **`NFKMLXZeroDCE`** — real low-light enhancement: the Zero-DCE DCE-Net estimates pixel-wise tone
@@ -1306,7 +1307,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred twenty-three models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred twenty-six models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

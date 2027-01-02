@@ -68,3 +68,39 @@ enum NFKFloat64Layers {
         return stopGradient(bounded * slope * series) + stopGradient(slope) * (x - stopGradient(x))
     }
 }
+
+/// The side of zero each unit of a pass's rectifiers falls on, recorded in one pass and taken again in another.
+///
+/// @discussion A rectifier passes a unit's whole gradient or none of it. A unit within rounding of zero lands on either side
+/// at float32, and one in a network's last stage moves every gradient below it by percents. A float32 step that takes the
+/// float64 step's sides is comparable to it everywhere.
+final class NFKRectifierSides: @unchecked Sendable {
+    /// The passes read this one; with none, a rectifier is MLX's own.
+    @TaskLocal static var current: NFKRectifierSides?
+
+    private var recorded: [MLXArray]?
+    /// What the last pass's rectifiers read, in order.
+    private(set) var inputs = [MLXArray]()
+
+    /// Runs `body` with every rectifier recording what it reads, kept in float32 so that a pass on the GPU can read it.
+    func recording<Result>(_ body: () throws -> Result) rethrows -> Result {
+        (recorded, inputs) = (nil, [])
+        let result = try Self.$current.withValue(self, operation: body)
+        inputs = inputs.map { $0.asType(.float32) }
+        eval(inputs)
+        return result
+    }
+
+    /// Runs `body` with every rectifier on the side the recorded pass's took.
+    func taking<Result>(_ body: () throws -> Result) rethrows -> Result {
+        (recorded, inputs) = (recorded ?? inputs.map { $0 .> 0 }, [])
+        return try Self.$current.withValue(self, operation: body)
+    }
+
+    static func relu(_ x: MLXArray) -> MLXArray {
+        guard let current else { return MLXNN.relu(x) }
+        current.inputs.append(stopGradient(x))
+        guard let recorded = current.recorded else { return MLXNN.relu(x) }
+        return x * recorded[current.inputs.count - 1].asType(x.dtype)
+    }
+}

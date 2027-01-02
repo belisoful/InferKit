@@ -6970,6 +6970,50 @@ try NFKMLXWeights.save(net, to: tuned)
 let reloaded = try NFKMLXDepthAnything.network(weightsURL: tuned, configuration: metric)
 ```
 
+### Teaching video matting your own subjects
+
+Robust Video Matting trains on clips of a cut-out subject: its colors, its matte, and a scene to put it in. Each step reads
+whole clips, so the network learns to hold a matte steady from frame to frame:
+
+```swift
+let net = try NFKMLXRVM.network(weightsURL: releasedWeights)
+let footage = try NFKMLXRVMFootage(foregrounds: colorFrames, mattes: matteFrames, backgrounds: sceneFrames)
+try NFKMLXRVM.fineTune(net, clips: { step in
+    [try NFKMLXRVM.trainingClip(footage, length: 12, width: 512, height: 512, seed: UInt64(step))]
+}, stage: .refinement, steps: 1000)
+try NFKMLXWeights.save(net, to: tuned)
+let matter = try NFKMLXRVM.backend(weightsURL: tuned)
+```
+
+From Objective-C:
+
+<!-- objc-check: given NSURL *matterWeights; NSURL *tunedMatter; NSArray *colorFrames; NSArray *matteFrames; NSArray *sceneFrames; -->
+```objc
+NFKMLXRVMFootage *footage = [[NFKMLXRVMFootage alloc] initWithForegrounds:colorFrames
+                                                                   mattes:matteFrames
+                                                              backgrounds:sceneFrames
+                                                                    error:&error];
+NFKMLXRVMFineTuneOptions *matterOptions = [[NFKMLXRVMFineTuneOptions alloc] init];
+matterOptions.steps = 1000;
+[NFKMLXRVM fineTuneWithVariant:NFKMLXRVMVariantMobileNetV3
+                    weightsURL:matterWeights
+                       footage:@[ footage ]
+                       options:matterOptions
+                     outputURL:tunedMatter
+                         error:&error];
+id<NFKInferenceBackend> tunedVideoMatter = [NFKMLXRVM backendWithVariant:NFKMLXRVMVariantMobileNetV3
+                                                              weightsURL:tunedMatter
+                                                                   error:&error];
+```
+
+- A `downsampleRatio` below one runs the network on reduced frames and trains the guided filter that lifts the result.
+- For a run of fewer than a few hundred updates, pass `trainable: .decoder`. With everything training, the encoder's running
+  statistics move by 1% an update, and the matte at inference follows them.
+- Footage of whole people with a hard mask, from `NFKMLXRVMFootage(frames:masks:)`, trains the segmentation head. The authors
+  mix such steps in so that the network keeps to whole people.
+- The normalizations read every frame of a step together, so a clip needs several frames. Memory grows with their number and
+  their area.
+
 ### Fine-tuning the colorizers
 
 Both colorizers fine-tune on color images alone: each recipe derives the lightness, the target colors, and

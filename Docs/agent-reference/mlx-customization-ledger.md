@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 123 |
-| `trainable`, no recipe yet | 3 |
+| `ships` | 126 |
+| `trainable`, no recipe yet | 0 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 22 |
@@ -88,7 +88,7 @@ The model entries become 191 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-One hundred twenty-three rows ship a recipe and 3 models are trainable with none written. That is the size of
+One hundred twenty-six rows ship a recipe and 0 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -112,7 +112,7 @@ Demucs, and HT Demucs.
 | `NFKMLXU2Net` | ships | full | public | xuebinqin/U-2-Net at ac7e1c8, `u2net_train.py`: the binary cross-entropy of seven maps under Adam 1e-3, over the whole network or the decoder. Both releases are at support level 3 (`u2net`, `u2netp`): their released-weight tests skip by default, and `IK_TEST_RETIRED=1` runs them. |
 | `NFKMLXISNet` | ships | full | public | xuebinqin/DIS at b6764e2, `train_valid_inference_main.py`: the binary cross-entropy of six maps under Adam 1e-3, over the whole network or the decoder. The `ISNetGTEncoder` supervision, off in the script, is not ported. |
 | `NFKMLXBiRefNet` | ships | head-retarget, full | public | ZhengPeng7/BiRefNet at 0dcc783, `train.py`, `loss.py`, and `config.py`: four maps scored for entropy, overlap, structure, and difference, and three gradient heads, which the training pass builds and loads. The decoder trains over a frozen Swin-v1-L by default; `.everything` is the author's, at the backbone's memory. |
-| `NFKMLXRVM` | trainable | full | internal | An existing test already trains the tiny net to a falling loss with an ad-hoc alpha term. `PeterL1n/RobustVideoMatting` holds the real terms. |
+| `NFKMLXRVM` | ships | full | public | PeterL1n/RobustVideoMatting at 53d74c6, `train_loss.py` and `train.py`: a matting step at a reduced size, a step through the guided filter, and a segmentation step, in the four stages of `documentation/training.md`. The repository is GPL-3.0, so the loss is written from the paper's terms and measured against the reference's own step. |
 | `NFKMLXMODNet` | ships | full | public | ZHKKKe/MODNet at 28165a4, `src/trainer.py`: `fineTune` is the supervised step over three branches, `adapt` the label-free one. The loader and the trimaps are unpublished, so those are this package's own. |
 | `NFKMLXDeepLab` | ships | head-retarget | public | torchvision's `references/segmentation` (v0.23.0): cross-entropy over both heads ignoring label 255, SGD with the auxiliary head at ten times the rate, `PolynomialLR`. Loss, schedule, and one training step measured by `run_reference.py deeplab_loss` and `deeplab_training`. |
 | `NFKMLXBiSeNet` | ships | head-retarget | public | CoinCheung/BiSeNet at 6b4b67a, `tools/train_amp.py`: OHEM cross-entropy on all three heads, SGD over `get_params`' four groups, an exponential warm-up into `poly`. Loss, schedule, and one training step measured by `run_reference.py bisenet_loss` and `bisenet_training`. |
@@ -238,8 +238,8 @@ Demucs, and HT Demucs.
 
 | Model | Outcome | Level | Reach | What decides it |
 | --- | --- | --- | --- | --- |
-| `NFKMLXSDUNet` / `NFKMLXSDAutoencoder` | trainable | LoRA | public | The attention projections are `Linear`, and the epsilon objective runs over the parity-verified `addNoise`. |
-| `NFKMLXSDPipeline` | trainable | LoRA | public | The round trip already exists: `loadWeights(from:)` reads the single file `NFKMLXWeights.save` writes. |
+| `NFKMLXSDUNet` / `NFKMLXSDAutoencoder` | ships (UNet) / offline (autoencoder) | LoRA | public | diffusers at 6edb1d8, `train_text_to_image_lora.py` and `train_dreambooth_inpaint_lora.py`: LoRA on the query, key, value, and output projections of every attention in the UNet, for 1.5, 2.1, and 1.5 Inpainting, with a resumed run's draws continued. The recipe holds the autoencoder frozen, and its own trainer needs a discriminator. |
+| `NFKMLXSDPipeline` | ships | LoRA | public | The UNet's recipe through the pipeline that owns it, prompts and pictures in and an adapter file out. |
 | `NFKMLXStableDiffusionInpaint` | ships | LoRA | public | The SD 1.5 UNet at nine input channels, trained by `NFKMLXTextToImage.fineTune` as diffusers' `train_dreambooth_inpaint_lora.py` (6edb1d8) does, its `random_mask` included. The script's prior preservation and its text tower's adapters are not ported. |
 | `NFKMLXTextToImage` | ships | LoRA | public | SD 1.5 and SD 2.1: diffusers' `train_text_to_image_lora.py` at 6edb1d8, rank 4 on every attention's projections, the noise or the velocity, with its Min-SNR weights and noise offset. SD 2.1's released weights are not trained in a test. SD 1.5 also trains under `NFKMLXTrainingEngine` as `stable-diffusion-v1-5/lora`, over images of mixed proportions. `.sdxl` and `.sdxlTurbo` are offline on SDXL's grounds. `.sdxlLightning` and `.latentConsistency15` are offline: each is a distillation whose objective needs the teacher UNet (adversarial for Lightning, consistency for LCM), which no recipe here describes. A released LoRA merged through `NFKMLXSDLoRA` is inference, not training. |
 | `NFKMLXIPAdapter` | ships | LoRA (adapter) | public | tencent-ailab/IP-Adapter at 62e4af9, `tutorial_train.py`: the projection and `to_k_ip` / `to_v_ip` over a frozen UNet, on Stable Diffusion 1.5. The Plus, FaceID, and SDXL adapters are not ported. |
@@ -401,11 +401,11 @@ the recipe detail.
 | `NFKMLXDepthAnything3` | untrainable | ByteDance-Seed/Depth-Anything-3 at 3d835ec, the whole tree. |
 | `NFKMLXU2Net` | ships, full | xuebinqin/U-2-Net at ac7e1c8, `u2net_train.py`. |
 | `NFKMLXBiRefNet` | ships, head-retarget or full | ZhengPeng7/BiRefNet at 0dcc783, `config.py`, `loss.py`, and `train.py`. |
-| `NFKMLXRVM` | trainable, full | PeterL1n/RobustVideoMatting at 53d74c6, `train.py` and `train_loss.py`. |
+| `NFKMLXRVM` | ships, full | PeterL1n/RobustVideoMatting at 53d74c6, `train.py` and `train_loss.py`. |
 | `NFKMLXMODNet` | ships, full | ZHKKKe/MODNet at 28165a4, `src/trainer.py`. Its data loader and augmentation are unpublished. |
 | `NFKMLXBiSeNetV2` | ships, full | CoinCheung/BiSeNet at 12cd095 and c6d7405, `lib/models/bisenetv2.py` and `tools/train_amp.py`. |
-| `NFKMLXPose` | trainable, head-retarget | microsoft/human-pose-estimation.pytorch at 49f3f44, `lib/core/loss.py` and the COCO ResNet-50 config. |
-| `NFKMLXVitPose` | trainable, head-retarget | ViTAE-Transformer/ViTPose at c050ed2, its COCO configs and mmpose losses. |
+| `NFKMLXPose` | ships, head-retarget | microsoft/human-pose-estimation.pytorch at 49f3f44, `lib/core/loss.py` and the COCO ResNet-50 config. |
+| `NFKMLXVitPose` | ships, head-retarget | ViTAE-Transformer/ViTPose at c050ed2, its COCO configs and mmpose losses. |
 | `NFKMLXRetinaFace` | ships, full | biubug6/Pytorch_Retinaface at b984b4b, `train.py` and `multibox_loss.py`. |
 | `NFKMLXColorizer` | ships, full | richzhang/colorization `caffe` at a1642d6, `train/`; colorization-pytorch at 66a1cb2. |
 | `NFKMLXDDColor` | offline | piddnad/DDColor at 2adb63f, `options/train/train_ddcolor.yml`. |

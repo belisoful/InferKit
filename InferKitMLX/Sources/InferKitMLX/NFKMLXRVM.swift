@@ -133,20 +133,21 @@ final class NFKRVMConvBN: Module {
     let activation: Activation
 
     /// torchvision's MobileNetV3 normalizes at epsilon 1e-3, so that is the default here; the
-    /// framework's 1e-5 rescales every block (the same defect NeMo's 1e-3 exposed in the VAD). The
-    /// decoder's plain `nn.BatchNorm2d` stages pass the framework default back in.
+    /// framework's 1e-5 rescales every block (the same defect NeMo's 1e-3 exposed in the VAD). Its
+    /// running statistics follow a training batch at a momentum of 0.01. The decoder's plain
+    /// `nn.BatchNorm2d` stages pass the framework defaults back in.
     init(inChannels: Int, outChannels: Int, kernel: Int = 1, stride: Int = 1, dilation: Int = 1,
-         groups: Int = 1, activation: Activation, bnEps: Float = 1e-3) {
+         groups: Int = 1, activation: Activation, bnEps: Float = 1e-3, bnMomentum: Float = 0.01) {
         _conv.wrappedValue = Conv2d(inputChannels: inChannels, outputChannels: outChannels,
                                     kernelSize: IntOrPair(kernel), stride: IntOrPair(stride),
                                     padding: IntOrPair((kernel - 1) / 2 * dilation),
                                     dilation: IntOrPair(dilation), groups: groups, bias: false)
-        _bn.wrappedValue = BatchNorm(featureCount: outChannels, eps: bnEps)
+        _bn.wrappedValue = NFKTorchBatchNorm(featureCount: outChannels, eps: bnEps, momentum: bnMomentum)
         self.activation = activation
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        let normalized = bn(conv(x))
+        let normalized = bn(NFKFloat64Convolution.apply(conv, x))
         switch activation {
         case .none: return normalized
         case .relu: return relu(normalized)
@@ -167,7 +168,7 @@ final class NFKRVMSqueezeExcite: Module {
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
         let pooled = mean(x, axes: [1, 2], keepDims: true)
-        return x * nfkHardsigmoid(fc2(relu(fc1(pooled))))
+        return x * nfkHardsigmoid(NFKFloat64Convolution.apply(fc2, relu(NFKFloat64Convolution.apply(fc1, pooled))))
     }
 }
 
@@ -254,7 +255,7 @@ final class NFKRVMSeqConv: Module {
         _conv.wrappedValue = Conv2d(inputChannels: inChannels, outputChannels: outChannels,
                                     kernelSize: IntOrPair(kernel), padding: IntOrPair(padding), bias: bias)
     }
-    func callAsFunction(_ x: MLXArray) -> MLXArray { conv(x) }
+    func callAsFunction(_ x: MLXArray) -> MLXArray { NFKFloat64Convolution.apply(conv, x) }
 }
 
 /// The reference LR-ASPP: a 1×1 + BatchNorm + ReLU branch gated by a globally pooled 1×1 sigmoid
@@ -273,12 +274,12 @@ final class NFKRVMReferenceLRASPP: Module {
 
     init(inChannels: Int, outChannels: Int) {
         _aspp1.wrappedValue = NFKRVMConvBN(inChannels: inChannels, outChannels: outChannels,
-                                           activation: .relu, bnEps: 1e-5)
+                                           activation: .relu, bnEps: 1e-5, bnMomentum: 0.1)
         _aspp2.wrappedValue = PooledGate(inChannels: inChannels, outChannels: outChannels)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        aspp1(x) * sigmoid(aspp2.conv(mean(x, axes: [1, 2], keepDims: true)))
+        aspp1(x) * NFKFloat64Layers.sigmoid(NFKFloat64Convolution.apply(aspp2.conv, mean(x, axes: [1, 2], keepDims: true)))
     }
 }
 
@@ -297,7 +298,7 @@ final class NFKRVMReferenceGRU: Module {
 
     func callAsFunction(_ x: MLXArray, state: MLXArray?) -> MLXArray {
         let hidden = state ?? MLXArray.zeros(x.shape)
-        let gates = sigmoid(ih(concatenated([x, hidden], axis: 3)))
+        let gates = NFKFloat64Layers.sigmoid(ih(concatenated([x, hidden], axis: 3)))
         let reset = gates[0..., 0..., 0..., 0 ..< channels]
         let update = gates[0..., 0..., 0..., channels ..< channels * 2]
         let candidate = tanh(hh(concatenated([x, reset * hidden], axis: 3)))
@@ -333,15 +334,20 @@ final class NFKRVMUpsamplingBlock: Module {
     init(inChannels: Int, skipChannels: Int, sourceChannels: Int, outChannels: Int) {
         _conv.wrappedValue = NFKRVMConvBN(inChannels: inChannels + skipChannels + sourceChannels,
                                           outChannels: outChannels, kernel: 3, activation: .relu,
-                                          bnEps: 1e-5)
+                                          bnEps: 1e-5, bnMomentum: 0.1)
         _gru.wrappedValue = NFKRVMReferenceGRU(channels: outChannels / 2)
         self.outChannels = outChannels
     }
 
-    func callAsFunction(_ x: MLXArray, skip: MLXArray, source: MLXArray, state: MLXArray?) -> (MLXArray, MLXArray) {
+    /// The stage before its recurrent unit.
+    func fused(_ x: MLXArray, skip: MLXArray, source: MLXArray) -> MLXArray {
         let up = NFKMLXResample.resizeBilinear(x, height: x.shape[1] * 2, width: x.shape[2] * 2)
         let cropped = up[0..., 0 ..< skip.shape[1], 0 ..< skip.shape[2], 0...]
-        let fused = conv(concatenated([cropped, skip, source], axis: 3))
+        return conv(concatenated([cropped, skip, source], axis: 3))
+    }
+
+    func callAsFunction(_ x: MLXArray, skip: MLXArray, source: MLXArray, state: MLXArray?) -> (MLXArray, MLXArray) {
+        let fused = fused(x, skip: skip, source: source)
         let kept = fused[0..., 0..., 0..., 0 ..< outChannels / 2]
         let recurrent = gru(fused[0..., 0..., 0..., outChannels / 2 ..< outChannels], state: state)
         return (concatenated([kept, recurrent], axis: 3), recurrent)
@@ -360,14 +366,14 @@ final class NFKRVMOutputBlock: Module {
         init(inChannels: Int, outChannels: Int) {
             _conv1.wrappedValue = Conv2d(inputChannels: inChannels, outputChannels: outChannels,
                                          kernelSize: 3, padding: 1, bias: false)
-            _bn1.wrappedValue = BatchNorm(featureCount: outChannels)
+            _bn1.wrappedValue = NFKTorchBatchNorm(featureCount: outChannels)
             _conv2.wrappedValue = Conv2d(inputChannels: outChannels, outputChannels: outChannels,
                                          kernelSize: 3, padding: 1, bias: false)
-            _bn2.wrappedValue = BatchNorm(featureCount: outChannels)
+            _bn2.wrappedValue = NFKTorchBatchNorm(featureCount: outChannels)
         }
 
         func callAsFunction(_ x: MLXArray) -> MLXArray {
-            relu(bn2(conv2(relu(bn1(conv1(x))))))
+            relu(bn2(NFKFloat64Convolution.apply(conv2, relu(bn1(NFKFloat64Convolution.apply(conv1, x))))))
         }
     }
 
@@ -436,7 +442,7 @@ final class NFKRVMProjection: Module {
     init(inChannels: Int, outChannels: Int) {
         _conv.wrappedValue = Conv2d(inputChannels: inChannels, outputChannels: outChannels, kernelSize: 1)
     }
-    func callAsFunction(_ x: MLXArray) -> MLXArray { conv(x) }
+    func callAsFunction(_ x: MLXArray) -> MLXArray { NFKFloat64Convolution.apply(conv, x) }
 }
 
 /// The deep guided filter: box-filter statistics of the low-resolution result against the
@@ -453,15 +459,15 @@ final class NFKRVMRefiner: Module {
         init(hiddenChannels: Int) {
             _conv1.wrappedValue = Conv2d(inputChannels: 8 + hiddenChannels, outputChannels: hiddenChannels,
                                          kernelSize: 1, bias: false)
-            _bn1.wrappedValue = BatchNorm(featureCount: hiddenChannels)
+            _bn1.wrappedValue = NFKTorchBatchNorm(featureCount: hiddenChannels)
             _conv2.wrappedValue = Conv2d(inputChannels: hiddenChannels, outputChannels: hiddenChannels,
                                          kernelSize: 1, bias: false)
-            _bn2.wrappedValue = BatchNorm(featureCount: hiddenChannels)
+            _bn2.wrappedValue = NFKTorchBatchNorm(featureCount: hiddenChannels)
             _conv3.wrappedValue = Conv2d(inputChannels: hiddenChannels, outputChannels: 4, kernelSize: 1)
         }
 
         func callAsFunction(_ x: MLXArray) -> MLXArray {
-            conv3(relu(bn2(conv2(relu(bn1(conv1(x)))))))
+            NFKFloat64Convolution.apply(conv3, relu(bn2(NFKFloat64Convolution.apply(conv2, relu(bn1(NFKFloat64Convolution.apply(conv1, x)))))))
         }
     }
 
@@ -469,8 +475,10 @@ final class NFKRVMRefiner: Module {
     @ModuleInfo(key: "conv") var conv: Head
 
     init(hiddenChannels: Int) {
-        _boxFilter.wrappedValue = Conv2d(inputChannels: 4, outputChannels: 4, kernelSize: 3,
-                                         padding: 1, groups: 4, bias: false)
+        // The reference starts the filter as a mean and trains it with the rest.
+        let mean = Conv2d(inputChannels: 4, outputChannels: 4, kernelSize: 3, padding: 1, groups: 4, bias: false)
+        mean.update(parameters: ModuleParameters.unflattened([("weight", MLXArray.ones([4, 3, 3, 1]) / 9)]))
+        _boxFilter.wrappedValue = mean
         _conv.wrappedValue = Head(hiddenChannels: hiddenChannels)
     }
 
@@ -480,10 +488,11 @@ final class NFKRVMRefiner: Module {
         let baseX = concatenated([baseSource, mean(baseSource, axes: [3], keepDims: true)], axis: 3)
         let baseY = concatenated([baseForeground, baseAlpha], axis: 3)
 
-        let meanX = boxFilter(baseX)
-        let meanY = boxFilter(baseY)
-        let covarianceXY = boxFilter(baseX * baseY) - meanX * meanY
-        let varianceX = boxFilter(baseX * baseX) - meanX * meanX
+        func boxed(_ x: MLXArray) -> MLXArray { NFKFloat64Convolution.apply(boxFilter, x) }
+        let meanX = boxed(baseX)
+        let meanY = boxed(baseY)
+        let covarianceXY = boxed(baseX * baseY) - meanX * meanY
+        let varianceX = boxed(baseX * baseX) - meanX * meanX
 
         let gain = conv(concatenated([covarianceXY, varianceX, baseHidden], axis: 3))
         let offset = meanY - gain * meanX
@@ -498,7 +507,9 @@ final class NFKRVMRefiner: Module {
 
 /// The Robust Video Matting network: encoder, LR-ASPP, recurrent decoder, output projections, and the
 /// deep-guided-filter refiner.
-final class NFKMLXRVMNet: Module {
+///
+/// ``NFKMLXRVM/network(weightsURL:configuration:)`` builds one to fine-tune.
+public final class NFKMLXRVMNet: Module {
     /// `NFKRVMBackbone` (MobileNetV3) or `NFKMLXResNetBackbone` (ResNet-50), by the configuration.
     @ModuleInfo(key: "backbone") var backbone: Module
     @ModuleInfo(key: "aspp") var aspp: NFKRVMReferenceLRASPP
@@ -507,7 +518,8 @@ final class NFKMLXRVMNet: Module {
     @ModuleInfo(key: "project_seg") var projectSeg: NFKRVMProjection
     @ModuleInfo(key: "refiner") var refiner: NFKRVMRefiner
 
-    let configuration: NFKMLXRVMConfiguration
+    /// The encoder and the widths the network was built with.
+    public let configuration: NFKMLXRVMConfiguration
 
     init(_ configuration: NFKMLXRVMConfiguration = .large) {
         self.configuration = configuration
@@ -532,9 +544,10 @@ final class NFKMLXRVMNet: Module {
 
     /// The recurrent state carried between frames: one hidden tensor per decoder GRU, ordered
     /// `[r1, r2, r3, r4]` as the reference returns them (fine to coarse).
-    typealias State = [MLXArray?]
+    public typealias State = [MLXArray?]
 
-    static var initialState: State { [nil, nil, nil, nil] }
+    /// The state before a clip's first frame.
+    public static var initialState: State { [nil, nil, nil, nil] }
 
     /// The shape of ``forward(_:state:downsampleRatio:)``: a batched frame, the state, and the ratio in;
     /// the foreground, the alpha, and the next state out.
@@ -545,7 +558,7 @@ final class NFKMLXRVMNet: Module {
     ///
     /// A `downsampleRatio` below one runs the network on a bilinearly reduced frame and lifts the
     /// result back through the deep guided filter — the reference's high-resolution recipe.
-    func forward(_ frame: MLXArray, state: State, downsampleRatio: Float = 1) -> (foreground: MLXArray, alpha: MLXArray, state: State) {
+    public func forward(_ frame: MLXArray, state: State, downsampleRatio: Float = 1) -> (foreground: MLXArray, alpha: MLXArray, state: State) {
         let source = frame
         let base: MLXArray
         if downsampleRatio != 1 {
@@ -814,6 +827,15 @@ public final class NFKMLXRVM: NSObject {
         return key
     }
 
+    /// A reference key by this package's name, whichever encoder it belongs to. torchvision's ResNet keys
+    /// change only at the projection shortcut's Sequential.
+    static func moduleKey(_ key: String, resNet: Bool, blocks: [NFKRVMBlockSpec]) -> String {
+        if resNet, key.hasPrefix("backbone.") {
+            return NFKMLXResNetBackbone.remapReferenceKey(key)
+        }
+        return remapReferenceKey(key, blocks: blocks)
+    }
+
     /// Loads a safetensors checkpoint into `net`, remapping the reference's positional backbone names
     /// and transposing 4-D convolution weights from PyTorch's `[out, in, kH, kW]` to MLX's
     /// channels-last `[out, kH, kW, in]`.
@@ -823,13 +845,7 @@ public final class NFKMLXRVM: NSObject {
         let raw = checkpoint.arrays
         let mobileBlocks = blocks ?? net.configuration.blocks
         let mapped = raw.compactMap { key, value -> (String, MLXArray)? in
-            let name: String
-            if net.configuration.resNet != nil, key.hasPrefix("backbone.") {
-                // torchvision's ResNet keys, with the projection shortcut's Sequential named.
-                name = NFKMLXResNetBackbone.remapReferenceKey(key)
-            } else {
-                name = remapReferenceKey(key, blocks: mobileBlocks)
-            }
+            let name = moduleKey(key, resNet: net.configuration.resNet != nil, blocks: mobileBlocks)
             if name.hasSuffix("num_batches_tracked") { return nil }
             return (name, checkpoint.needsConvTranspose && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
         }

@@ -7296,7 +7296,8 @@
         "fastspeech2_loss",
         "raft_loss",
         "sgmse_loss",
-        "storm_loss"
+        "storm_loss",
+        "rvm_loss"
       ]
     },
     "voicerestore": {
@@ -9561,6 +9562,9 @@
     {"key": "IK_PARITY_SANA_LORA_LOSS", "record": "records/sana-lora-loss.safetensors", "environment": "flux3", "command": "sana_lora_loss (IK_SANA_TRAINER at NVlabs/Sana train_scripts/train_dreambooth_lora_sana.py, commit edd85c3: a tiny SanaTransformer2DModel under the trainer's LoraConfig at rank 2 with non-zero up projections, its scheduler over the DPM-Solver settings, padded captions of 4 and 7 tokens, the loss, the gradients, three clipped AdamW updates, the saved file, sampler.* 64 draws)"},
     {"key": "IK_PARITY_SANA_RELEASE", "record": "records/sana-release.safetensors", "environment": "flux3", "command": "sana_release --checkpoint $IK_VAL_SANA (the released 600M transformer in float32 at a 32x32 latent and 40 caption tokens, block seams, the float64 forward, and the trainer's sigma table)"},
     {"key": "IK_PARITY_HFT_LOSS", "record": "records/hft-loss.safetensors", "environment": "hft", "command": "hft_loss (IK_HFT_TRAIN_SRC at sony/hFT-Transformer 226992b: a made pedaled performance through midi2note, note2label, make_dataset, and MyDataset, and three Adam steps of train.train on a tiny model at dropout 0: the notes, the labels, the segments, the eight terms, the gradients, the updated parameters)"},
-    {"key": "IK_PARITY_PARAKEET_LOSS", "record": "records/parakeet-loss.safetensors", "environment": "nemo", "command": "parakeet_loss --checkpoint <parakeet-tdt-0.6b-v2.nemo> (the archive for its SentencePiece model alone: NeMo's RNNTLoss over tdt_pytorch at the releases' settings on fixed logits, a tiny random encoder, prediction network, and joint, three AdamW updates under CosineAnnealing, the LSTM bias pair against one bias at half and at full decay, and the tokenizer on five texts)"}
+    {"key": "IK_PARITY_PARAKEET_LOSS", "record": "records/parakeet-loss.safetensors", "environment": "nemo", "command": "parakeet_loss --checkpoint <parakeet-tdt-0.6b-v2.nemo> (the archive for its SentencePiece model alone: NeMo's RNNTLoss over tdt_pytorch at the releases' settings on fixed logits, a tiny random encoder, prediction network, and joint, three AdamW updates under CosineAnnealing, the LSTM bias pair against one bias at half and at full decay, and the tokenizer on five texts)"},
+    {"key": "IK_PARITY_RVM_LOSS", "record": "records/rvm-loss.safetensors", "environment": "llm", "command": "rvm_loss (IK_RVM_SRC at PeterL1n/RobustVideoMatting 53d74c6, --checkpoint $IK_VAL_RVM: a matting, a guided-filter, and a segmentation step on the released weights in float64, with every gradient's norm, the running statistics, three updates, and each stage's rates)"},
+    {"key": "IK_PARITY_RVM_RESNET50_LOSS", "record": "records/rvm-resnet50-loss.safetensors", "environment": "llm", "command": "rvm_loss (as IK_PARITY_RVM_LOSS, --checkpoint rvm_resnet50.pth)"},
+    {"key": "IK_PARITY_TENSOR_CHANGES", "record": "records/tensor-changes.safetensors", "environment": "llm", "command": "tensor_changes (weight-free: torchvision's color changes, sharpness, and Gaussian blur over three float32 crops of the plate, with the doubles each took)"}
   ]
 }

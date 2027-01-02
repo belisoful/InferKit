@@ -514,6 +514,29 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   MobileNetV3 alone. `encode(_:)` dispatches on the backbone; the loader remaps `backbone.` through the
   ResNet's own `remapReferenceKey` and drops `num_batches_tracked`. Alpha 0.99999999995280,
   foreground 0.99999999999967, guided-filter refine at 0.5: 0.99999999997671.
+  `NFKMLXRVMTraining.swift` trains it, the loss written from the paper's terms because the repository is GPL-3.0, and measured
+  against its `train_loss.py` at 53d74c6 (`run_reference.py rvm_loss`, `llm` env, `IK_RVM_SRC`, `--checkpoint` either release,
+  `IK_PARITY_RVM_LOSS` and `IK_PARITY_RVM_RESNET50_LOSS`, the released weights in float64). Some units sit at a kink, where
+  rounding decides their side: a float32 gradient is held to the farthest of 24 reference passes whose picture and weights
+  move by one unit in the last place (`r::`), and a float64 step holds the arithmetic itself. The ResNet-50 encoder ends in a
+  small stage, where one unit on the other side of zero moves every gradient below it by up to 5 %, so its float32 steps take
+  the sides the float64 step's rectifiers took (`NFKRectifierSides`). The matting loss sums the matte's
+  mean difference, a five-level Laplacian pyramid's, and five times the squared difference of its change between frames, then
+  the first and last of these for the foreground where the true matte is above zero. The segmentation loss is a binary
+  cross-entropy on `project_seg`. Training folds a batch of clips through each convolution at once, so the normalizations see
+  every frame, and steps the recurrent units over time (`trainingOutput`). One step is one pass: matting, matting through the
+  guided filter, or segmentation. The repository pins torch 1.9, whose `zero_grad` leaves zeros, so Adam still moves a head on
+  the passes that skip it, but only after its first gradient: `prepare(training:reached:)` keeps a head frozen until then. The
+  filter's box is a trained convolution that starts as a mean. `NFKMLXRVMStage` holds the four stages' rates from
+  `documentation/training.md`. `trainingClip`
+  draws `MotionAugmentation`'s changes at the chances of `videomatte.py`, `imagematte.py`, and `youtubevis.py`: motion under
+  Pillow's 8-bit arithmetic (`NFKPillowPicture`, `run_reference.py pillow_changes`, `IK_PARITY_PILLOW_CHANGES`), the rest on
+  floats as torchvision's (`NFKTensorPicture`, `run_reference.py tensor_changes`, `IK_PARITY_TENSOR_CHANGES`). The curves of
+  `easing_functions` are written from their published formulas and are not measured against the package. The trainer also
+  redraws each batch's size, which is the caller's.
+  On a drawn subject the release does not know (128 by 96 pixels, stage 1 rates), the reference's matte at inference stays
+  empty through 160 updates with everything training and is right by 240, because the MobileNetV3 encoder's running statistics
+  move by 1% an update. With the encoder held on the release's statistics it is right by 24 (error 0.0018 against a mean of 0.212).
 - `NFKMLXMODNet` (`@objc`) — real trimap-free portrait matting: the reference three-branch MODNet
   (ZHKKKe) in `MLXNN` over one **MobileNetV2** encoder — a low-resolution branch (squeeze-excitation
   on the deepest feature, then two 5×5 stages) deciding what the subject is, a high-resolution branch

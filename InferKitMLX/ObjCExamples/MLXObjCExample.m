@@ -1105,6 +1105,29 @@
 	XCTAssertNotNil(error);
 }
 
+// Docs/examples.md: Teaching video matting your own subjects. The footage, the settings, and the entry; a run reads a
+// release, which the Swift tests cover.
+- (void)testVideoMattingFineTuneReachesObjectiveC
+{
+	NSError *error = nil;
+	XCTAssertNil([[NFKMLXRVMFootage alloc] initWithForegrounds:@[] mattes:@[] backgrounds:@[] error:&error]);
+	XCTAssertNotNil(error);
+	error = nil;
+	XCTAssertNil([[NFKMLXRVMFootage alloc] initWithFrames:@[] masks:@[] error:&error]);
+	XCTAssertNotNil(error);
+
+	NFKMLXRVMFineTuneOptions *options = [[NFKMLXRVMFineTuneOptions alloc] init];
+	XCTAssertEqual(options.stage, NFKMLXRVMStageRefinement);
+	XCTAssertEqual(options.trainable, NFKMLXRVMTrainableEverything);
+	XCTAssertGreaterThan(options.length, 1);
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/rvm.safetensors"];
+	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	error = nil;
+	XCTAssertNil([NFKMLXRVM fineTuneWithVariant:NFKMLXRVMVariantMobileNetV3 weightsURL:absent footage:@[] options:options outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+}
+
 // Docs/examples.md: Text embeddings from Objective-C. The directory factory builds Qwen3-Embedding
 // from a release; a tiny release written on the fly runs the whole path with no download. The prompt
 // embeds to one L2-normalized vector under NFKOutputEmbedding, and outputDimensions truncates it.
