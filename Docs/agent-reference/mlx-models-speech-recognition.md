@@ -413,7 +413,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   - `run_reference.py granite_speech_loss` (`IK_PARITY_GRANITE_SPEECH_LOSS`, `llm` env) reads the release directory for its
     processor. The release has no `processor_config.json`, and a saved error page under that name stops transformers.
   - The released 3.3-2b, its weights in bfloat16, takes 0.95 s a step on an M1 Max over 114 tokens and peaks at 7.2 GB. Twenty
-    steps at 3e-4 teach it a transcript of its own, and the saved directory's backend gives it.
+    steps at 3e-4 under the recipe's schedule teach it a transcript of its own, and the saved directory's backend gives it.
+  - The prompt states the day's date, so an example without a `date` is a different input each day, and a test that compares
+    losses fixes it. Over eight dates the schedule ended between 4.4e-05 and 1.2e-04, every loss below 0.004 from the ninth
+    step. A constant 3e-4 fell below 0.01 and jumped above 0.1 again on four of the eight, once to 5.69 at the last step.
 - `NFKMLXVoxtral` / `NFKMLXVoxtralNet` / `NFKMLXVoxtralBackend` (`@objc`) — **Voxtral-Mini 3B**
   (`VoxtralForConditionalGeneration`, Mistral, Apache-2.0), a second speech language model, built almost
   entirely from parts already at parity. Its audio encoder is the **Whisper large-v3 encoder reused

@@ -111,10 +111,15 @@ final class NFKMLXGraniteSpeechTrainingTests: XCTestCase {
     /// A quarter second of a tone, 13 features over four windows.
     private static let clip = (0 ..< 4_000).map { 0.2 * sinf(Float($0) * 0.17) }
 
+    /// The day every example states. The prompt holds the date, which the reader takes from the clock by default,
+    /// so an example without one is a different input each day.
+    private static let day = Calendar(identifier: .gregorian)
+        .date(from: DateComponents(year: 2027, month: 1, day: 2, hour: 12))!
+
     private func example(_ net: NFKMLXGraniteSpeechNet, _ release: URL,
                          transcript: String = transcript) throws -> NFKMLXGraniteSpeechTrainingExample {
         try NFKMLXGraniteSpeechExampleReader(net: net, directoryURL: release)
-            .example(samples: Self.clip, sampleRate: 16_000, transcript: transcript)
+            .example(samples: Self.clip, sampleRate: 16_000, transcript: transcript, date: Self.day)
     }
 
     /// The release as its backend loads it, the adapter folded in.
@@ -523,11 +528,11 @@ final class NFKMLXGraniteSpeechTrainingTests: XCTestCase {
         try autoreleasepool {
             let net = try NFKMLXGraniteSpeech.network(directoryURL: release, precision: .checkpoint)
             let example = try NFKMLXGraniteSpeechExampleReader(net: net, directoryURL: release)
-                .example(samples: samples, sampleRate: rate, transcript: "the code word is marigold")
+                .example(samples: samples, sampleRate: rate, transcript: "the code word is marigold", date: Self.day)
             NFKMLXGPU.resetPeakMemory()
             let start = Date(), steps = 20
             let losses = try NFKMLXGraniteSpeech.fineTune(net, examples: { _ in example }, learningRate: 3e-4, steps: steps,
-                                                          precision: .bfloat16, learningRateSchedule: .constant)
+                                                          precision: .bfloat16)
             let seconds = Date().timeIntervalSince(start) / Double(steps)
             let peak = Double(NFKMLXGPU.peakMemory) / 1e9
             print("VALIDATION granite-speech-3.3-2b fine-tune: loss \(losses[0]) → \(losses[steps - 1]), "
