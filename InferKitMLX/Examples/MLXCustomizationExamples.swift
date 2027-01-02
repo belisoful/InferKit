@@ -1671,6 +1671,20 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertEqual(cutout.backendIdentifier, NFKMLXU2Net.lightModelName)
     }
 
+    // Docs/examples.md: Fitting portrait matting to your own pictures
+    func testExampleFittingPortraitMattingToYourOwnPictures() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A real run loads the release; an untrained small network stands in.
+        let picture = Self.gray(96, level: 200), matte = Self.gray(96, level: 255)
+        let net = try NFKMLXMODNet.network(weightsURL: nil, configuration: .tiny)
+        let history = try NFKMLXMODNet.fineTune(net, examples: { step in
+            [try NFKMLXMODNet.trainingExample(image: picture, matte: matte, seed: UInt64(step), side: 64)]
+        }, trainable: .decoder, learningRate: 1e-3, steps: 2)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertEqual(try NFKMLXMODNet.adaptationImage(picture, seed: 1, side: 64).shape, [64, 64, 3])
+    }
+
     // Docs/examples.md: Teaching the high-resolution background remover your own subjects
     func testExampleTeachingTheHighResolutionBackgroundRemoverYourOwnSubjects() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

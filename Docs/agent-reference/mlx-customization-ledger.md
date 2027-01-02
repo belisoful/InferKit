@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 110 |
-| `trainable`, no recipe yet | 16 |
+| `ships` | 111 |
+| `trainable`, no recipe yet | 15 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 22 |
@@ -88,7 +88,7 @@ The model entries become 191 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-One hundred ten rows ship a recipe and 16 models are trainable with none written. That is the size of
+One hundred eleven rows ship a recipe and 15 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -113,7 +113,7 @@ Demucs, and HT Demucs.
 | `NFKMLXISNet` | ships | full | public | xuebinqin/DIS at b6764e2, `train_valid_inference_main.py`: the binary cross-entropy of six maps under Adam 1e-3, over the whole network or the decoder. The `ISNetGTEncoder` supervision, off in the script, is not ported. |
 | `NFKMLXBiRefNet` | ships | head-retarget, full | public | ZhengPeng7/BiRefNet at 0dcc783, `train.py`, `loss.py`, and `config.py`: four maps scored for entropy, overlap, structure, and difference, and three gradient heads, which the training pass builds and loads. The decoder trains over a frozen Swin-v1-L by default; `.everything` is the author's, at the backbone's memory. |
 | `NFKMLXRVM` | trainable | full | internal | An existing test already trains the tiny net to a falling loss with an ad-hoc alpha term. `PeterL1n/RobustVideoMatting` holds the real terms. |
-| `NFKMLXMODNet` | trainable | full | internal | 6M parameters, three separately supervised branches. `ZHKKKe/MODNet` pins them. |
+| `NFKMLXMODNet` | ships | full | public | ZHKKKe/MODNet at 28165a4, `src/trainer.py`: `fineTune` is the supervised step over three branches, `adapt` the label-free one. The loader and the trimaps are unpublished, so those are this package's own. |
 | `NFKMLXDeepLab` | ships | head-retarget | public | torchvision's `references/segmentation` (v0.23.0): cross-entropy over both heads ignoring label 255, SGD with the auxiliary head at ten times the rate, `PolynomialLR`. Loss, schedule, and one training step measured by `run_reference.py deeplab_loss` and `deeplab_training`. |
 | `NFKMLXBiSeNet` | ships | head-retarget | public | CoinCheung/BiSeNet at 6b4b67a, `tools/train_amp.py`: OHEM cross-entropy on all three heads, SGD over `get_params`' four groups, an exponential warm-up into `poly`. Loss, schedule, and one training step measured by `run_reference.py bisenet_loss` and `bisenet_training`. |
 | `NFKMLXBiSeNetV2` | ships | full | public | CoinCheung/BiSeNet at c6d7405, `tools/train_amp.py`, the last commit whose pixel-shuffle heads the release fits: OHEM cross-entropy on all five heads, over every weight or the heads alone (`.heads`). One training step measured by `run_reference.py bisenetv2_loss`. |
@@ -402,7 +402,7 @@ the recipe detail.
 | `NFKMLXU2Net` | ships, full | xuebinqin/U-2-Net at ac7e1c8, `u2net_train.py`. |
 | `NFKMLXBiRefNet` | ships, head-retarget or full | ZhengPeng7/BiRefNet at 0dcc783, `config.py`, `loss.py`, and `train.py`. |
 | `NFKMLXRVM` | trainable, full | PeterL1n/RobustVideoMatting at 53d74c6, `train.py` and `train_loss.py`. |
-| `NFKMLXMODNet` | trainable, full | ZHKKKe/MODNet at 28165a4, `src/trainer.py`. Its data loader and augmentation are unpublished. |
+| `NFKMLXMODNet` | ships, full | ZHKKKe/MODNet at 28165a4, `src/trainer.py`. Its data loader and augmentation are unpublished. |
 | `NFKMLXBiSeNetV2` | ships, full | CoinCheung/BiSeNet at 12cd095 and c6d7405, `lib/models/bisenetv2.py` and `tools/train_amp.py`. |
 | `NFKMLXPose` | trainable, head-retarget | microsoft/human-pose-estimation.pytorch at 49f3f44, `lib/core/loss.py` and the COCO ResNet-50 config. |
 | `NFKMLXVitPose` | trainable, head-retarget | ViTAE-Transformer/ViTPose at c050ed2, its COCO configs and mmpose losses. |

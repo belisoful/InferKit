@@ -4551,6 +4551,123 @@ def run_modnet(image, checkpoint):
     return matte[0, 0].contiguous()                             # [H, W] alpha
 
 
+def run_modnet_loss(image, checkpoint):
+    """Both training steps of ZHKKKe/MODNet (28165a4) from its own `src/trainer.py`, on its released weights.
+
+    `supervised.` runs `supervised_training_iter` and `soc.` `soc_adaptation_iter` with an optimizer that moves nothing:
+    each term of the loss, the norm of every parameter's gradient, the gradients of at most 20,000 values, and how far the
+    float32 gradient lies from it (`d::`). Both steps run in float64, whose values the record holds, and before it in
+    float32. Both read two crops of the portrait IK_MODNET_PORTRAIT names (`inputs/face960.jpg`), the supervised one at a size
+    and with a matte on which the reference's float32 is steady. The adaptation divides by the pixels of the subject's
+    boundary, so a picture without a subject makes it NaN. Its earlier network is the release with every weight scaled by
+    0.98, so its drift is not zero. The record also holds the blur's kernel, the boundary squares of three sizes, and the
+    running statistics after the supervised pass. IK_MODNET_SRC is the repository's root. The trainer moves its tensors to the GPU; the calls stay on the CPU here. Runs under the `llm` environment. `image`
+    unused.
+    """
+    import copy
+    from scipy.ndimage import grey_dilation, grey_erosion
+
+    source = os.environ["IK_MODNET_SRC"]
+    sys.path.insert(0, source)
+    torch.nn.Module.cuda = lambda self, device=None: self
+    torch.Tensor.cuda = lambda self, device=None: self
+    from src import trainer
+    from src.models.modnet import MODNet
+
+    class Wrapped(torch.nn.Module):
+        """`DataParallel` on one device: the trainer reaches through `.module`."""
+        def __init__(self, module):
+            super().__init__()
+            self.module = module
+
+        def forward(self, *arguments):
+            return self.module(*arguments)
+
+    state = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    state = state.get("state_dict", state)
+    net = MODNet(backbone_pretrained=False)
+    net.load_state_dict({name.replace("module.", "", 1): value for name, value in state.items()}, strict=True)
+
+    extra, summary = {}, []
+
+    def both(prefix, step):
+        """`step`'s model, terms, and gradients in float64, and how far its float32 gradients lie from them."""
+        steps = {}
+        for dtype in (torch.float32, torch.float64):
+            trainer.blurer.to(dtype)
+            model, terms = step(dtype)
+            if not all(value.isfinite() for value in terms.values()):
+                raise SystemExit(f"{prefix} {terms} is not finite: the network found no subject in one of the pictures")
+            steps[dtype] = {name: parameter.grad for name, parameter in model.named_parameters() if parameter.grad is not None}
+            print(f"  {prefix} {dtype} " + " ".join(f"{name} {value.item():.7f}" for name, value in terms.items()))
+        return model, terms, _float32_distance(prefix, steps[torch.float32], steps[torch.float64])
+
+    def keep(prefix, model, terms, shares):
+        for name, share in shares.items():
+            extra[f"{prefix}d::{name}"] = torch.tensor([share], dtype=torch.float32)
+        for name, value in terms.items():
+            extra[f"{prefix}{name}"] = value.detach().float().reshape(1)
+        summary.append(prefix + " " + " ".join(f"{name} {value.item():.6f}" for name, value in terms.items()))
+        for name, parameter in model.named_parameters():
+            if parameter.grad is None:
+                continue
+            extra[f"{prefix}n::{name}"] = parameter.grad.double().norm().float().reshape(1)
+            if parameter.numel() <= 20_000:
+                extra[f"{prefix}g::{name}"] = parameter.grad.float().contiguous()
+
+    def supervised(side, seed):
+        torch.manual_seed(seed)
+        pictures = _portrait_crops(os.environ["IK_MODNET_PORTRAIT"], side)
+        matte = (torch.nn.functional.interpolate(torch.randn(2, 1, 7, 7), size=(side, side), mode="bicubic") * 3 + 0.5).clamp(0, 1)
+        trimap = torch.where(matte > 0.95, 1.0, torch.where(matte < 0.05, 0.0, 0.5))
+
+        def step(dtype):
+            model = copy.deepcopy(net).to(dtype)
+            terms = trainer.supervised_training_iter(model, torch.optim.SGD(model.parameters(), lr=0.0),
+                                                     pictures.to(dtype) * 2 - 1, trimap.to(dtype), matte.to(dtype))
+            return model, dict(zip(("semantic", "detail", "matte"), terms))
+
+        model, terms, shares = both("supervised.", step)
+        return (model, terms, shares, pictures, matte, trimap), shares
+
+    model, terms, shares, pictures, matte, trimap = _steady_input(
+        "supervised", [(f"at {side} pixels, matte {seed}", lambda side=side, seed=seed: supervised(side, seed))
+                       for seed in (111, 112) for side in (160, 256, 320)])
+    keep("supervised.", model, terms, shares)
+    for name, value in model.named_buffers():
+        if "running" in name:
+            extra[f"supervised.s::{name}"] = value.detach().float().contiguous()
+    extra.update({"pictures": pictures.permute(0, 2, 3, 1).contiguous(), "matte": matte.permute(0, 2, 3, 1).contiguous(),
+                  "trimap": trimap.permute(0, 2, 3, 1).contiguous()})
+
+    portraits = _portrait_crops(os.environ["IK_MODNET_PORTRAIT"], 256)
+    extra["soc.pictures"] = portraits.permute(0, 2, 3, 1).contiguous()
+    earlier = copy.deepcopy(net)
+    with torch.no_grad():
+        for parameter in earlier.parameters():
+            parameter.mul_(0.98)
+
+    def adaptation(dtype):
+        model = copy.deepcopy(net).to(dtype)
+        terms = trainer.soc_adaptation_iter(Wrapped(model), Wrapped(copy.deepcopy(earlier).to(dtype)),
+                                            torch.optim.SGD(model.parameters(), lr=0.0), portraits.to(dtype) * 2 - 1)
+        return model, dict(zip(("semantic", "detail"), terms))
+
+    keep("soc.", *both("soc.", adaptation))
+    trainer.blurer.to(torch.float32)
+    extra["kernel"] = next(trainer.blurer.parameters()).detach()[0, 0].clone().contiguous()
+
+    torch.manual_seed(113)
+    field = (torch.rand(1, 40, 56) > 0.985).float()[0].numpy()
+    extra["squares.field"] = torch.from_numpy(field).contiguous()
+    for side in (4, 7, 25):
+        extra[f"squares.dilated.{side}"] = torch.from_numpy(grey_dilation(field, size=(side, side))).contiguous()
+        extra[f"squares.eroded.{side}"] = torch.from_numpy(1 - grey_erosion(1 - field, size=(side, side))).contiguous()
+    print("modnet loss: " + ", ".join(summary))
+    globals()["_extra"] = extra
+    return matte[0, 0].clone()
+
+
 def run_bisenet(image, checkpoint):
     """BiSeNetV1 class logits, `[H, W, classes]`, from CoinCheung's own `bisenetv1.py`.
 
@@ -31235,7 +31352,7 @@ CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run
                      "side_map_loss": run_side_map_loss, "vad": run_vad, "vad_training": run_vad_training, "deeplab": run_deeplab, "u2net": run_u2net, "isnet": run_isnet, "adain": run_adain, "hat": run_hat, "pose": run_pose,
                      "raft_loss": run_raft_loss, "fastspeech2_loss": run_fastspeech2_loss, "audio_tagger": run_audio_tagger, "raft": run_raft, "rvm": run_rvm, "chronos_loss": run_chronos_loss,
                      "depth": run_depth, "depth_encoder": run_depth_encoder, "depth3": run_depth3,
-                     "basicvsr_loss": run_basicvsr_loss, "bisenetv2_loss": run_bisenetv2_loss, "modernbert_reranker_loss": run_modernbert_reranker_loss, "videosr": run_videosr, "yolo": run_yolo, "yolo_generation": run_yolo_generation, "nafnet": run_nafnet, "rife": run_rife, "rife_v4": run_rife_v4, "modnet": run_modnet, "bisenet": run_bisenet, "bisenetv2": run_bisenetv2, "siggraph17": run_siggraph17, "whisper": run_whisper, "lama": run_lama, "yolo_detections": run_yolo_detections, "codeformer": run_codeformer, "retinaface": run_retinaface, "qwen3": run_qwen3, "qwen3_adapters": run_qwen3_adapters, "gemma3_adapters": run_gemma3_adapters, "gemma4_adapters": run_gemma4_adapters, "gemma3n_adapters": run_gemma3n_adapters, "qwen3vl_adapters": run_qwen3vl_adapters, "pixtral_tiny_adapters": run_pixtral_tiny_adapters, "madlad_adapters": run_madlad_adapters, "generated_decoder_adapters": run_generated_decoder_adapters, "whisper_adapters": run_whisper_adapters, "flux_adapters": run_flux_adapters, "flux2_adapters": run_flux2_adapters, "zimage_adapters": run_zimage_adapters, "sd35_adapters": run_sd35_adapters, "ltxv_adapters": run_ltxv_adapters, "stable_audio_adapters": run_stable_audio_adapters, "qwen_image_adapters": run_qwen_image_adapters, "qwen3_embedding": run_qwen3_embedding, "embeddinggemma": run_embeddinggemma, "modernbert_reranker": run_modernbert_reranker, "smolvlm": run_smolvlm, "smolvlm_tokenizer": run_smolvlm_tokenizer, "qwen3vl": run_qwen3vl, "qwen3vl_embedding": run_qwen3vl_embedding, "qwen3vl_reranker": run_qwen3vl_reranker, "gguf": run_gguf, "gguf_lm": run_gguf_lm, "qwen3_moe": run_qwen3_moe, "mixtral": run_mixtral, "mamba2": run_mamba2, "mamba2_real": run_mamba2_real, "granite_hybrid": run_granite_hybrid, "granite_hybrid_moe": run_granite_hybrid_moe, "granite_hybrid_loss": run_granite_hybrid_loss, "granite_hybrid_real": run_granite_hybrid_real, "nemotron_h": run_nemotron_h, "nemotron_h_loss": run_nemotron_h_loss, "denoiser_training": run_denoiser_training, "frcrn_training": run_frcrn_training, "mossformer2_training": run_mossformer2_training, "retinaface_training": run_retinaface_training, "depth_anything_metric_training": run_depth_anything_metric_training, "siggraph17_training": run_siggraph17_training, "eccv16_training": run_eccv16_training, "rife_v4_training": run_rife_v4_training, "zero_dce_plus_training": run_zero_dce_plus_training, "nafnet_training": run_nafnet_training, "style_transfer_training": run_style_transfer_training, "adain_training": run_adain_training, "demucs_training": run_demucs_training, "htdemucs_training": run_htdemucs_training, "qwen3_loss": run_qwen3_loss, "qwen3_5_loss": run_qwen3_5_loss, "gemma3_loss": run_gemma3_loss, "nemotron_h_real": run_nemotron_h_real, "granite_speech": run_granite_speech, "granite_speech_real": run_granite_speech_real, "voxtral": run_voxtral, "voxtral_real": run_voxtral_real, "qwen2_moe": run_qwen2_moe, "gpt_oss": run_gpt_oss, "gemma4": run_gemma4, "gemma3": run_gemma3, "gemma3n": run_gemma3n, "gemma3n_conditional_real": run_gemma3n_conditional_real, "gemma3n_vision_real": run_gemma3n_vision_real, "gemma3n_audio_real": run_gemma3n_audio_real, "gemma3n_mel": run_gemma3n_mel, "gemma3_vision_real": run_gemma3_vision_real, "gemma3_conditional_real": run_gemma3_conditional_real, "shieldgemma2_real": run_shieldgemma2_real, "t5gemma2": run_t5gemma2, "t5gemma2_loss": run_t5gemma2_loss, "gemma4_moe": run_gemma4_moe, "gemma4_unified": run_gemma4_unified, "gemma4_vision": run_gemma4_vision, "gemma4_audio": run_gemma4_audio, "gemma4_mel": run_gemma4_mel, "gemma4_embedder": run_gemma4_embedder, "gemma4_audio_real": run_gemma4_audio_real, "gemma4_conditional_real": run_gemma4_conditional_real, "gemma4_vision_real": run_gemma4_vision_real, "gemma4_vision_padded_real": run_gemma4_vision_padded_real, "gemma4_conditional_budget_real": run_gemma4_conditional_budget_real, "gemma4_release_chat_real": run_gemma4_release_chat_real, "qwen3_5": run_qwen3_5, "qwen3_5_cached": run_qwen3_5_cached, "deepseek_v41_tokens": run_deepseek_v41_tokens, "deepseek_v41_quant": run_deepseek_v41_quant, "deepseek_quant": run_deepseek_quant, "gpt_oss_quant": run_gpt_oss_quant, "metricgan": run_metricgan, "cmgan": run_cmgan, "cmgan_segments": run_cmgan_segments, "sd_vae_tiled": run_sd_vae_tiled, "mpsenet_inference": run_mpsenet_inference, "frcrn": run_frcrn, "mossformer2_sr": run_mossformer2_sr, "nuwave2": run_nuwave2, "nuwave2_loss": run_nuwave2_loss, "apollo": run_apollo, "deepseek_v4": run_deepseek_v4, "hifigan": run_hifigan, "fastspeech2": run_fastspeech2, "music_vocoder": run_music_vocoder, "music_depth": run_music_depth, "music_condition": run_music_condition, "music_dit": run_music_dit, "music_ar": run_music_ar, "music_tokenizer": run_music_tokenizer,
+                     "modnet_loss": run_modnet_loss, "basicvsr_loss": run_basicvsr_loss, "bisenetv2_loss": run_bisenetv2_loss, "modernbert_reranker_loss": run_modernbert_reranker_loss, "videosr": run_videosr, "yolo": run_yolo, "yolo_generation": run_yolo_generation, "nafnet": run_nafnet, "rife": run_rife, "rife_v4": run_rife_v4, "modnet": run_modnet, "bisenet": run_bisenet, "bisenetv2": run_bisenetv2, "siggraph17": run_siggraph17, "whisper": run_whisper, "lama": run_lama, "yolo_detections": run_yolo_detections, "codeformer": run_codeformer, "retinaface": run_retinaface, "qwen3": run_qwen3, "qwen3_adapters": run_qwen3_adapters, "gemma3_adapters": run_gemma3_adapters, "gemma4_adapters": run_gemma4_adapters, "gemma3n_adapters": run_gemma3n_adapters, "qwen3vl_adapters": run_qwen3vl_adapters, "pixtral_tiny_adapters": run_pixtral_tiny_adapters, "madlad_adapters": run_madlad_adapters, "generated_decoder_adapters": run_generated_decoder_adapters, "whisper_adapters": run_whisper_adapters, "flux_adapters": run_flux_adapters, "flux2_adapters": run_flux2_adapters, "zimage_adapters": run_zimage_adapters, "sd35_adapters": run_sd35_adapters, "ltxv_adapters": run_ltxv_adapters, "stable_audio_adapters": run_stable_audio_adapters, "qwen_image_adapters": run_qwen_image_adapters, "qwen3_embedding": run_qwen3_embedding, "embeddinggemma": run_embeddinggemma, "modernbert_reranker": run_modernbert_reranker, "smolvlm": run_smolvlm, "smolvlm_tokenizer": run_smolvlm_tokenizer, "qwen3vl": run_qwen3vl, "qwen3vl_embedding": run_qwen3vl_embedding, "qwen3vl_reranker": run_qwen3vl_reranker, "gguf": run_gguf, "gguf_lm": run_gguf_lm, "qwen3_moe": run_qwen3_moe, "mixtral": run_mixtral, "mamba2": run_mamba2, "mamba2_real": run_mamba2_real, "granite_hybrid": run_granite_hybrid, "granite_hybrid_moe": run_granite_hybrid_moe, "granite_hybrid_loss": run_granite_hybrid_loss, "granite_hybrid_real": run_granite_hybrid_real, "nemotron_h": run_nemotron_h, "nemotron_h_loss": run_nemotron_h_loss, "denoiser_training": run_denoiser_training, "frcrn_training": run_frcrn_training, "mossformer2_training": run_mossformer2_training, "retinaface_training": run_retinaface_training, "depth_anything_metric_training": run_depth_anything_metric_training, "siggraph17_training": run_siggraph17_training, "eccv16_training": run_eccv16_training, "rife_v4_training": run_rife_v4_training, "zero_dce_plus_training": run_zero_dce_plus_training, "nafnet_training": run_nafnet_training, "style_transfer_training": run_style_transfer_training, "adain_training": run_adain_training, "demucs_training": run_demucs_training, "htdemucs_training": run_htdemucs_training, "qwen3_loss": run_qwen3_loss, "qwen3_5_loss": run_qwen3_5_loss, "gemma3_loss": run_gemma3_loss, "nemotron_h_real": run_nemotron_h_real, "granite_speech": run_granite_speech, "granite_speech_real": run_granite_speech_real, "voxtral": run_voxtral, "voxtral_real": run_voxtral_real, "qwen2_moe": run_qwen2_moe, "gpt_oss": run_gpt_oss, "gemma4": run_gemma4, "gemma3": run_gemma3, "gemma3n": run_gemma3n, "gemma3n_conditional_real": run_gemma3n_conditional_real, "gemma3n_vision_real": run_gemma3n_vision_real, "gemma3n_audio_real": run_gemma3n_audio_real, "gemma3n_mel": run_gemma3n_mel, "gemma3_vision_real": run_gemma3_vision_real, "gemma3_conditional_real": run_gemma3_conditional_real, "shieldgemma2_real": run_shieldgemma2_real, "t5gemma2": run_t5gemma2, "t5gemma2_loss": run_t5gemma2_loss, "gemma4_moe": run_gemma4_moe, "gemma4_unified": run_gemma4_unified, "gemma4_vision": run_gemma4_vision, "gemma4_audio": run_gemma4_audio, "gemma4_mel": run_gemma4_mel, "gemma4_embedder": run_gemma4_embedder, "gemma4_audio_real": run_gemma4_audio_real, "gemma4_conditional_real": run_gemma4_conditional_real, "gemma4_vision_real": run_gemma4_vision_real, "gemma4_vision_padded_real": run_gemma4_vision_padded_real, "gemma4_conditional_budget_real": run_gemma4_conditional_budget_real, "gemma4_release_chat_real": run_gemma4_release_chat_real, "qwen3_5": run_qwen3_5, "qwen3_5_cached": run_qwen3_5_cached, "deepseek_v41_tokens": run_deepseek_v41_tokens, "deepseek_v41_quant": run_deepseek_v41_quant, "deepseek_quant": run_deepseek_quant, "gpt_oss_quant": run_gpt_oss_quant, "metricgan": run_metricgan, "cmgan": run_cmgan, "cmgan_segments": run_cmgan_segments, "sd_vae_tiled": run_sd_vae_tiled, "mpsenet_inference": run_mpsenet_inference, "frcrn": run_frcrn, "mossformer2_sr": run_mossformer2_sr, "nuwave2": run_nuwave2, "nuwave2_loss": run_nuwave2_loss, "apollo": run_apollo, "deepseek_v4": run_deepseek_v4, "hifigan": run_hifigan, "fastspeech2": run_fastspeech2, "music_vocoder": run_music_vocoder, "music_depth": run_music_depth, "music_condition": run_music_condition, "music_dit": run_music_dit, "music_ar": run_music_ar, "music_tokenizer": run_music_tokenizer,
                      "zero_dce": run_zero_dce, "style_transfer": run_style_transfer,
                      "realesrgan": run_realesrgan, "colorizer": run_colorizer, "rtdetr_real": run_rtdetr_real, "rtdetr_v2_real": run_rtdetr_v2_real, "vitpose": run_vitpose, "pose_loss": run_pose_loss, "ddcolor": run_ddcolor, "realesrgan_compact": run_realesrgan_compact, "zero_dce_plus": run_zero_dce_plus, "rf_detr_real": run_rf_detr_real, "ip_adapter_unet": run_ip_adapter_unet, "kokoro": run_kokoro, "parakeet": run_parakeet, "nemotron_asr_streaming": run_nemotron_asr_streaming, "nemotron_asr_tokenizer": run_nemotron_asr_tokenizer, "nemotron_asr_streaming_precision": run_nemotron_asr_streaming_precision, "canary": run_canary, "phi4mm": run_phi4mm, "phi4mm_bf16": run_phi4mm_bf16, "phi4mm_conversation": run_phi4mm_conversation,"table_transformer": run_table_transformer, "table_transformer_loss": run_table_transformer_loss, "vjepa2": run_vjepa2, "sa2va": run_sa2va, "cosmos_tokenizer": run_cosmos_tokenizer, "cosmos_tokenizer_loss": run_cosmos_tokenizer_loss,
                      "chatterbox_voice": run_chatterbox_voice,

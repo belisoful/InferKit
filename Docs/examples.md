@@ -6965,6 +6965,50 @@ id<NFKInferenceBackend> cutout = [NFKMLXISNet backendWithWeightsURL:tunedMatte e
 - IS-Net's memory grows with the square of `side`. The release trained at 1024.
 - `NFKMLXU2Net` takes the same calls with a `variant:`. Its examples are cut to 288 pixels, as its authors cut them.
 
+### Fitting portrait matting to your own pictures
+
+MODNet trains two ways. With mattes, `fineTune` scores its three branches against each one. Without them, `adapt` asks
+the branches of the released network to agree with each other on your pictures, which suits a camera or a setting the
+release did not see.
+
+```swift
+let net = try NFKMLXMODNet.network(weightsURL: releasedWeights)
+try NFKMLXMODNet.fineTune(net, examples: { step in
+    let pair = myPortraits[step % myPortraits.count]
+    return [try NFKMLXMODNet.trainingExample(image: pair.image, matte: pair.matte, seed: UInt64(step))]
+}, trainable: .decoder, learningRate: 1e-3, steps: 1000)
+try NFKMLXWeights.save(net, to: tuned)
+
+let released = try NFKMLXMODNet.network(weightsURL: releasedWeights)
+try NFKMLXMODNet.adapt(released, images: { step in
+    try NFKMLXMODNet.adaptationImage(frames[step % frames.count], seed: UInt64(step)).expandedDimensions(axis: 0)
+}, stepsPerPass: frames.count, steps: 10 * frames.count)
+```
+
+From Objective-C:
+
+<!-- objc-check: given NSURL *modnetWeights; NSURL *tunedModnet; NSURL *adaptedModnet; NSArray *portraits; NSArray *portraitMattes; NSArray *unlabeledFrames; -->
+```objc
+NFKMLXMatteFineTuneOptions *portraitOptions = [[NFKMLXMatteFineTuneOptions alloc] init];
+portraitOptions.steps = 1000;
+portraitOptions.trainable = NFKMLXMatteTrainableDecoder;
+[NFKMLXMODNet fineTuneWithWeightsURL:modnetWeights
+                              images:portraits
+                              mattes:portraitMattes
+                             options:portraitOptions
+                           outputURL:tunedModnet
+                               error:&error];
+[NFKMLXMODNet adaptWithWeightsURL:modnetWeights
+                           images:unlabeledFrames
+                          options:portraitOptions
+                        outputURL:adaptedModnet
+                            error:&error];
+id<NFKInferenceBackend> matting = [NFKMLXMODNet backendWithWeightsURL:adaptedModnet error:&error];
+```
+
+- `trimap(of:band:)` marks where a matte is uncertain. The authors leave their trimaps to the caller.
+- `adapt` needs a network that mattes already, and keeps the release's normalization statistics.
+
 ### Teaching the high-resolution background remover your own subjects
 
 BiRefNet trains on the same pictures and mattes. The task picks its authors' loss weights and learning rate:

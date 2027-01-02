@@ -70,10 +70,12 @@ final class NFKMODNetConvBN: Module {
         _conv.wrappedValue = Conv2d(inputChannels: inChannels, outputChannels: outChannels,
                                     kernelSize: IntOrPair(kernel), stride: IntOrPair(stride),
                                     padding: IntOrPair(kernel / 2), groups: groups, bias: false)
-        _bn.wrappedValue = BatchNorm(featureCount: outChannels)
+        _bn.wrappedValue = NFKTorchBatchNorm(featureCount: outChannels)
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray { clip(bn(conv(x)), min: 0, max: 6) }
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        clip(bn(NFKFloat64Convolution.apply(conv, x)), min: 0, max: 6)
+    }
 }
 
 /// MobileNetV2's inverted residual: an optional 1×1 expansion, a depthwise convolution, and a linear
@@ -95,14 +97,14 @@ final class NFKMODNetInvertedResidual: Module {
                                                   stride: stride, groups: hidden)
         _projectConv.wrappedValue = Conv2d(inputChannels: hidden, outputChannels: outChannels,
                                            kernelSize: 1, bias: false)
-        _projectBN.wrappedValue = BatchNorm(featureCount: outChannels)
+        _projectBN.wrappedValue = NFKTorchBatchNorm(featureCount: outChannels)
         usesResidual = stride == 1 && inChannels == outChannels
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
         var out = expand.map { $0(x) } ?? x
         out = depthwise(out)
-        out = projectBN(projectConv(out))
+        out = projectBN(NFKFloat64Convolution.apply(projectConv, out))
         return usesResidual ? x + out : out
     }
 }
@@ -163,7 +165,7 @@ final class NFKMODNetIBNorm: Module {
 
     init(channels: Int) {
         batchChannels = channels / 2
-        _bnorm.wrappedValue = BatchNorm(featureCount: batchChannels)
+        _bnorm.wrappedValue = NFKTorchBatchNorm(featureCount: batchChannels)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -194,7 +196,7 @@ final class NFKMODNetConvIBNormRelu: Module {
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        var out = conv(x)
+        var out = NFKFloat64Convolution.apply(conv, x)
         if let norm {
             out = norm(out)
         }
@@ -221,7 +223,7 @@ final class NFKMODNetSEBlock: Module {
 
 /// The MODNet network: MobileNetV2 encoder, the low- and high-resolution branches, and the fusion
 /// branch that produces the matte.
-final class NFKMLXMODNetNet: Module {
+public final class NFKMLXMODNetNet: Module {
     @ModuleInfo(key: "backbone") var backbone: NFKMODNetBackbone
     @ModuleInfo(key: "se_block") var seBlock: NFKMODNetSEBlock
     @ModuleInfo(key: "conv_lr16x") var convLR16x: NFKMODNetConvIBNormRelu
@@ -238,7 +240,8 @@ final class NFKMLXMODNetNet: Module {
     @ModuleInfo(key: "conv_f2x") var convF2x: NFKMODNetConvIBNormRelu
     @ModuleInfo(key: "conv_f") var convF: [NFKMODNetConvIBNormRelu]
 
-    let configuration: NFKMLXMODNetConfiguration
+    /// The geometry the network was built with.
+    public let configuration: NFKMLXMODNetConfiguration
 
     init(_ c: NFKMLXMODNetConfiguration = .base) {
         configuration = c
@@ -292,6 +295,27 @@ final class NFKMLXMODNetNet: Module {
     /// The alpha matte `[1, H, W, 1]` in `0...1` for a batched image `[1, H, W, 3]` in `0...1`. The
     /// reference normalizes its input to `-1...1` before the encoder.
     func matte(batched image: MLXArray) -> MLXArray {
+        maps(image, trains: false).matte
+    }
+
+    /// The three maps the reference trains on, each in `0...1`, for a batch `[N, H, W, 3]` in `0...1`: the coarse subject
+    /// at a sixteenth of the size, the boundary detail, and the matte. Inference reads the matte alone.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    public func branches(_ image: MLXArray) -> (semantic: MLXArray, detail: MLXArray, matte: MLXArray) {
+        let maps = maps(image, trains: true)
+        return (maps.semantic ?? maps.matte, maps.detail ?? maps.matte, maps.matte)
+    }
+
+    /// Makes every batch normalization read its running statistics and leave them alone, while its weights go on
+    /// training: the reference's `freeze_norm`.
+    func holdNormalizationStatistics() {
+        for (_, module) in namedModules() where module is BatchNorm {
+            module.train(false)
+        }
+    }
+
+    private func maps(_ image: MLXArray, trains: Bool) -> (semantic: MLXArray?, detail: MLXArray?, matte: MLXArray) {
         let img = image * 2 - 1
         let features = backbone(img)
         let (enc2x, enc4x, enc32x) = (features[0], features[1], features[4])
@@ -300,6 +324,7 @@ final class NFKMLXMODNetNet: Module {
         let gated = seBlock(enc32x)
         let lr16x = convLR16x(Self.scaled(gated, by: 2))
         let lr8x = convLR8x(Self.scaled(lr16x, by: 2))
+        let semantic = trains ? sigmoid(convLR(lr8x)) : nil
 
         // High-resolution branch: the boundary detail the low-resolution branch cannot carry.
         let img2x = Self.scaled(img, by: 0.5)
@@ -316,6 +341,11 @@ final class NFKMLXMODNetNet: Module {
             hr2x = layer(hr2x)
         }
 
+        var detail: MLXArray?
+        if trains {
+            detail = sigmoid(convHR[1](convHR[0](concatenated([Self.scaled(hr2x, by: 2), img], axis: 3))))
+        }
+
         // Fusion branch: the matte.
         let lr4x = convLR4x(Self.scaled(lr8x, by: 2))
         var fused = convF2x(concatenated([Self.scaled(lr4x, by: 2), hr2x], axis: 3))
@@ -323,7 +353,7 @@ final class NFKMLXMODNetNet: Module {
         for layer in convF {
             fused = layer(fused)
         }
-        return sigmoid(fused)
+        return (semantic, detail, sigmoid(fused))
     }
 
     /// The size the reference's inference script runs the network at, from its `ref_size` of 512.

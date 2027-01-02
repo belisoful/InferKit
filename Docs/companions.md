@@ -591,7 +591,8 @@ models.
   one shared curve reused across all eight iterations, and an estimator that runs at a twelfth of the
   resolution and lifts its curve map back. At reference parity against the released weights.
 - **`NFKMLXMODNet`** — real trimap-free portrait matting: the three-branch (semantic / detail /
-  fusion) MODNet, run through the matting backend (portrait → foreground + alpha).
+  fusion) MODNet, run through the matting backend (portrait → foreground + alpha). `fineTune` trains it on
+  portraits and mattes, and `adapt` fits it to your own pictures without any matte.
 - **`NFKMLXYOLO`** — real object detection: an anchor-free YOLO with box decode and non-max
   suppression, returning `NFKDetection`s (label, confidence, normalized box) under
   `NFKOutputDetections`. Build with class names via the `backendWith…labels:` factory. This is
@@ -1297,7 +1298,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred ten models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred eleven models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

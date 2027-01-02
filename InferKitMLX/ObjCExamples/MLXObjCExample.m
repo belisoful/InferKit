@@ -2514,6 +2514,21 @@
 	XCTAssertNotNil(error);
 }
 
+// Docs/examples.md: Fitting portrait matting to your own pictures. Both entries; a run reads a release, which the Swift
+// tests cover.
+- (void)testMODNetTrainingReachesObjectiveC
+{
+	NFKMLXMatteFineTuneOptions *options = [[NFKMLXMatteFineTuneOptions alloc] init];
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/modnet.safetensors"];
+	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXMODNet fineTuneWithWeightsURL:absent images:@[] mattes:@[] options:options outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+	error = nil;
+	XCTAssertNil([NFKMLXMODNet adaptWithWeightsURL:absent images:@[] options:options outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+}
+
 // Docs/examples.md: Teaching DeepFilterNet3 your own speech and noise. The settings and both entries; a run reads the
 // release, which the Swift tests cover.
 - (void)testDeepFilterNetFineTuneReachesObjectiveC

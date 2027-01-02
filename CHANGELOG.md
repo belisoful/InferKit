@@ -911,10 +911,15 @@ Runtime:
   `trainingExample(image:matte:)` reads a picture as each reference's loader does.
 - `NFKMLXU2Net` reads a picture with a side under 320 pixels as its reference does at the border, in the backend and in
   training. It repeated the border pixel where scikit-image blends it with black.
+- `NFKMLXMODNet.fineTune` trains MODNet on portraits and mattes at its authors' three-branch objective, building the
+  trimap it needs from the matte.
+- `NFKMLXMODNet.adapt` fits a trained MODNet to your pictures without any matte: the authors' step that asks the
+  network's branches to agree with each other. A picture in which it finds no subject adds nothing to the boundary
+  term, where the reference's step turns nearly every weight into NaN.
 - `NFKMLXMatteTrainable.decoder` trains the decoder over a frozen encoder, for a small set or a batch of one.
 - `NFKMLXWeights.save` writes a file the models' own backends load. Objective-C runs the sequence through
-  `fineTuneWithWeightsURL:images:mattes:options:outputURL:error:`, with a `variant:` for U²-Net, and
-  `NFKMLXMatteFineTuneOptions`.
+  `fineTuneWithWeightsURL:images:mattes:options:outputURL:error:`, with a `variant:` for U²-Net,
+  `adaptWithWeightsURL:images:options:outputURL:error:`, and `NFKMLXMatteFineTuneOptions`.
 
 #### The pronunciation model trains on your own lexicon
 

@@ -536,6 +536,25 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   0.9999999999994, mean |difference| 1.4e-8), every parameter covered on the first triage run.
   Weights: `python3 -m gdown 1mcr7ALciuAsHCpLnrtG_eop5-EYhbCmz` (26 MB; the HF ONNX exports remain
   unreadable by this loader).
+  `NFKMLXMODNetTraining.swift` ports both steps of `src/trainer.py` at 28165a4 (`run_reference.py modnet_loss`, `llm`
+  env, `IK_MODNET_SRC`, `IK_PARITY_MODNET_LOSS`). `fineTune` is `supervised_training_iter`: SGD 0.01, momentum 0.9, a
+  tenth of the rate after each quarter. The reference scores its masked matte against the plain one, so the trimap's own
+  distance from the matte adds a constant that no weight moves. `adapt` is `soc_adaptation_iter`: Adam 1e-5 with betas
+  0.9 and 0.99, normalizations in evaluation mode while their weights train, and a copy of the network taken at each pass
+  that the detail and the matte stay near. Its boundary is SciPy's grey dilation less its erosion, whose even squares
+  reach one pixel further down and right, and up and left, respectively. The loader and the trimaps are unpublished; the
+  ones here are this package's own. The reference divides the drift by the boundary's pixels, so a picture in which it
+  finds no subject makes its step NaN; here such a picture adds no drift.
+  Measured on the release over crops of a portrait: the supervised step's gradients at cosine 0.999998 or better, the
+  adaptation's at 0.999996, and this port's float64 step within 1.9e-7 of the reference's at every recorded gradient of both. On
+  an earlier synthetic input one gradient missed 0.9999 (`backbone.blocks.7.dw.bn.bias`, 0.99983): float32 put one of
+  76,800 values on the other side of ReLU6's edge at zero, and its channel carried the whole difference.
+  Four of the five supervised gradients farthest from float64 in this port's float32 step are in blocks 10 to 12, 5.6e-4 to
+  1.5e-3 away, where the reference's own float32 lies 1.6e-5 or less from them. Two activations explain the four distances: one
+  behind block 12's expansion and one behind block 15's depthwise convolution, 0.01 and 0.11 of their layer's float32 error
+  from a ReLU6 edge. Moving the two across it in the reference's float64 step gives the same distances within 0.07 %. The
+  reference's float32 puts 22 other activations across an edge in the same step.
+  Twenty-four steps of the released decoder on one 256-pixel portrait take the loss of a fixed cut from 0.183 to 0.049.
 - `NFKMLXSegFormer` (`@objc`) — real semantic segmentation: the SegFormer MiT transformer encoder
   (efficient self-attention with spatially reduced keys/values + Mix-FFN depthwise conv, so no
   positional embedding) and an all-MLP decode head in `MLXNN`, run through `NFKMLXModuleBackend`. The

@@ -248,6 +248,10 @@ The figures have three limits:
 - ``NFKMLXBiRefNetFineTuneOptions``
 - ``NFKMLXRVM``
 - ``NFKMLXMODNet``
+- ``NFKMLXMODNetNet``
+- ``NFKMLXMODNetTrainingExample``
+- ``NFKMLXMODNetObjective``
+- ``NFKMLXMODNetConsistencyObjective``
 - ``NFKMLXBiRefNet``
 - ``NFKMLXSAM``
 - ``NFKMLXSAM2``
