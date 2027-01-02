@@ -418,6 +418,7 @@ transfer, AdaIN) lists nothing for it.
 | hFT-Transformer | sony/hFT-Transformer 226992b `training/m_training.py`: Adam 1e-4, no decay, dropout 0.1; the trainer parses `-clip` and never applies it | the plateau schedule, which needs a validation set; the batch of 8, where the recipe steps on the batch `examples` returns |
 | MarbleNet VAD | the release's `model_config.yaml` under NeMo 3.0: SGD 0.01, momentum 0.9, decay 0.001 added to the gradient, no clip; `PolynomialHoldDecayAnnealing` (5% warm-up, 15% hold, power 2) | — |
 | FastSpeech2 | espnet/espnet f47519e `egs2/jvs/tts1/conf/tuning/finetune_fastspeech2.yaml`: Adam at 0.1 under Noam's schedule for a width of 384 and a warm-up of 4,000 updates, 8 batches an update, clip 1 | the forced aligner and WORLD's pitch tracker, whose output the caller brings; the release's dropout, off until `net.dropout` is set |
+| Chatterbox (T3) | no training script is published: AdamW 1e-4, no decay, clip 1, a constant rate, and LoRA at rank 8, alpha 16, this package's choices | none: the dropout on the voice prompt's attention is the reference's 0.2 |
 | Granite Speech | ibm-granite/granite-speech-models 19d8590 `notebooks/fine_tuning_granite_speech.ipynb`: AdamW 3e-5, no decay, clip 1, a warm-up over a fifth of the run and a linear fall to zero | the 32 examples an update averages, which `accumulationSteps` sets; the notebook's own instruction, where an example takes the prompt the backend writes |
 | Voxtral | Deep-unlearning/Finetune-Voxtral-ASR fff34515 `train_lora.py`, a community recipe over transformers' `Trainer`: AdamW 5e-5, no decay, clip 1, a linear fall to zero; LoRA at rank 8, alpha 32 | the 8 examples an update averages, which `accumulationSteps` sets |
 | Canary-1B-v2 | the release's `model_config.yaml`: AdamW, betas 0.9 / 0.98, decay 0.001, no clip, dropout 0.1, `spec_augment` | the rate and the schedule, which NVIDIA sets for training every weight: `referenceLearningRate` (5e-5) and `referenceSchedule(steps:)` give them, and adapters train at a constant 1e-4, this package's choice; the front end's dither |
@@ -456,8 +457,8 @@ counts below are the ledger's, over its 191 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 122 |
-| `trainable`, no recipe yet | 4 |
+| `ships` | 123 |
+| `trainable`, no recipe yet | 3 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 22 |

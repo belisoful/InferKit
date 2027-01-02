@@ -3177,6 +3177,23 @@
 	return image;
 }
 
+// Docs/examples.md: Teaching Chatterbox your own recordings. The fine-tune's settings, its entry, and the factory that
+// loads the release it writes; a run reads a release, which the Swift tests cover.
+- (void)testChatterboxFineTuneReachesObjectiveC
+{
+	NFKMLXChatterboxFineTuneOptions *options = [[NFKMLXChatterboxFineTuneOptions alloc] init];
+	XCTAssertEqual(options.rank, 8);
+	XCTAssertEqualWithAccuracy(options.alpha, 16.0f, 1e-6);
+	XCTAssertEqualWithAccuracy(options.exaggeration, 0.5f, 1e-6);
+	XCTAssertEqualWithAccuracy(options.promptDropout, NFKMLXChatterbox.referencePromptDropout, 1e-6);
+	XCTAssertEqualWithAccuracy(options.learningRate, NFKMLXChatterbox.adapterLearningRate, 1e-12);
+	XCTAssertFalse(options.trainsEveryWeight);
+	XCTAssertNil(options.language);
+	XCTAssertTrue([NFKMLXChatterboxFineTuning respondsToSelector:
+	               @selector(fineTuneWithDirectoryURL:voice:audio:texts:options:outputDirectoryURL:error:)]);
+	XCTAssertTrue([NFKMLXChatterbox respondsToSelector:@selector(chatterboxBackendWithDirectoryURL:voiceURL:error:)]);
+}
+
 #pragma mark Training
 
 - (void)testTheTrainingEngineAnswersFromObjectiveC

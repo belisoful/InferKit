@@ -22758,6 +22758,135 @@ def _chatterbox_reference_audio():
     return wav24.astype(np.float32), wav16.astype(np.float32)
 
 
+def run_chatterbox_loss(image):
+    """The original Chatterbox T3's fine-tuning objective on a tiny random Llama T3, through the reference's own `T3`.
+
+    The T3 is `T3Config` at a tiny size (300 text tokens, 6570 speech tokens, an 8-wide speaker embedding, 64 text
+    and 64 speech positions) over a two-layer Llama 32 wide with four heads and the release's llama3 rope scaling,
+    registered as `Llama_tiny` in `LLAMA_CONFIGS`, with a four-query, two-head Perceiver in place of the 1024-wide
+    one its constructor fixes. It runs in eval mode, since the Perceiver drops 0.2 of its attention while training.
+    One utterance: a speaker embedding, five prompt codes, an exaggeration, six text tokens between the start and
+    stop tokens, and seven speech codes between theirs. Weights are `w::<state-dict key>`.
+
+    The objective as training intends it reads `T3.forward`'s logits and scores each position against the next
+    token: `loss_speech` over the framed codes and `loss_text` over the text. `grad.speech::<name>` holds every
+    parameter's gradient under `loss_speech` and `grad.both::<name>` under `loss_speech + 0.5 loss_text`; a
+    parameter the loss does not reach is left out. The passes run in float64, and `float32.loss_speech` is the same
+    loss in float32. The Perceiver's key bias shifts every score of a query alike, which its softmax ignores, so its
+    gradient is zero in theory and `idle.<label>::<name>` holds the largest value the reference's float32 leaves.
+
+    `T3.loss` at resemble-ai/chatterbox @ab55923c scores each position against its own input token and reads the
+    vocabulary from the sequence axis. `control.loss_speech` and `control.loss_text` are `T3.loss` with the axis
+    corrected, recorded as a control. Runs under the `chatterbox` oracle env.
+    """
+    import torch.nn.functional as F
+    import chatterbox.models.t3.t3 as t3_module
+    from chatterbox.models.t3.llama_configs import LLAMA_CONFIGS
+    from chatterbox.models.t3.modules.cond_enc import T3Cond
+    from chatterbox.models.t3.modules.perceiver import Perceiver
+    from chatterbox.models.t3.modules.t3_config import T3Config
+    LLAMA_CONFIGS["Llama_tiny"] = {**LLAMA_CONFIGS["Llama_520M"], "hidden_size": 32, "intermediate_size": 64,
+                                   "num_hidden_layers": 2, "num_attention_heads": 4, "num_key_value_heads": 4,
+                                   "head_dim": 8}
+    hp = T3Config(text_tokens_dict_size=300)
+    hp.llama_config_name = "Llama_tiny"
+    hp.speech_tokens_dict_size = 6570
+    hp.speaker_embed_size = 8
+    hp.max_text_tokens, hp.max_speech_tokens = 62, 60
+    torch.manual_seed(0)
+    model = t3_module.T3(hp)
+    model.cond_enc.perceiver = Perceiver(pre_attention_query_token=4, pre_attention_query_size=32, embedding_dim=32,
+                                         num_attn_heads=2)
+    generator = torch.Generator().manual_seed(1)
+    with torch.no_grad():
+        for name, parameter in sorted(model.named_parameters()):
+            if parameter.dim() > 1:
+                parameter.copy_(0.1 * torch.randn(parameter.shape, generator=generator))
+    model.eval()
+
+    speaker = torch.randn(1, 8, generator=generator)
+    prompt = torch.randint(0, 6561, (1, 5), generator=generator)
+    words = torch.randint(1, 255, (1, 6), generator=generator)
+    codes = torch.randint(0, 6561, (1, 7), generator=generator)
+    exaggeration = 0.7
+    text = F.pad(F.pad(words, (1, 0), value=hp.start_text_token), (0, 1), value=hp.stop_text_token)
+    speech = F.pad(F.pad(codes, (1, 0), value=hp.start_speech_token), (0, 1), value=hp.stop_speech_token)
+
+    def inputs():
+        dtype = model.text_head.weight.dtype
+        condition = T3Cond(speaker_emb=speaker.to(dtype), cond_prompt_speech_tokens=prompt,
+                           emotion_adv=exaggeration * torch.ones(1, 1, 1, dtype=dtype))
+        return dict(t3_cond=condition, text_tokens=text, text_token_lens=torch.tensor([text.shape[1]]),
+                    speech_tokens=speech, speech_token_lens=torch.tensor([speech.shape[1]]))
+
+    def losses():
+        out = model.forward(**inputs(), training=True)
+        return (F.cross_entropy(out.text_logits[0, :-1], text[0, 1:]),
+                F.cross_entropy(out.speech_logits[0, :-1], speech[0, 1:]), out)
+
+    extra = {f"w::{key}": value.detach().clone().contiguous() for key, value in model.state_dict().items()}
+
+    def gradients(text_weight):
+        model.zero_grad(set_to_none=True)
+        loss_text, loss_speech, _ = losses()
+        (loss_speech + text_weight * loss_text).backward()
+        return {name: parameter.grad.clone() for name, parameter in model.named_parameters()
+                if parameter.grad is not None and parameter.grad.abs().max() > 0}
+
+    weights = {"speech": 0.0, "both": 0.5}
+    with torch.no_grad():
+        single = losses()[1]
+    rounded = {label: gradients(weight) for label, weight in weights.items()}
+    model.double()
+    for label, weight in weights.items():
+        exact = gradients(weight)
+        largest = max(gradient.abs().max().item() for gradient in exact.values())
+        idle = [name for name, gradient in exact.items() if gradient.abs().max().item() < 1e-9 * largest]
+        if idle != ["cond_enc.perceiver.attn.to_k.bias"]:
+            raise SystemExit(f"{label}: gradients that are zero up to rounding: {idle}")
+        for name, gradient in exact.items():
+            if name in idle:
+                extra[f"idle.{label}::{name}"] = rounded[label][name].abs().max().reshape(1).float()
+            else:
+                extra[f"grad.{label}::{name}"] = gradient.float().contiguous()
+        unreached = [name for name, _ in model.named_parameters() if name not in exact]
+        expected = ["text_head.weight"] if weight == 0 else []
+        if sorted(unreached) != sorted(expected + ["tfmr.embed_tokens.weight"]):
+            raise SystemExit(f"{label}: the loss does not reach {unreached}")
+        spread = min(torch.nn.functional.cosine_similarity(exact[name].flatten(), rounded[label][name].double().flatten(), dim=0).item()
+                     for name in exact if name not in idle)
+        print(f"chatterbox_loss {label}: {len(exact)} gradients, the reference's own float32 at cosine {spread:.12f}")
+
+    functional = t3_module.F
+    with torch.no_grad():
+        loss_text, loss_speech, out = losses()
+
+        class AxisCorrected:
+            @staticmethod
+            def cross_entropy(logits, target, **kwargs):
+                return F.cross_entropy(logits.transpose(1, 2), target, **kwargs)
+
+        t3_module.F = AxisCorrected
+        try:
+            control_text, control_speech = model.loss(**inputs())
+        finally:
+            t3_module.F = functional
+    print(f"chatterbox_loss: speech {loss_speech.item():.8f} (float32 {single.item():.8f}) text {loss_text.item():.8f}; "
+          f"unshifted control speech {control_speech.item():.8f} text {control_text.item():.8f}")
+
+    def ids(values):
+        return values[0].to(torch.int32).contiguous()
+    extra.update({
+        "speaker": speaker[0].contiguous(), "prompt": ids(prompt), "text": ids(text), "speech": ids(speech),
+        "exaggeration": torch.tensor([exaggeration]),
+        "loss_speech": loss_speech.reshape(1).float(), "loss_text": loss_text.reshape(1).float(),
+        "float32.loss_speech": single.reshape(1),
+        "control.loss_speech": control_speech.reshape(1).float(), "control.loss_text": control_text.reshape(1).float(),
+    })
+    globals()["_extra"] = extra
+    return out.speech_logits[0].float().clone().contiguous()
+
+
 def run_chatterbox_voice(image, checkpoint):
     """Chatterbox stage 1 + 2 (ResembleAI, `chatterbox-tts`): the VoiceEncoder speaker embedding and
     the S3 speech tokenizer, on the RELEASED weights (`--checkpoint` is the release directory holding
@@ -32805,7 +32934,7 @@ def run_hft_loss(image):
     return extra["losses"].clone()
 
 
-MODELS = {"hft_loss": run_hft_loss, "birefnet_loss": run_birefnet_loss, "qwen25vl_vision_tiny": run_qwen25vl_vision_tiny, "llava_tiny": run_llava_tiny, "flux2_scheduler": run_flux2_scheduler, "flux2_text": run_flux2_text,
+MODELS = {"chatterbox_loss": run_chatterbox_loss, "hft_loss": run_hft_loss, "birefnet_loss": run_birefnet_loss, "qwen25vl_vision_tiny": run_qwen25vl_vision_tiny, "llava_tiny": run_llava_tiny, "flux2_scheduler": run_flux2_scheduler, "flux2_text": run_flux2_text,
           "flux2_inpaint": run_flux2_inpaint, "flux2_kv": run_flux2_kv,
           "sana_lora_loss": run_sana_lora_loss, "flux2_text_mistral": run_flux2_text_mistral, "flux2_vae": run_flux2_vae, "ltx2": run_ltx2, "ltx2_video_vae": run_ltx2_video_vae, "ltx2_audio_vae": run_ltx2_audio_vae, "ltx2_vocoder": run_ltx2_vocoder, "ltx2_connectors": run_ltx2_connectors, "ltx2_guidance": run_ltx2_guidance, "ltx2_pipeline": run_ltx2_pipeline, "flux2": run_flux2, "flux3": run_flux3, "flux3_text": run_flux3_text, "flux3_scheduler": run_flux3_scheduler, "flux3_lora": run_flux3_lora, "muscriptor": run_muscriptor, "qwenimage21": run_qwenimage21, "qwen3vl_retrieval_loss": run_qwen3vl_retrieval_loss, "storm": run_storm, "sgmse_loss": run_sgmse_loss, "storm_loss": run_storm_loss, "qwen4_exp": run_qwen4_exp, "deepseek_v4_release_decode": run_deepseek_v4_release_decode, "deepseek_v4_release_decode_bf16": run_deepseek_v4_release_decode_bf16, "deepseek_v4_pro_release_decode": run_deepseek_v4_pro_release_decode, "deepseek_v4_pro_release_decode_bf16": run_deepseek_v4_pro_release_decode_bf16, "deepseek_v4_pro_dspark": run_deepseek_v4_pro_dspark, "deepseek_v4_pro_dspark_bf16": run_deepseek_v4_pro_dspark_bf16, "deepseek_v4_release": run_deepseek_v4_release, "deepseek_v4_release_bf16": run_deepseek_v4_release_bf16, "deepseek_v4_pro_release": run_deepseek_v4_pro_release, "deepseek_v4_pro_release_bf16": run_deepseek_v4_pro_release_bf16, "deepseek_v41": run_deepseek_v41, "deepseek_v41_quantized": run_deepseek_v41_quantized, "deepseek_v41_bf16": run_deepseek_v41_bf16, "deepseek_v41_bf16_plain": run_deepseek_v41_bf16_plain, "deepseek_v41_decode": run_deepseek_v41_decode, "deepseek_v41_decode_bf16": run_deepseek_v41_decode_bf16, "deepseek_v41_dspark_bf16": run_deepseek_v41_dspark_bf16, "deepseek_v41_vision_bf16": run_deepseek_v41_vision_bf16, "deepseek_v41_vl_router": run_deepseek_v41_vl_router, "deepseek_v41_vl_router_bf16": run_deepseek_v41_vl_router_bf16, "deepseek_v41_vision": run_deepseek_v41_vision, "deepseek_v41_image": run_deepseek_v41_image, "deepseek_v41_dspark": run_deepseek_v41_dspark, "deepseek_v41_dspark_quantized": run_deepseek_v41_dspark_quantized, "sd_scheduler": run_sd_scheduler, "clip": run_clip, "segformer": run_segformer, "zero_dce_losses": run_zero_dce_losses,
           "mimi": run_mimi, "chronos": run_chronos,

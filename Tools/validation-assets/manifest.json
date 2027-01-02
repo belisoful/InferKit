@@ -7522,6 +7522,7 @@
         "chatterbox_voice",
         "chatterbox_t3",
         "chatterbox_s3gen",
+        "chatterbox_loss",
         "rope_scaling"
       ]
     },
@@ -9116,6 +9117,12 @@
       "record": "reference/bisenet-training.safetensors",
       "environment": "llm",
       "command": "IK_BISENET_SRC=\"/Volumes/InferKit Models/inferkit-validation/reference-sources/bisenet\" bisenet_training --size 64 --checkpoint \"/Volumes/InferKit Models/inferkit-validation/converted/bisenet.safetensors\""
+    },
+    {
+      "key": "IK_PARITY_CHATTERBOX_LOSS",
+      "record": "reference/chatterbox-loss.safetensors",
+      "environment": "chatterbox",
+      "command": "chatterbox_loss"
     },
     {
       "key": "IK_PARITY_SMOLVLM_LOSS",

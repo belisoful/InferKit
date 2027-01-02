@@ -690,6 +690,19 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Chatterbox fine-tunes on your own recordings
+
+- `NFKMLXChatterbox.fineTuneT3` trains the T3 of the English and multilingual releases on recordings and their
+  texts: LoRA on the decoder's query and value projections at rank 8, alpha 16, and a constant 1e-4. Resemble AI
+  publishes no training script, so those settings are this package's choices.
+- The objective scores each next speech code. `T3.loss` in the reference scores each code against itself, over the
+  wrong axis; the recipe corrects both. The dropout on the voice prompt's attention is the reference's.
+- `NFKMLXChatterboxTTS.trainingExample(text:samples:sampleRate:conditionals:language:)` builds an example from a
+  recording of up to 30 seconds and its text.
+- `NFKMLXChatterbox.saveRelease(_:baseDirectoryURL:to:)` merges the adapters and writes a release directory that the
+  existing factories load.
+- Objective-C runs the whole sequence through `NFKMLXChatterboxFineTuning` and `NFKMLXChatterboxFineTuneOptions`.
+
 #### Parakeet fine-tunes on your own recordings
 
 - `NFKMLXParakeet.fineTune` trains Parakeet-TDT v2 and v3 on clips and their transcripts with NeMo's

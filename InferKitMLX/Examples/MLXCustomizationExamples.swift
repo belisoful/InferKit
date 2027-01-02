@@ -2400,6 +2400,32 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertEqual(reloaded.configuration.flowWidth, 32)
     }
 
+    // Docs/examples.md: Teaching Chatterbox your own recordings
+    func testExampleTeachingChatterboxOwnRecordings() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A tiny T3 stands in for a release; an example is the voice's condition, the text's tokens between the start
+        // and stop tokens, and the recording's speech codes.
+        let tiny = NFKMLXT3Net(.tiny)
+        let example = NFKMLXChatterboxTrainingExample(speakerEmbedding: MLXRandom.normal([8]), promptTokens: [5, 900, 17],
+                                                      textTokens: [255, 12, 40, 7, 99, 0], speechTokens: [300, 301, 4299])
+        let history = try NFKMLXChatterbox.fineTuneT3(tiny, examples: { _ in example }, rank: 2, steps: 2)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertTrue(history.allSatisfy(\.isFinite))
+
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("chatterbox-\(UUID().uuidString)")
+        let tuned = FileManager.default.temporaryDirectory.appendingPathComponent("chatterbox-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: base)
+            try? FileManager.default.removeItem(at: tuned)
+        }
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        try Data().write(to: base.appendingPathComponent("t3_cfg.safetensors"))
+        try NFKMLXChatterbox.saveRelease(tiny, baseDirectoryURL: base, to: tuned)
+        let saved = try NFKMLXWeights.loadCheckpoint(url: tuned.appendingPathComponent("t3_cfg.safetensors")).arrays
+        XCTAssertNotNil(saved["speech_head.weight"])
+    }
+
     // Docs/examples.md: Fine-tuning Hi3DGen on your own objects
     func testExampleFineTuningHi3DGen() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

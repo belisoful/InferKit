@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 122 |
-| `trainable`, no recipe yet | 4 |
+| `ships` | 123 |
+| `trainable`, no recipe yet | 3 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 22 |
@@ -88,7 +88,7 @@ The model entries become 191 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-One hundred twenty-two rows ship a recipe and 4 models are trainable with none written. That is the size of
+One hundred twenty-three rows ship a recipe and 3 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -188,7 +188,7 @@ Demucs, and HT Demucs.
 
 | Model | Outcome | Level | Reach | What decides it |
 | --- | --- | --- | --- | --- |
-| `NFKMLXChatterbox` | trainable (T3) / offline (HiFT) | LoRA | public nets | The 520M T3 decoder takes teacher-forced cross-entropy, the Whisper and translator pattern. The HiFT vocoder is the discriminator case. |
+| `NFKMLXChatterbox` | ships (T3) / offline (HiFT) | LoRA | public | Resemble AI publishes no training script. The T3's objective scores each next speech code, the pairing its own synthesis reads, where resemble-ai/chatterbox at ab55923c's `T3.loss` scores each code against itself over the wrong axis. LoRA on the decoder's queries and values, and a merged release directory the same factories load. The HiFT vocoder trains against a discriminator. |
 | `NFKMLXNeuralG2P` | ships | full | public | This package's own compact encoder-decoder, with no reference to measure against: the cross-entropy of each phoneme under teacher forcing over a lexicon in CMUdict's format. It also trains under `NFKMLXTrainingEngine` as `fastspeech2-voice/pronunciation`. |
 | `NFKMLXTTS` | ships (acoustic) / offline (vocoder) | full | public | espnet/espnet at f47519e: `FastSpeech2Loss` and the settings of `finetune_fastspeech2.yaml`, on the FastSpeech2 conformer. The caller brings the durations from a forced aligner and a pitch track. The released postnet passes nothing and cannot train. The vocoder's discriminators are in jik876's `models.py`. |
 | `NFKMLXQwen3TTS` | ships | full | public | The reference's `finetuning/sft_12hz.py` speaker recipe over a Base release (AdamW at 2e-5, weight decay 0.01, four utterances an update, clipped at 1, the speaker encoder frozen), its utterance layout from `finetuning/dataset.py`, through `fineTune(_:examples:steps:…)`. The objective pairs logits and labels as generation does where the script at `022e286b` shifts both losses twice, feeds the code predictor the hidden state one position late, and skips `text_projection`; held to the reference's own modules by `run_reference.py qwen3tts_loss`. `saveCustomVoice` writes the script's CustomVoice release, which reloads through `network(directoryURL:)` and `backendWithDirectoryURL:error:`. The 12 Hz speech tokenizer trains adversarially and is the discriminator case. |

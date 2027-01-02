@@ -51,8 +51,13 @@ extension NFKMLXChatterbox {
     /// carries no tag. Throws for a value outside ``supportedLanguages`` and for another language than
     /// English on the English release.
     static func language(for request: NFKInferenceRequest, multilingual: Bool) throws -> String? {
+        try language(named: request.parameter(forKey: NFKMLXChatterboxParameterKey.language), multilingual: multilingual)
+    }
+
+    /// ``language(for:multilingual:)`` for the value a request or a training example names.
+    static func language(named value: Any?, multilingual: Bool) throws -> String? {
         let key = NFKMLXChatterboxParameterKey.language
-        guard let value = request.parameter(forKey: key) else {
+        guard let value else {
             return multilingual ? "en" : nil
         }
         guard let code = (value as? String)?.lowercased(), supportedLanguages.contains(code) else {

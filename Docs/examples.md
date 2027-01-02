@@ -7526,6 +7526,57 @@ try NFKMLXWeights.save(net, to: tuned)
 let separator = try NFKMLXConvTasNet.backend(weightsURL: tuned)   // Objective-C: backendWithWeightsURL:error:
 ```
 
+### Teaching Chatterbox your own recordings
+
+Chatterbox's T3, the network that turns text into speech codes, learns from transcribed recordings: a speaker's
+pacing and pronunciation, or a style the release does not speak in. LoRA adapts the attention of its decoder, and
+the result is saved as a whole release:
+
+```swift
+let tts = try NFKMLXChatterboxTTS(directoryURL: chatterboxRelease)
+let voice = tts.conditionals(voice: referenceClip, sampleRate: 24_000)
+let examples = try mySet.map {
+    try tts.trainingExample(text: $0.transcript, samples: $0.samples, sampleRate: 24_000, conditionals: voice)
+}
+
+try NFKMLXChatterbox.fineTuneT3(tts.t3, examples: { examples[$0 % examples.count] }, steps: 500, accumulationSteps: 4,
+                                precision: .bfloat16)
+try NFKMLXChatterbox.saveRelease(tts.t3, baseDirectoryURL: chatterboxRelease, to: tuned)
+let speaker = try NFKMLXChatterbox.speechBackend(directoryURL: tuned, voiceURL: referenceClipURL)
+```
+
+From Objective-C, one call loads the release, trains, and writes the tuned one. A recording is an `NFKAudioAsset`
+or WAV data:
+
+<!-- objc-check: given NSArray *recordings; NSArray<NSString *> *transcripts; NSURL *referenceClipURL; NSURL *tunedDirectory; -->
+```objc
+NFKMLXChatterboxFineTuneOptions *options = [[NFKMLXChatterboxFineTuneOptions alloc] init];
+options.steps = 500;
+options.accumulationSteps = 4;
+options.trainsInHalfPrecision = YES;
+NSData *voice = [NSData dataWithContentsOfURL:referenceClipURL];
+NSArray<NSNumber *> *losses = [NFKMLXChatterboxFineTuning fineTuneWithDirectoryURL:releaseDirectory
+                                                                            voice:voice
+                                                                            audio:recordings
+                                                                            texts:transcripts
+                                                                          options:options
+                                                               outputDirectoryURL:tunedDirectory
+                                                                            error:&error];
+id<NFKInferenceBackend> speaker = [NFKMLXChatterbox chatterboxBackendWithDirectoryURL:tunedDirectory
+                                                                             voiceURL:referenceClipURL
+                                                                                error:&error];
+```
+
+- Keep the reference clip out of the recordings. A clip that conditions on itself shows the model the codes it is
+  asked to predict.
+- A recording lasts up to 30 seconds. Cut a longer one with its text.
+- A multilingual release takes the text's language, `language: "fr"` on an example and `options.language` in
+  Objective-C.
+- The voice encoder, the speech tokenizer, and the vocoder stay as released, so the timbre comes from the reference
+  clip at synthesis.
+- Resemble AI publishes no training script. The rank, the rate, and the schedule are this package's starting points.
+- The recipe is for the original Chatterbox, English and multilingual.
+
 ### Teaching Qwen3-TTS a new speaker
 
 A Qwen3-TTS Base release learns one speaker from transcribed 24 kHz clips and is saved as a CustomVoice

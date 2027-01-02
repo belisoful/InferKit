@@ -122,6 +122,13 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   1.2), its alignment-stream analyzer, and upstream's trim of the last token's audio. Tests:
   `NFKMLXChatterboxParameterKeyTests.testTheLanguageKeyTagsTheTextOfAMultilingualBuild`,
   `testALanguageTagOpensTheMultilingualText`.
+  Customization of the original Chatterbox's T3: `NFKMLXChatterbox.fineTuneT3` (`NFKMLXChatterboxTraining.swift`), LoRA on the
+  decoder's attention, saved merged as a release directory. Resemble AI publishes no training script.
+  - The objective scores each next speech code. `T3.loss` at resemble-ai/chatterbox ab55923c scores each code against itself,
+    over the wrong axis; `run_reference.py chatterbox_loss` (`IK_PARITY_CHATTERBOX_LOSS`, `chatterbox` env) records both.
+  - The Perceiver's key bias has a gradient of zero in theory, so its rounding is held to the reference's.
+  - Twelve steps at 1e-3 on one 3.5 s recording lower the released English T3's loss on it from 4.51 to 0.31, at a peak of
+    4.1 GB, and the saved directory reloads through the factory at the same loss.
 - `NFKMLXQwen3TTS` / `NFKMLXQwen3TTSNet` (`@objc` factories) — **Qwen3-TTS 12 Hz** (Alibaba Qwen, Apache-2.0),
   ten-language speech synthesis at 24 kHz in five releases, ported from QwenLM/Qwen3-TTS at `022e286b`
   (`IK_QWEN3TTS_SRC`; releases `IK_VAL_QWEN3TTS_06B_BASE`, `_06B_CUSTOM`, `_17B_BASE`, `_17B_CUSTOM`,

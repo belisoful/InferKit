@@ -1236,7 +1236,7 @@ models.
   takes text under `NFKInputPrompt`; nil voice speaks the release's built-in `conds.pt`, and a request's
   WAV clip under `NFKInputVoiceReference` clones that voice. Every stage at
   reference parity on the released weights; the synthesized validation sentence transcribes back
-  through Parakeet exactly.
+  through Parakeet exactly. `fineTuneT3` trains the English and multilingual T3 on your own recordings.
 - **`NFKMLXQwen3TTS`** — Qwen3-TTS 12 Hz (Alibaba Qwen, Apache-2.0), ten-language speech synthesis at 24 kHz
   in five releases: Base 0.6B and 1.7B clone the voice of a WAV clip under `NFKInputVoiceReference` (in
   context with its transcript, or from its x-vector alone), CustomVoice 0.6B and 1.7B speak as nine named
@@ -1306,7 +1306,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred twenty-two models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred twenty-three models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

@@ -38,6 +38,9 @@ public final class NFKMLXChatterboxTTS {
     public static let decoderConditionSeconds = 10
     /// The text embedding's width in the multilingual release (`T3Config.multilingual`).
     static let multilingualTextVocabulary = 2454
+    static let multilingualT3File = "t3_mtl23ls_v3.safetensors"
+    /// The T3 checkpoints a release directory may hold, the one the loader prefers first.
+    static let t3Files = [multilingualT3File, "t3_cfg.safetensors"]
 
     /// Whether the directory held the multilingual release: its T3 reads the multilingual vocabulary, so
     /// the text takes the multilingual path and a language tag. The reference decides it the same way,
@@ -68,7 +71,7 @@ public final class NFKMLXChatterboxTTS {
             url: preferred(["grapheme_mtl_merged_expanded_v1.json", "tokenizer.json"]))
         voiceEncoder = NFKMLXChatterboxVoiceEncoderNet(.released)
         try NFKMLXChatterbox.loadVoiceEncoderWeights(into: voiceEncoder, from: directoryURL.appendingPathComponent("ve.safetensors"))
-        t3 = try NFKMLXChatterbox.makeT3(from: preferred(["t3_mtl23ls_v3.safetensors", "t3_cfg.safetensors"]))
+        t3 = try NFKMLXChatterbox.makeT3(from: preferred(Self.t3Files))
         let s3genURL = preferred(["s3gen_v3.safetensors", "s3gen.safetensors"])
         speechTokenizer = NFKMLXS3TokenizerNet(.released)
         try NFKMLXChatterbox.loadTokenizerWeights(into: speechTokenizer, from: s3genURL)
@@ -141,13 +144,18 @@ public final class NFKMLXChatterboxTTS {
     /// limit without ending the speech.
     private func speechCodes(text: String, conditionals: NFKMLXChatterboxConditionals, options: NFKMLXT3SamplingOptions,
                              language: String?, shouldContinue: () -> Bool = { true }) -> (codes: [Int], reachedLimit: Bool) {
-        let normalized = NFKMLXChatterboxTextTokenizer.normalizedPunctuation(text)
-        let textTokens = language == nil
-            ? textTokenizer.encodeForSynthesis(normalized)
-            : textTokenizer.encodeForSynthesis(normalized, language: language)
-        let (codes, reachedLimit) = t3.speechCodes(condition: conditionals.t3, textTokens: textTokens, options: options,
+        let (codes, reachedLimit) = t3.speechCodes(condition: conditionals.t3,
+                                                   textTokens: synthesisTokens(text, language: language), options: options,
                                                    shouldContinue: shouldContinue)
         return (codes.filter { $0 < t3.configuration.startSpeechToken }, reachedLimit)
+    }
+
+    /// The tokens T3 reads for `text`, start and stop included, tagged with `language` where one is given.
+    func synthesisTokens(_ text: String, language: String?) -> [Int] {
+        let normalized = NFKMLXChatterboxTextTokenizer.normalizedPunctuation(text)
+        return language == nil
+            ? textTokenizer.encodeForSynthesis(normalized)
+            : textTokenizer.encodeForSynthesis(normalized, language: language)
     }
 
     /// Text → 24 kHz samples in the prompt's voice.

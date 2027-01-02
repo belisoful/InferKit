@@ -90,16 +90,17 @@ final class NFKT3AttentionBlock: Module {
         super.init()
     }
 
-    func callAsFunction(_ x1: MLXArray, _ x2: MLXArray) -> MLXArray {
+    /// `dropout` drops attention weights, as the reference does while it trains.
+    func callAsFunction(_ x1: MLXArray, _ x2: MLXArray, dropout: Float = 0) -> MLXArray {
         let (batch, width) = (x1.dim(0), x1.dim(2))
         let headDim = width / heads
         func split(_ t: MLXArray) -> MLXArray {
             t.reshaped([batch, t.dim(1), heads, headDim]).transposed(0, 2, 1, 3)
         }
         let normed2 = norm(x2)
-        let attended = NFKMLXAttention.scaledDotProductAttention(
-            queries: split(toQuery(norm(x1))), keys: split(toKey(normed2)), values: split(toValue(normed2)),
-            scale: 1 / sqrt(Float(headDim)), mask: nil)
+        let (queries, keys, values) = (split(toQuery(norm(x1))), split(toKey(normed2)), split(toValue(normed2)))
+        let attended = NFKDropout.attention(queries: queries, keys: keys, values: values, scale: 1 / sqrt(Float(headDim)),
+                                            mask: nil, rate: dropout, active: dropout > 0)
         let merged = attended.transposed(0, 2, 1, 3).reshaped([batch, x1.dim(1), width])
         return x1 + projection(merged)
     }
@@ -116,10 +117,10 @@ final class NFKT3Perceiver: Module {
         super.init()
     }
 
-    func callAsFunction(_ prompt: MLXArray) -> MLXArray {
+    func callAsFunction(_ prompt: MLXArray, dropout: Float = 0) -> MLXArray {
         let queries = broadcast(query, to: [prompt.dim(0), query.dim(1), query.dim(2)])
-        let pre = attention(queries, prompt)
-        return attention(pre, pre)
+        let pre = attention(queries, prompt, dropout: dropout)
+        return attention(pre, pre, dropout: dropout)
     }
 }
 
@@ -143,10 +144,12 @@ final class NFKT3ConditionEncoder: Module {
     ///   - speakerEmbedding: `[batch, speakerEmbeddingSize]`
     ///   - promptEmbedding: the prompt's speech-token embeddings with positions, `[batch, prompt, hidden]`
     ///   - emotion: the exaggeration scalar per batch row, `[batch]`
-    func callAsFunction(speakerEmbedding: MLXArray, promptEmbedding: MLXArray, emotion: MLXArray) -> MLXArray {
+    ///   - promptDropout: the dropout on the Perceiver's attention, 0 outside training
+    func callAsFunction(speakerEmbedding: MLXArray, promptEmbedding: MLXArray, emotion: MLXArray,
+                        promptDropout: Float = 0) -> MLXArray {
         let speakerToken = speaker(speakerEmbedding).expandedDimensions(axis: 1)
         let emotionToken = self.emotion(emotion.reshaped([-1, 1, 1]))
-        return concatenated([speakerToken, perceiver(promptEmbedding), emotionToken], axis: 1)
+        return concatenated([speakerToken, perceiver(promptEmbedding, dropout: promptDropout), emotionToken], axis: 1)
     }
 }
 

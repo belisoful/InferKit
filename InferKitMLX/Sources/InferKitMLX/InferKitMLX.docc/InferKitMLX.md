@@ -644,6 +644,9 @@ The figures have three limits:
 - ``NFKMLXKokoro``
 - ``NFKMLXChatterbox``
 - ``NFKMLXChatterboxTTS``
+- ``NFKMLXChatterboxTrainingExample``
+- ``NFKMLXChatterboxFineTuning``
+- ``NFKMLXChatterboxFineTuneOptions``
 - ``NFKMLXQwen3TTS``
 - ``NFKMLXQwen3TTSNet``
 - ``NFKMLXQwen3TTSCodec``
