@@ -53,6 +53,24 @@ public struct NFKMLXCausalLanguageObjective: Sendable {
         loss(logits: logits, tokens: tokens, scoredFrom: MLXArray(Int32(promptLength)))
     }
 
+    /// Scores decoder logits `[1, T, vocabulary]` against `labels` `[T]`, transformers' `labels=` argument:
+    /// position `t` predicts label `t + 1`, a label of ``ignoredLabel`` is not scored, and the loss is the mean
+    /// over the scored ones. Introduced in InferKit 0.4.0.
+    public func loss(logits: MLXArray, labels: MLXArray) -> MLXArray {
+        let length = labels.dim(0)
+        guard length > 1 else { return MLXArray(Float(0)) }
+        let targets = labels[1 ..< length].asType(.int32)
+        let kept = targets .!= Self.ignoredLabel
+        let perToken = crossEntropy(logits: logits[0, 0 ..< (length - 1), 0...].asType(.float32),
+                                    targets: MLX.where(kept, targets, MLXArray(Int32(0))),
+                                    labelSmoothing: labelSmoothing, reduction: .none)
+        let scored = kept.asType(.float32)
+        return (perToken * scored).sum() / maximum(scored.sum(), MLXArray(Float(1)))
+    }
+
+    /// The label of a position that is not scored, PyTorch's `ignore_index`. Introduced in InferKit 0.4.0.
+    public static let ignoredLabel: Int32 = -100
+
     /// The loss with the first scored position as an array, which is how the trainer carries it beside
     /// the tokens. The scored tokens are selected by a weight rather than a slice, so the selection is
     /// the same computation whatever the prompt's length.

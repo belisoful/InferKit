@@ -140,9 +140,11 @@ enum NFKMLXVisionPrompt {
     /// prepares them, so an assistant turn's `tool_calls` and each `tool` answer reach the template in the shape
     /// it reads. `tools` are the declarations the template renders. A tool format that splits a turn in two
     /// leaves the images no message to belong to, so a conversation with images is refused there.
+    /// `addGenerationPrompt` false ends the text at the last message, as a training example reads it.
     static func render(_ messages: [[String: Any]], images: [NFKMLXVisionImage], model: NFKMLXVisionChatModel,
                        template chosen: NFKMLXVisionTemplate? = nil, tools: [[String: Any]]? = nil,
-                       toolCallFormat: NFKMLXToolCallFormat? = nil, source: String = "") throws -> String {
+                       toolCallFormat: NFKMLXToolCallFormat? = nil, source: String = "",
+                       addGenerationPrompt: Bool = true) throws -> String {
         guard let template = chosen ?? model.chatTemplate else {
             throw NFKMLXError.unsupportedConfiguration("the release ships no chat template to render a conversation with")
         }
@@ -163,6 +165,7 @@ enum NFKMLXVisionPrompt {
             return withParts
         }
         let rendered = try NFKMLXChatTemplateRenderer.render(template.source, messages: parted,
+                                                             addGenerationPrompt: addGenerationPrompt,
                                                              bosToken: template.beginToken,
                                                              eosToken: template.endToken, tools: tools)
         let pieces = rendered.components(separatedBy: model.chatImageMarker)

@@ -36,6 +36,15 @@ enum NFKMLXBackendTestSupport {
             .appendingPathComponent("NFKMLXBackendTestSupport-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
+        let vocabulary = vocabulary(size: size, specials: specials)
+        try JSONSerialization.data(withJSONObject: vocabulary).write(to: directory.appendingPathComponent("vocab.json"))
+        try "#version: 0.2\n".write(to: directory.appendingPathComponent("merges.txt"), atomically: true, encoding: .utf8)
+        return try NFKTokenizer(forManifest: ["tokenizer": ["type": "bpe-bytelevel", "specialTokens": specials]],
+                                directory: directory)
+    }
+
+    /// The vocabulary ``tokenizer(size:specials:)`` reads, without the specials.
+    static func vocabulary(size: Int = 500, specials: [String: Int] = [:]) -> [String: Int] {
         let printable = (33 ... 126).map { String(UnicodeScalar(UInt8($0))) }
         var tokens = printable + ["Ġ", "Ċ"]
         for first in printable where tokens.count < size {
@@ -52,10 +61,7 @@ enum NFKMLXBackendTestSupport {
             vocabulary[token] = id
             id += 1
         }
-        try JSONSerialization.data(withJSONObject: vocabulary).write(to: directory.appendingPathComponent("vocab.json"))
-        try "#version: 0.2\n".write(to: directory.appendingPathComponent("merges.txt"), atomically: true, encoding: .utf8)
-        return try NFKTokenizer(forManifest: ["tokenizer": ["type": "bpe-bytelevel", "specialTokens": specials]],
-                                directory: directory)
+        return vocabulary
     }
 
     /// A tied decoder whose final norm is zero, so every logit is zero and greedy decoding emits token 0

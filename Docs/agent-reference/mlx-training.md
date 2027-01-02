@@ -396,6 +396,7 @@ transfer, AdaIN) lists nothing for it.
 | Open-Jev | `jev/train.py`: AdamW for the adapter and the head (5e-5 and 1e-4 for 2B and 9B, 2e-5 and 5e-5 for 27B, from each release's `provenance.json`), decay 0.01, clip 1, a constant rate, gradient accumulation 4 (`batchSize`) | — |
 | Whisper, the translators, TranslateGemma, Granite 4.0-H, Nemotron-H, the dense Qwen, Qwen3.5 hybrid, and Gemma 3 decoders | no script beyond the model's `labels=` loss: transformers' `Trainer` default, AdamW with no decay, clip 1.0 | the rate (1e-4 here, 5e-5 there) is this package's, and so is the constant schedule (the `Trainer` default decays linearly to zero). The release dropouts a `labels=` fine-tune runs (OPUS-MT 0.1, M2M-100 0.1 with attention dropout 0.1 and layer drop 0.05, MADLAD-400 0.1) are off by default: the network's `dropout`, set from `NFKMLXSeq2SeqDropout(releaseDirectoryURL:)`, applies them, the frozen encoder under LoRA included. TranslateGemma, Granite, Nemotron-H, and the dense Qwen, Qwen3.5, and Gemma 3 releases set none; Whisper's release configs are not in the store. The `Trainer`'s batch of 8 (`per_device_train_batch_size`, `NFKMLXFineTune.transformersTrainerBatchSize`); each of these recipes steps on one example unless `accumulationSteps` says otherwise |
 | Qwen3-VL retrieval and the text-embedder adapter | sentence-transformers' trainer default: AdamW with no decay, a bias-corrected Adam, clip 1 | the rate (1e-3 here, 5e-5 there), and the schedule: the trainer's default (`lr_scheduler_type` `linear`) decays to zero, where the recipe holds the rate |
+| SmolVLM2 | huggingface/smollm `vision/finetuning/Smol_VLM_FT.ipynb`: transformers' `Trainer` with AdamW 1e-4, decay 0.01, clip 1, a 50-update warm-up and a linear fall to zero; LoRA at rank 8 | the 16 examples an update averages, which `accumulationSteps` sets |
 | CLIP and SigLIP 2 probes (`NFKMLXEmbeddingProbe`) | CLIP's own probe is an L-BFGS logistic regression; AdamW 1e-3 with decay 0.01 is this package's | — |
 | ModernBERT reranker | sentence-transformers b202eac `training_gooaq_bce.py`: AdamW 2e-5 with no decay, clip 1; a warm-up over a tenth of the run, then a linear decay to zero; `pos_weight` the irrelevant pairs per relevant one | the script's batch of 64 (8 here) |
 | NeuralG2P | no reference; torch's Adam 1e-3, clip 1, a warm-up over a tenth of the run, then a linear decay to zero, all this package's choice | none |
@@ -448,8 +449,8 @@ counts below are the ledger's, over its 191 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 113 |
-| `trainable`, no recipe yet | 13 |
+| `ships` | 114 |
+| `trainable`, no recipe yet | 12 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 22 |

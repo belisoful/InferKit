@@ -690,6 +690,23 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### SmolVLM2 fine-tunes on your own images and questions
+
+- `NFKMLXSmolVLM.fineTune` trains the 256M, 500M, and 2.2B by the notebook their authors publish: LoRA at
+  rank 8 on every projection of the decoder and on the image tower's queries, keys, and values, AdamW at
+  1e-4 with decay 0.01, a 50-update warm-up, and a linear fall to zero. `NFKMLXSmolVLMTrainable` also names
+  the decoder alone, and the notebook's run without LoRA, which trains the connector and the decoder.
+- `trainingExample(image:question:answer:)` and `trainingExample(messages:images:)` build an example through
+  the release's tiling, chat template, and tokenizer. Every token is scored except the image tokens.
+- `save(_:toDirectoryURL:release:)` writes a release directory under the release's own tensor names, which
+  `load(directoryURL:)` and the backend factories read. It refuses a network whose adapters are not merged.
+- Objective-C runs the whole sequence through `NFKMLXSmolVLMFineTuning` and `NFKMLXSmolVLMFineTuneOptions`.
+- Each layer is recomputed in the backward pass, and its LoRA dropout draws the same mask in the rerun.
+- `NFKMLXCausalLanguageObjective.loss(logits:labels:)` scores logits against per-token labels, with
+  `ignoredLabel` (-100) for a position left out.
+- `NFKMLXSmolVLMNet` is a `Module`, `NFKMLXSmolVLM.network(release:)` builds one from a geometry, and
+  `NFKMLXSmolVLM.network` is the one a loaded model answers through.
+
 #### hFT-Transformer fine-tunes on your own piano
 
 - `NFKMLXHFTTransformer.fineTune` trains the piano transcriber on recordings and the notes played in them, at the objective of

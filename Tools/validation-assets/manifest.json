@@ -7179,7 +7179,7 @@
     "llm": {
       "interpreter": "~/.inferkit-validation/llmvenv/bin/python3",
       "why": "Qwen3 needs transformers >= 4.51; the vision oracles run against 4.33.3 and the diffusers oracle against its own environment, so a third one keeps them from fighting. The SmolVLM oracle additionally needs Pillow, torchvision, and num2words for its image processor, and the DDColor oracle needs scikit-image for its Lab conversion, and the HAT oracle needs einops (basicsr itself is shimmed in the mode rather than installed). The Qwen3-VL retrieval oracles need sentence-transformers, which is the reference for their two training objectives; install it with --no-deps so it cannot move transformers or torch under the records already measured here.",
-      "rebuild": "python3 -m venv ~/.inferkit-validation/llmvenv && ~/.inferkit-validation/llmvenv/bin/python3 -m pip install 'transformers>=4.51' torch safetensors Pillow torchvision num2words gguf accelerate 'silero-vad' 'torchaudio==2.8.0' 'descript-audio-codec' 'snac' scikit-image einops && ~/.inferkit-validation/llmvenv/bin/python3 -m pip install --no-deps sentence-transformers",
+      "rebuild": "python3 -m venv ~/.inferkit-validation/llmvenv && ~/.inferkit-validation/llmvenv/bin/python3 -m pip install 'transformers>=4.51' torch safetensors Pillow torchvision num2words gguf accelerate 'silero-vad' 'torchaudio==2.8.0' 'descript-audio-codec' 'snac' scikit-image einops peft && ~/.inferkit-validation/llmvenv/bin/python3 -m pip install --no-deps sentence-transformers",
       "modes": [
         "qwen3",
         "mlx_quantized_release",
@@ -7191,6 +7191,7 @@
         "qwen3_moe",
         "mixtral",
         "smolvlm",
+        "smolvlm_loss",
         "gguf",
         "qwen3_vl",
         "gguf_lm",
@@ -9107,6 +9108,12 @@
       "record": "reference/bisenet-training.safetensors",
       "environment": "llm",
       "command": "IK_BISENET_SRC=\"/Volumes/InferKit Models/inferkit-validation/reference-sources/bisenet\" bisenet_training --size 64 --checkpoint \"/Volumes/InferKit Models/inferkit-validation/converted/bisenet.safetensors\""
+    },
+    {
+      "key": "IK_PARITY_SMOLVLM_LOSS",
+      "record": "reference/smolvlm-loss.safetensors",
+      "environment": "llm",
+      "command": "smolvlm_loss --checkpoint $IK_VAL_SMOLVLM2_256M"
     },
     {
       "key": "IK_PARITY_SD_LORA_LOSS",

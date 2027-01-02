@@ -312,6 +312,7 @@ weights:
   against transformers' own SmolVLMForConditionalGeneration (the vision encoder, the connector, and the fused
   decoder logits exact, the greedy continuation token for token); the prompt expansion is token-exact
   and the image processor is CoreGraphics-based (a slight approximation of the reference's PIL resize).
+  `fineTune` trains it on your own images and questions by its authors' LoRA recipe.
 - **`NFKMLXQwen3VLVisionNet`** — the vision tower of a second VLM, Qwen3-VL-2B: a 2D-rotary ViT (patches
   in 2×2 merge blocks, a bilinearly interpolated position embedding), a merger that folds each block to
   the decoder width, and a three-layer "deepstack" of feature maps. At reference parity against
@@ -1300,7 +1301,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. One hundred thirteen models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. One hundred fourteen models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

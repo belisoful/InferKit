@@ -307,18 +307,19 @@ extension NFKMLXLanguageConfiguration {
 
 /// SmolVLM2 as a whole: the vision encoder, the connector, and the Llama decoder, plus the fusion that
 /// splices the projected vision tokens into the decoder's input embeddings at the image-token positions.
-public final class NFKMLXSmolVLMNet {
-    let vision: NFKMLXSigLIPNet
-    let connector: NFKMLXSmolVLMConnector
-    let decoder: NFKMLXLanguageNet
+public final class NFKMLXSmolVLMNet: Module {
+    @ModuleInfo(key: "vision_model") var vision: NFKMLXSigLIPNet
+    @ModuleInfo(key: "connector") var connector: NFKMLXSmolVLMConnector
+    @ModuleInfo(key: "text_model") var decoder: NFKMLXLanguageNet
     let imageTokenId: Int
 
     init(vision: NFKMLXSigLIPNet, connector: NFKMLXSmolVLMConnector, decoder: NFKMLXLanguageNet,
          imageTokenId: Int) {
-        self.vision = vision
-        self.connector = connector
-        self.decoder = decoder
         self.imageTokenId = imageTokenId
+        _vision.wrappedValue = vision
+        _connector.wrappedValue = connector
+        _decoder.wrappedValue = decoder
+        super.init()
     }
 
     /// The projected vision tokens for a batch of tiles, `[tiles, tokensPerTile, decoderWidth]`.
@@ -512,6 +513,8 @@ public final class NFKMLXSmolVLM: NSObject {
     static let weightFiles = ["model.safetensors", "model.safetensors.index.json"]
 
     private let holder: NFKSmolVLMHolder
+    /// The network the model answers through, which a fine-tune adapts in place. Introduced in InferKit 0.4.0.
+    public var network: NFKMLXSmolVLMNet { holder.net }
     private let endToken: Int
     private let release: Release
     /// The release directory the model loaded from, or nil for a model built in memory.
@@ -623,6 +626,17 @@ public final class NFKMLXSmolVLM: NSObject {
         public var longestEdge: Int
         /// The `<image>` tokens one tile expands to.
         public var tokensPerTile: Int { NFKMLXSmolVLM.tokensPerTile(vision: vision, scaleFactor: scaleFactor) }
+
+        /// Introduced in InferKit 0.4.0.
+        public init(vision: NFKMLXSigLIPConfiguration, decoder: NFKMLXLanguageConfiguration, scaleFactor: Int,
+                    imageTokenId: Int, tileSize: Int, longestEdge: Int) {
+            self.vision = vision
+            self.decoder = decoder
+            self.scaleFactor = scaleFactor
+            self.imageTokenId = imageTokenId
+            self.tileSize = tileSize
+            self.longestEdge = longestEdge
+        }
     }
 
     /// Reads a release directory's own geometry.
@@ -674,15 +688,21 @@ public final class NFKMLXSmolVLM: NSObject {
 
     /// Builds the network from a downloaded release directory. Run inference off the render thread.
     public static func model(directoryURL: URL) throws -> NFKMLXSmolVLMNet {
-        let release = try release(directoryURL: directoryURL)
-        let vision = NFKMLXSigLIPNet(release.vision)
-        let connector = NFKMLXSmolVLMConnector(visionHidden: release.vision.hiddenSize,
-                                               decoderHidden: release.decoder.hiddenSize,
-                                               scaleFactor: release.scaleFactor)
-        let decoder = NFKMLXLanguage.makeNet(release.decoder)
-        try loadWeights(vision: vision, connector: connector, decoder: decoder, directoryURL: directoryURL)
-        return NFKMLXSmolVLMNet(vision: vision, connector: connector, decoder: decoder,
-                                imageTokenId: release.imageTokenId)
+        let net = network(release: try release(directoryURL: directoryURL))
+        try loadWeights(vision: net.vision, connector: net.connector, decoder: net.decoder, directoryURL: directoryURL)
+        return net
+    }
+
+    /// Builds the network at a release's geometry with random weights. ``model(directoryURL:)`` builds it with
+    /// the release's weights, or with the weights of a directory ``save(_:toDirectoryURL:release:)`` wrote.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    public static func network(release: Release) -> NFKMLXSmolVLMNet {
+        NFKMLXSmolVLMNet(vision: NFKMLXSigLIPNet(release.vision),
+                         connector: NFKMLXSmolVLMConnector(visionHidden: release.vision.hiddenSize,
+                                                           decoderHidden: release.decoder.hiddenSize,
+                                                           scaleFactor: release.scaleFactor),
+                         decoder: NFKMLXLanguage.makeNet(release.decoder), imageTokenId: release.imageTokenId)
     }
 
     /// Partitions the single checkpoint by prefix into the three networks: `model.vision_model.` (the

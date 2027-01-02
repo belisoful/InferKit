@@ -77,6 +77,15 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   that renders, with no weights. The backend sends a text message as parts (`chatTextAsParts`). The 2.2B config states no
   `num_attention_heads`, so the language reader derives the head count from `head_dim` instead of
   falling back to 16; transformers derives 32, and the wrong count would have loaded silently.
+  Customization: `NFKMLXSmolVLM.fineTune` (`NFKMLXSmolVLMTraining.swift`), the step of huggingface/smollm's
+  `vision/finetuning/Smol_VLM_FT.ipynb` at 438be18d, for the 256M, 500M, and 2.2B. The default is LoRA at rank 8 on every
+  projection of the decoder and on the image tower's queries, keys, and values.
+  - `run_reference.py smolvlm_loss` (`IK_PARITY_SMOLVLM_LOSS`, `llm` env) reads a release directory for its processor. It takes
+    the chat template from `tokenizer_config.json`, since a folder may lack `chat_template.json`. The release changed the
+    template at 9cda5c16 to accept a message whose content is a plain string; both versions write the same text for a message
+    in parts, which is what the oracle and `trainingExample` pass.
+  - The released 256M over one 1024 by 256 picture, five tiles and 354 tokens, takes 2.0 s a step on an M1 Max and peaks at
+    3.1 GB. Twenty steps at 5e-4 teach it an answer it does not give, and the merged, saved, and reloaded directory gives it.
 - `NFKMLXQwen3VLVisionNet` / `NFKMLXQwen3VL` — the vision tower of a **second VLM**, Qwen3-VL-2B, and a
   second vision architecture beside SmolVLM's SigLIP. Qwen3-VL's encoder is a **2D-rotary ViT** whose
   patches are laid out in **2×2 merge blocks** (not row-major): a patch embedding (the reference's

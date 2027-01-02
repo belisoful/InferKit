@@ -238,6 +238,38 @@ final class MLXCustomizationExamples: XCTestCase {
         }
     }
 
+    // Docs/examples.md: Teaching SmolVLM2 your own images and questions
+    func testExampleTeachingSmolVLMOwnImages() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A tiny network stands in for a release; an example is an image's tiles, the prompt's ids with one
+        // image token for each token the tiles become, and the ids to score.
+        let geometry = NFKMLXSmolVLM.Release(vision: .tiny, decoder: .tiny, scaleFactor: 2, imageTokenId: 500, tileSize: 64,
+                                             longestEdge: 128)
+        let tiny = NFKMLXSmolVLM.network(release: geometry)
+        let image = [Int32](repeating: 500, count: geometry.tokensPerTile), text: [Int32] = [17, 42, 99, 7]
+        let ignored = NFKMLXCausalLanguageObjective.ignoredLabel
+        let example = NFKMLXSmolVLMTrainingExample(
+            pixelValues: MLXRandom.normal([1, 3, 64, 64]), inputIds: MLXArray(image + text),
+            labels: MLXArray([Int32](repeating: ignored, count: image.count) + text))
+        let history = try NFKMLXSmolVLM.fineTune(tiny, examples: { _ in example }, steps: 2)
+        XCTAssertEqual(history.count, 2)
+
+        // With a release directory: the model builds each example, and the result loads as the release does.
+        if let directory = ProcessInfo.processInfo.environment["IK_VAL_SMOLVLM2_256M"] {
+            let release = URL(fileURLWithPath: directory)
+            let tuned = FileManager.default.temporaryDirectory.appendingPathComponent("smolvlm-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: tuned) }
+            let model = try NFKMLXSmolVLM.load(directoryURL: release)
+            let photo = Self.gray(64, level: 90)
+            let examples = [try model.trainingExample(image: photo, question: "What color is this?", answer: "Slate.")]
+            try NFKMLXSmolVLM.fineTune(model.network, examples: { examples[$0 % examples.count] }, trainable: .decoderLoRA(), steps: 1)
+            try NFKMLXLoRA.merge(into: model.network)
+            try NFKMLXSmolVLM.save(model.network, toDirectoryURL: tuned, release: release)
+            XCTAssertNoThrow(try NFKMLXSmolVLM.backend(directoryURL: tuned))
+        }
+    }
+
     /// A UNet of two or three narrow levels, which stands in for a release's.
     private func narrowed(_ release: NFKMLXSDUNetConfiguration, _ channels: [Int], attends: [Bool]) -> NFKMLXSDUNetConfiguration {
         var configuration = release

@@ -7607,6 +7607,51 @@ model trained on the released latents needs; `.everything` trains the whole netw
 post-training does. The optimizer defaults to the reference's AdamW (1e-4, betas 0.5 and 0.999, weight
 decay 0.01) and its 5,000-step linear warm-up; pass `learningRateSchedule: .constant` to hold the rate.
 
+### Teaching SmolVLM2 your own images and questions
+
+SmolVLM2 fine-tunes by the notebook its authors publish: LoRA at rank 8 on every projection of the decoder and
+on the image tower's queries, keys, and values. The model builds an example from an image, a question, and the
+answer to teach, through the release's own tiling, chat template, and tokenizer.
+
+```swift
+let model = try NFKMLXSmolVLM.load(directoryURL: smolVLMRelease)               // float32
+let examples = try mySet.map { try model.trainingExample(image: $0.photo, question: $0.question, answer: $0.answer) }
+
+try NFKMLXSmolVLM.fineTune(model.network, examples: { examples[$0 % examples.count] }, steps: 500,
+                           accumulationSteps: NFKMLXSmolVLM.referenceAccumulationSteps)
+try NFKMLXLoRA.merge(into: model.network)
+try NFKMLXSmolVLM.save(model.network, toDirectoryURL: tuned, release: smolVLMRelease)
+let backend = try NFKMLXSmolVLM.backend(directoryURL: tuned)
+```
+
+`save` writes a release directory: the weights under the release's tensor names beside its configuration,
+tokenizer, and processor files. From Objective-C, one call loads the release, trains, merges, and writes that
+directory:
+
+<!-- objc-check: given NSArray *photos; NSArray<NSString *> *questions; NSArray<NSString *> *answers; NSURL *tunedDirectory; -->
+```objc
+NFKMLXSmolVLMFineTuneOptions *options = [[NFKMLXSmolVLMFineTuneOptions alloc] init];
+options.steps = 500;
+options.accumulationSteps = NFKMLXSmolVLM.referenceAccumulationSteps;
+NSArray<NSNumber *> *losses = [NFKMLXSmolVLMFineTuning fineTuneWithDirectoryURL:releaseDirectory
+                                                                         images:photos
+                                                                      questions:questions
+                                                                        answers:answers
+                                                                        options:options
+                                                             outputDirectoryURL:tunedDirectory
+                                                                          error:&error];
+id<NFKInferenceBackend> tuned = [NFKMLXSmolVLM backendWithDirectoryURL:tunedDirectory error:&error];
+```
+
+- `trainable: .decoderLoRA()` leaves the image tower alone, so a step holds none of its activations.
+  `.connectorAndDecoder` trains every weight past the image tower, the notebook's run without LoRA.
+- Every token of the conversation is scored except the image tokens, the question among them, as the
+  notebook's collator does. An example's `labels` are yours to change: set a position to
+  `NFKMLXCausalLanguageObjective.ignoredLabel` to leave it out.
+- The rate warms up over 50 updates and falls to zero at the last one. A run shorter than that needs its own
+  `learningRateSchedule` (`warmupSteps` in Objective-C).
+- Each layer is recomputed in the backward pass, so a step holds one layer's activations at a time.
+
 ### Teaching Sa2VA your own referring segmentation
 
 Sa2VA's authors fine-tune it with LoRA on the language model while training the `[SEG]` bridge and SAM's

@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 113 |
-| `trainable`, no recipe yet | 13 |
+| `ships` | 114 |
+| `trainable`, no recipe yet | 12 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 22 |
@@ -88,7 +88,7 @@ The model entries become 191 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-One hundred thirteen rows ship a recipe and 13 models are trainable with none written. That is the size of
+One hundred fourteen rows ship a recipe and 12 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -322,7 +322,7 @@ largest size this machine holds at float32.
 | --- | --- | --- | --- | --- |
 | `NFKMLXFlorence2` | ships | LoRA | public | Microsoft publishes no script, so the objective is the release's own `labels=` loss. |
 | `NFKMLXTrOCR` | ships | full | public | `microsoft/unilm/trocr`'s fairseq recipe, every weight trained, matched within 3e-7. |
-| `NFKMLXSmolVLM` | trainable | LoRA | public | 256M, 500M, and 2.2B are all under the line, over the shared decoder LoRA already adapts. |
+| `NFKMLXSmolVLM` | ships | LoRA | public | huggingface/smollm's `vision/finetuning` notebooks: LoRA at rank 8 on every projection of the decoder and on the image tower's queries, keys, and values, or the connector and the decoder whole, under transformers' own loss. The 256M, 500M, and 2.2B share the code. Each layer is recomputed in the backward pass. |
 | `NFKMLXQwen3VL` | trainable at 2B and 4B; offline at 8B, 32B, 30B-A3B | LoRA | public | The retrieval recipe is already a public on-device path over the 2B decoder. |
 | `NFKMLXPixtral` | offline | — | public | The only release is the 12B Mistral-Nemo decoder, ~24 GB resident for inference alone. |
 | `NFKMLXPhi4MM` | offline | — | public | 5.6B, and its own fine-tune scripts train in bfloat16 on large-memory GPUs. |

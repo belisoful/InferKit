@@ -2645,6 +2645,24 @@
 	               @selector(backendWithVariant:directoryURL:birefnetWeightsURL:residency:adapterURLs:strengths:error:)]);
 }
 
+// Docs/examples.md: Teaching SmolVLM2 your own images and questions. The fine-tune's settings, its entry, and
+// the factory that loads the directory it writes; a run reads a release, which the Swift tests cover.
+- (void)testSmolVLMFineTuneReachesObjectiveC
+{
+	NFKMLXSmolVLMFineTuneOptions *options = [[NFKMLXSmolVLMFineTuneOptions alloc] init];
+	XCTAssertEqual(options.rank, 8);
+	XCTAssertEqualWithAccuracy(options.alpha, 8.0f, 1e-6);
+	XCTAssertEqualWithAccuracy(options.dropout, 0.1f, 1e-6);
+	XCTAssertEqualWithAccuracy(options.learningRate, NFKMLXSmolVLM.referenceLearningRate, 1e-12);
+	XCTAssertEqual(options.warmupSteps, 50);
+	XCTAssertEqual(NFKMLXSmolVLM.referenceAccumulationSteps, 16);
+	XCTAssertTrue(options.adaptsVision);
+	options.accumulationSteps = NFKMLXSmolVLM.referenceAccumulationSteps;
+	XCTAssertTrue([NFKMLXSmolVLMFineTuning respondsToSelector:
+	               @selector(fineTuneWithDirectoryURL:images:questions:answers:options:outputDirectoryURL:error:)]);
+	XCTAssertTrue([NFKMLXSmolVLM respondsToSelector:@selector(backendWithDirectoryURL:error:)]);
+}
+
 // Docs/examples.md: Teaching Marigold your own depth, and Teaching the ×4 upscaler your own pictures. The settings and the
 // entries; a run reads a release, which the Swift tests cover.
 - (void)testLatentDiffusionFineTunesReachObjectiveC
